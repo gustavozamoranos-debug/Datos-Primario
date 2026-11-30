@@ -147,6 +147,10 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .pi-tag .val { color: #374151; font-weight: 600; }
 .pi-note { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
 
+.hours-table.resumen-auto { width: auto; min-width: 360px; table-layout: auto; }
+.hours-table.resumen-auto th, .hours-table.resumen-auto td { white-space: nowrap; padding: 6px 14px; }
+.hours-table.resumen-auto th:first-child, .hours-table.resumen-auto td:first-child { width: auto; }
+.hours-table.resumen-auto td:nth-child(2) { text-align: right; }
 </style>
 </head>
 <body>
@@ -1164,7 +1168,7 @@ function renderResumenTurno() {
     dibujados++;
 
     html += `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
-    html += `<table class="hours-table"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
+    html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
     if (!rows.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
     } else if (!visibleFields.length) {
