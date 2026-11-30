@@ -15,6 +15,7 @@ Reglas:
 Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_ultimo).
 """
 from datetime import datetime, timezone
+from bisect import bisect_right
 from statistics import median
 from typing import Dict, List, Optional
 
@@ -99,6 +100,25 @@ def _operando_fraccion(corriente: List[list], a: float, b: float) -> Optional[fl
     return on / total if total else None
 
 
+UMBRAL_DETENIDO = 5           # A: bajo esto el chancador está detenido
+
+
+def _detenido_fn(corriente: Optional[List[list]]):
+    """Devuelve f(t) -> True si el último valor válido de corriente antes de t indica detención."""
+    if not corriente:
+        return lambda t: False
+    ts, vs, ult = [], [], None
+    for t, v in corriente:
+        if v is not None:
+            ult = v
+        ts.append(t); vs.append(ult)
+
+    def f(t):
+        i = bisect_right(ts, t) - 1
+        return i >= 0 and vs[i] is not None and vs[i] <= UMBRAL_DETENIDO
+    return f
+
+
 def _valor_en(puntos: List[list], t: float):
     """Último valor válido a la fecha t."""
     v = None
@@ -124,15 +144,18 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                           activo=hasta >= activo_desde))
 
     # 2. Bad Input / DETENIDO. En digitales (solo se activan en falla) y equipos de respaldo
-    # estar DETENIDO es lo normal, así que no se marca.
-    malos = len(puntos) - len(validos)
+    # estar DETENIDO es lo normal, así que no se marca. Tampoco cuentan los Bad Input con el
+    # chancador detenido (corriente en 0): en cada detención PI registra 0 y luego Bad Input.
+    detenido = _detenido_fn(corriente)
+    malos_pts = [p for p in puntos if p[1] is None and not detenido(p[0])]
+    malos = len(malos_pts)
     if malos and lim.get("tipo") != "digital" and not lim.get("respaldo"):
         pct = 100 * malos / len(puntos)
         ult_h = [p for p in puntos if p[0] >= activo_desde]
-        pct_h = 100 * sum(1 for p in ult_h if p[1] is None) / len(ult_h) if ult_h else 0
+        pct_h = 100 * sum(1 for p in malos_pts if p[0] >= activo_desde) / len(ult_h) if ult_h else 0
         nivel = "crit" if pct_h >= BAD_PCT_CRIT else "warn"
         if pct >= BAD_PCT_WARN or pct_h >= BAD_PCT_WARN:
-            ultimos_malos = [p[0] for p in puntos if p[1] is None]
+            ultimos_malos = [p[0] for p in malos_pts]
             add("bad", nivel, f"{pct:.0f}% de datos Bad Input/DETENIDO en 12 h ({pct_h:.0f}% en la última hora)",
                 ultimos_malos[0], ultimos_malos[-1])
 
