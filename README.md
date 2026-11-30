@@ -39,3 +39,13 @@ La web (`/api/resumen`) ahora lee desde Supabase, por lo que puedes ver el hist�
 ---
 
 **Nota**: El plan gratuito de Supabase tiene 500 MB de base de datos, suficiente para meses de resúmenes horarios.
+
+## 6. Histórico de varios días
+
+`GET /api/historico?desde=YYYY-MM-DD&hasta=YYYY-MM-DD&tags=TAG1,TAG2`
+
+- Si no se indica `desde`, usa `dias` (por defecto 7, máximo 31) hacia atrás desde `hasta` (por defecto hoy).
+- `tags` es opcional.
+- Pagina la consulta a Supabase de 1000 en 1000 filas, porque ese es el máximo que entrega por consulta.
+
+En la web, el botón **Histórico 7 días** muestra las señales seleccionadas (o las filtradas, si no hay ninguna seleccionada) con un gráfico horario, las líneas de alarma y una tabla por turno.
