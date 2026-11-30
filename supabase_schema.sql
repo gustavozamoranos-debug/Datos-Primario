@@ -31,3 +31,14 @@ CREATE INDEX IF NOT EXISTS idx_resumenes_fecha ON resumenes(fecha);
 CREATE INDEX IF NOT EXISTS idx_resumenes_hora ON resumenes(hora);
 CREATE INDEX IF NOT EXISTS idx_resumenes_tag_fecha_hora ON resumenes(tag, fecha, hora);
 -- Para upsert: ALTER TABLE resumenes ADD CONSTRAINT resumenes_tag_fecha_hora_key UNIQUE (tag, fecha, hora);
+
+-- Datos crudos del último TXT subido por señal (últimas 12 h). Se reemplaza en cada subida.
+CREATE TABLE IF NOT EXISTS crudos_ultimo (
+    tag TEXT PRIMARY KEY,
+    archivo TEXT,
+    subido_en TIMESTAMPTZ DEFAULT NOW(),
+    desde TIMESTAMP,
+    hasta TIMESTAMP,
+    n INTEGER,
+    puntos JSONB NOT NULL DEFAULT '[]'::jsonb  -- [[epoch_seg_hora_local, valor|null], ...]
+);
