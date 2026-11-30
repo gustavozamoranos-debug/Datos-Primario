@@ -605,14 +605,19 @@ const UMBRALES = {
     alarma_alta: 88, 
     alarma_baja: 40, 
     alarma_bajo_bajo: 25 
-  }
+  },
+  // Digitales de falla: normalmente DETENIDO (0); cualquier activación (≥ 1) es alarma crítica
+  "S110CR001041:RUN": { activacion: 1 },
+  "S110CR001041:RUN_BBA": { activacion: 1 },
+  "S110CR001:LAL016": { activacion: 1 }
 };
 
 function getStatus(tag, valor, tipo = "promedio") {
   const u = UMBRALES[tag];
   if (!u || valor == null) return "ok";
   
-  // Trip / Alta-Alta / Bajo-Bajo = crítico
+  // Trip / Alta-Alta / Bajo-Bajo / activación de digital de falla = crítico
+  if (u.activacion && valor >= u.activacion) return "crit";
   if (u.trip && valor >= u.trip) return "crit";
   if (u.alarma_alta_alta && valor >= u.alarma_alta_alta) return "crit";
   if (u.alarma_bajo_bajo && valor <= u.alarma_bajo_bajo) return "crit";
@@ -1675,7 +1680,7 @@ function piLeave() {
 
 const UMBRAL_LABELS = {
   trip: ['Trip'], alarma_alta_alta: ['Alta-alta'], alarma_alta: ['Alarma alta'],
-  alarma_baja: ['Alarma baja'], alarma_bajo_bajo: ['Bajo-bajo']
+  alarma_baja: ['Alarma baja'], alarma_bajo_bajo: ['Bajo-bajo'], activacion: ['Activación']
 };
 
 function limpiarFiltros() {
