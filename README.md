@@ -49,3 +49,7 @@ La web (`/api/resumen`) ahora lee desde Supabase, por lo que puedes ver el hist�
 - Pagina la consulta a Supabase de 1000 en 1000 filas, porque ese es el máximo que entrega por consulta.
 
 En la página principal, arriba de las tablas, hay una tendencia con estilo PI ProcessBook. Tiene rango Desde/Hasta, accesos rápidos (8 h, 12 h, 1 d, 3 d, 7 d), navegación ◀ ▶, zoom, escala única o múltiple, mínimo y máximo manuales, y líneas de límite. Usa este endpoint.
+
+## 7. Datos crudos para la tendencia
+
+Cada vez que se sube un TXT, también se guardan sus puntos crudos de las últimas 12 horas en la tabla `crudos_ultimo`. Hay una fila por señal y solo se conserva el último archivo, porque cada subida reemplaza a la anterior. `GET /api/crudos` los entrega. La tendencia usa los datos crudos donde existen y el resumen horario para el resto del rango. El histórico horario (`resumenes`) no cambia.

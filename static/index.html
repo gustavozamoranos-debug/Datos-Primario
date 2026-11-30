@@ -1191,6 +1191,8 @@ let piLimites = localStorage.getItem('piLimites') !== '0';
 let piTrazas = JSON.parse(localStorage.getItem('piTrazas') || 'null');   // null = nunca configurado
 let piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
 let piCargando = false;
+let piCrudos = {};          // tag -> { desde, hasta, pts: [{t, v}] } del último TXT (últimas 12 h)
+let piCrudosEn = 0;
 let piChart = null;
 
 function piGuardar() {
@@ -1288,7 +1290,33 @@ function piZoom(f) {
   piSetRango(h - nueva, h, h >= Date.now() - 1000);
 }
 
+// Segundos "hora local como UTC" (formato que guarda el backend) -> ms en hora local del navegador
+function crudoAMs(seg) {
+  const d = new Date(seg * 1000);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()).getTime();
+}
+
+async function piCargarCrudos() {
+  if (Date.now() - piCrudosEn < 55000) return;
+  try {
+    const res = await fetch('/api/crudos');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    const out = {};
+    (data.crudos || []).forEach(c => {
+      const pts = (c.puntos || []).map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v), crudo: true }));
+      if (!pts.length) return;
+      out[(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
+    });
+    piCrudos = out;
+    piCrudosEn = Date.now();
+  } catch (e) {
+    console.warn('Sin datos crudos:', e.message);
+  }
+}
+
 async function piCargar() {
+  await piCargarCrudos();
   const dDesde = fechaLocal(piDesde), dHasta = fechaLocal(piHasta);
   const cubre = piCache.desde && piCache.desde <= dDesde && piCache.hasta >= dHasta;
   const fresco = !piLive || (Date.now() - piCache.cargadoEn) < 55000;
@@ -1373,7 +1401,12 @@ function dibujarPI() {
   const trazas = piTrazas.map((tag, i) => {
     if (!tag) return null;
     const s = senales.find(x => x.tag === tag);
-    return s ? { s, color: PI_COLORES[i], pts: piPuntos(porTag[tag]) } : null;
+    if (!s) return null;
+    const horarios = piPuntos(porTag[tag]);
+    const crudo = piCrudos[tag.toUpperCase()] || (s.short === 'STOCKPILE' && Object.entries(piCrudos).find(([k]) => k.includes('STOCKPILE'))?.[1]);
+    // Datos crudos donde existen (últimas 12 h del último TXT); antes, resumen horario
+    const pts = crudo ? horarios.filter(p => p.t < crudo.desde).concat(crudo.pts) : horarios;
+    return { s, color: PI_COLORES[i], pts, crudo };
   }).filter(Boolean);
 
   // ----- Leyenda / selector de trazas -----
@@ -1382,7 +1415,7 @@ function dibujarPI() {
     const on = piTrazas.includes(s.tag);
     const sinDatos = !porTag[s.tag].length;
     const tr = trazas.find(t => t.s.tag === s.tag);
-    const ult = tr && tr.pts.filter(p => p.t <= piHasta).slice(-1)[0];
+    const ult = tr && tr.pts.filter(p => p.v != null && p.t <= piHasta).slice(-1)[0];
     return `<button type="button" class="pi-tag ${on ? 'on' : ''}" ${sinDatos && !on ? 'disabled title="Sin datos en el rango"' : `title="${s.tag} · ${s.desc}"`} onclick="piToggleTraza('${s.tag}')">
       <span class="sw" style="${on ? `background:${tr ? tr.color : '#999'};border-color:#333` : ''}"></span>${s.short}
       ${on && ult ? `<span class="val" data-tag="${s.tag}">${ult.v.toFixed(1).replace('.', ',')}</span>` : ''}</button>`;
@@ -1395,7 +1428,7 @@ function dibujarPI() {
   const X = t => left + (t - piDesde) / (piHasta - piDesde) * iw;
 
   // Escalas
-  const visibles = trazas.map(tr => tr.pts.filter(p => p.t >= piDesde && p.t <= piHasta).map(p => p.v));
+  const visibles = trazas.map(tr => tr.pts.filter(p => p.v != null && p.t >= piDesde && p.t <= piHasta).map(p => p.v));
   const manualLo = piYMin !== '' ? Number(piYMin) : null, manualHi = piYMax !== '' ? Number(piYMax) : null;
   let escalas;
   if (piEscala === 'unica') {
@@ -1467,9 +1500,15 @@ function dibujarPI() {
     const Y = Yf(escalas[i]);
     let d = '', prev = null;
     tr.pts.forEach(p => {
-      d += `${prev && p.t - prev.t <= 2 * PI_HORA ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`;
+      if (p.v == null) { prev = null; return; }   // dato malo / detenido: corta la línea
+      const continua = prev && (p.crudo ? true : p.t - prev.t <= 2 * PI_HORA);
+      d += `${continua ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`;
       prev = p;
     });
+    // Marca donde empiezan los datos crudos
+    if (tr.crudo && tr.crudo.desde > piDesde && tr.crudo.desde < piHasta && i === 0) {
+      svg += `<line x1="${X(tr.crudo.desde)}" x2="${X(tr.crudo.desde)}" y1="${top}" y2="${top + ih}" stroke="#d1d5db" stroke-width="1" stroke-dasharray="2 4"/>`;
+    }
     if (d) svg += `<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="1.4" stroke-linejoin="round"/>`;
   });
   svg += `</g>`;
@@ -1487,8 +1526,11 @@ function dibujarPI() {
   piChart = { trazas, X, W, left, iw };
 
   const etiqueta = { promedio: 'promedio', maximo: 'máximo', minimo: 'mínimo', final: 'valor final' }[piSerie];
+  const conCrudo = trazas.filter(tr => tr.crudo);
+  const desdeCrudo = conCrudo.length ? Math.min(...conCrudo.map(tr => tr.crudo.desde)) : null;
   document.getElementById('piNote').textContent =
-    `Cada punto es el ${etiqueta} de una hora (la web guarda resúmenes horarios, no cada dato de PI).` +
+    (conCrudo.length ? `Datos crudos de PI desde ${fmtPI(desdeCrudo)} (últimas 12 h del último TXT subido, línea punteada). Antes de eso, ` : '') +
+    `${conCrudo.length ? 'cada' : 'Cada'} punto es el ${etiqueta} de una hora.` +
     (piSerie === 'maximo' || piSerie === 'minimo' ? ' Se dibuja en el instante exacto en que ocurrió.' : '') +
     ` ${piCache.data.length ? '' : 'Sin datos en el rango.'}`;
 }
@@ -1502,9 +1544,15 @@ function piHover(ev) {
   cur.setAttribute('x1', sx); cur.setAttribute('x2', sx); cur.setAttribute('visibility', 'visible');
   const filas = c.trazas.map(tr => {
     // Valor vigente en ese instante: el punto más cercano (dentro de 1 h)
-    let best = null;
-    tr.pts.forEach(p => { if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; });
-    const ok = best && Math.abs(best.t - t) <= PI_HORA;
+    let best = null, ok = false;
+    if (tr.crudo && t >= tr.crudo.desde) {
+      // Valor vigente: último dato crudo anterior al cursor (como el cursor de PI)
+      for (const p of tr.pts) { if (p.crudo && p.t <= t) best = p; else if (p.crudo && p.t > t) break; }
+      ok = !!best && best.v != null;
+    } else {
+      tr.pts.forEach(p => { if (p.v != null && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p; });
+      ok = !!best && Math.abs(best.t - t) <= PI_HORA;
+    }
     const span = document.querySelector(`.pi-tag .val[data-tag="${tr.s.tag}"]`);
     if (span && ok) span.textContent = best.v.toFixed(1).replace('.', ',');
     const st = ok ? getStatus(tr.s.tag, best.v) : 'ok';

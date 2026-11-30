@@ -56,6 +56,12 @@ async def upload_file(file: UploadFile = File(...)):
         # Guardar en Supabase (si está configurado)
         if supabase:
             guardar_en_supabase(resultado)
+            # Datos crudos (solo el último archivo, últimas 12 h) para la tendencia.
+            # Si falla no debe afectar el histórico horario.
+            try:
+                guardar_crudos(data, file.filename)
+            except Exception as e:
+                print(f"WARN crudos {file.filename}: {type(e).__name__}: {e}")
         
         return {
             "status": "ok",
@@ -150,6 +156,55 @@ def _dedup_latest(filas):
         if prev is None or (r.get("fecha_proceso") or "") > (prev.get("fecha_proceso") or ""):
             latest[key] = r
     return list(latest.values())
+
+
+CRUDOS_HORAS = 12
+_EPOCH = datetime(1970, 1, 1)
+
+
+def guardar_crudos(data: dict, archivo: str):
+    """Reemplaza los datos crudos de la señal con las últimas 12 h del archivo subido.
+
+    Los tiempos de PI vienen en hora local sin zona; se guardan como segundos
+    desde 1970 tratando esa hora local como si fuera UTC (el navegador la
+    vuelve a convertir a hora local sin desfase).
+    """
+    tag = (data.get("tag") or "").strip()
+    pts = [p for p in data.get("points", []) if p.get("time") is not None]
+    if not tag or not pts:
+        return
+    pts.sort(key=lambda p: p["time"])
+    hasta = pts[-1]["time"]
+    desde = hasta - timedelta(hours=CRUDOS_HORAS)
+    puntos = []
+    for p in pts:
+        if p["time"] < desde:
+            continue
+        v = p.get("value")
+        puntos.append([int((p["time"] - _EPOCH).total_seconds()),
+                       None if (p.get("is_bad") or v is None) else round(float(v), 3)])
+    supabase.table("crudos_ultimo").upsert({
+        "tag": tag,
+        "archivo": archivo,
+        "subido_en": datetime.utcnow().isoformat(),
+        "desde": max(desde, pts[0]["time"]).isoformat(),
+        "hasta": hasta.isoformat(),
+        "n": len(puntos),
+        "puntos": puntos,
+    }, on_conflict="tag").execute()
+
+
+@app.get("/api/crudos")
+async def crudos(tags: str = None):
+    """Datos crudos del último archivo subido por señal (últimas 12 h)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    lista = [t.strip() for t in (tags or "").split(",") if t.strip()]
+    q = supabase.table("crudos_ultimo").select("tag,archivo,subido_en,desde,hasta,n,puntos")
+    if lista:
+        q = q.in_("tag", lista)
+    resp = q.execute()
+    return JSONResponse(content={"crudos": resp.data or []})
 
 
 @app.get("/api/resumen")
