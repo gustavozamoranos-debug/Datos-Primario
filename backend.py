@@ -8,7 +8,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 import shutil
-from datetime import datetime
+from datetime import datetime, date, timedelta
 
 from procesador import procesar_tag_completo, parse_pi_txt
 from supabase import create_client, Client
@@ -124,31 +124,97 @@ def guardar_en_supabase(resultado: dict):
             supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora").execute()
 
 
+PAGE_SIZE = 1000  # Supabase/PostgREST entrega como máximo 1000 filas por consulta
+
+
+def _fetch_all(build_query, max_rows: int = 50000):
+    """Ejecuta la consulta por páginas hasta traer todas las filas."""
+    filas = []
+    inicio = 0
+    while inicio < max_rows:
+        resp = build_query().range(inicio, inicio + PAGE_SIZE - 1).execute()
+        data = resp.data or []
+        filas.extend(data)
+        if len(data) < PAGE_SIZE:
+            break
+        inicio += PAGE_SIZE
+    return filas
+
+
+def _dedup_latest(filas):
+    """Quedarse solo con el registro más reciente por tag + fecha + hora."""
+    latest = {}
+    for r in filas:
+        key = ((r.get("tag") or "").upper(), r.get("fecha"), r.get("hora"))
+        prev = latest.get(key)
+        if prev is None or (r.get("fecha_proceso") or "") > (prev.get("fecha_proceso") or ""):
+            latest[key] = r
+    return list(latest.values())
+
+
 @app.get("/api/resumen")
 async def resumen(fecha: str = None):
     """Devuelve resúmenes desde Supabase filtrados por fecha (opcional)"""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
-    
-    query = supabase.table("resumenes").select("*")
-    if fecha:
-        query = query.eq("fecha", fecha)
-    response = query.order("fecha_proceso", desc=True).limit(5000).execute()
-    
-    # Quedarnos solo con el más reciente por tag + fecha + hora
-    latest = {}
-    for r in response.data:
-        key = (r.get("tag", "").upper(), r.get("fecha"), r.get("hora"))
-        if key not in latest:
-            latest[key] = r
-    
-    ultimo = None
-    if response.data:
-        fechas = [r.get("fecha_proceso") for r in response.data if r.get("fecha_proceso")]
-        if fechas:
-            ultimo = max(fechas)
-    return JSONResponse(content={"resultados": list(latest.values()), "ultimo_dato": ultimo})
 
+    def q():
+        query = supabase.table("resumenes").select("*")
+        if fecha:
+            query = query.eq("fecha", fecha)
+        return query.order("fecha_proceso", desc=True).order("id", desc=True)
+
+    filas = _fetch_all(q, max_rows=5000 if not fecha else 50000)
+    fechas = [r.get("fecha_proceso") for r in filas if r.get("fecha_proceso")]
+    ultimo = max(fechas) if fechas else None
+    return JSONResponse(content={"resultados": _dedup_latest(filas), "ultimo_dato": ultimo})
+
+
+HISTORICO_COLUMNAS = (
+    "id,tag,fecha,hora,fecha_proceso,n,promedio,promedio_sin_carga,maximo,minimo,final,inicio,"
+    "arranques,sobre_100_sin,sobre_100_con,sobre_150_sin,sobre_150_con,sobre_180_sin,sobre_180_con,"
+    "tiempo_con_carga,tiempo_sin_carga,tiempo_detenido,tiempo_sobre_100,tiempo_sobre_150,tiempo_sobre_180,"
+    "maximo_ts,minimo_ts"
+)
+
+
+@app.get("/api/historico")
+async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = None):
+    """Histórico horario entre dos fechas (por defecto, los últimos 7 días).
+
+    - desde / hasta: fechas YYYY-MM-DD (ambas inclusive).
+    - dias: si no se indica 'desde', se calcula como hasta - (dias - 1). Máximo 31.
+    - tags: lista separada por comas para filtrar sensores (opcional).
+    """
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    try:
+        f_hasta = date.fromisoformat(hasta) if hasta else datetime.utcnow().date()
+        dias = max(1, min(int(dias or 7), 31))
+        f_desde = date.fromisoformat(desde) if desde else f_hasta - timedelta(days=dias - 1)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fecha inválida, usa YYYY-MM-DD")
+    if f_desde > f_hasta:
+        f_desde, f_hasta = f_hasta, f_desde
+    if (f_hasta - f_desde).days > 31:
+        raise HTTPException(status_code=400, detail="El rango máximo es de 32 días")
+
+    lista_tags = [t.strip() for t in (tags or "").split(",") if t.strip()]
+
+    def q():
+        query = supabase.table("resumenes").select(HISTORICO_COLUMNAS) \
+            .gte("fecha", f_desde.isoformat()).lte("fecha", f_hasta.isoformat())
+        if lista_tags:
+            query = query.in_("tag", lista_tags)
+        return query.order("fecha").order("hora").order("id")
+
+    filas = _dedup_latest(_fetch_all(q))
+    filas.sort(key=lambda r: ((r.get("tag") or "").upper(), r.get("fecha") or "", r.get("hora") or 0))
+    return JSONResponse(content={
+        "desde": f_desde.isoformat(),
+        "hasta": f_hasta.isoformat(),
+        "resultados": filas,
+    })
 
 
 @app.get("/api/fechas")
@@ -158,14 +224,14 @@ async def listar_fechas():
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     
     try:
-        response = supabase.table("resumenes") \
-            .select("fecha") \
-            .not_.is_("fecha", "null") \
-            .order("fecha", desc=True) \
-            .execute()
-        
+        filas = _fetch_all(lambda: supabase.table("resumenes")
+                           .select("fecha")
+                           .not_.is_("fecha", "null")
+                           .order("fecha", desc=True)
+                           .order("id", desc=True))
+
         fechas = sorted(list(set(
-            r["fecha"] for r in response.data if r.get("fecha")
+            r["fecha"] for r in filas if r.get("fecha")
         )), reverse=True)
         return JSONResponse(content={"fechas": fechas})
     except Exception as e:

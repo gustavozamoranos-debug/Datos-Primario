@@ -109,6 +109,46 @@
 .resumen-table td:first-child { text-align: left; width: 40%; }
 .resumen-table td:nth-child(2) { text-align: right; width: 25%; }
 .resumen-table td:nth-child(3) { text-align: left; width: 35%; color: var(--muted); }
+
+/* Filtros del panel izquierdo */
+.sidebar-filters { position: sticky; top: -12px; background: white; z-index: 5; padding: 0 0 8px 0; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.sidebar-filters input[type=search] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem; }
+.sidebar-filters input[type=search]:focus { outline: 2px solid #fed7aa; border-color: var(--primary); }
+.filter-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; user-select: none; color: var(--muted); }
+.chip input { accent-color: var(--primary); margin: 0; }
+.chip.on { background: #fff7ed; border-color: var(--primary); color: var(--text); }
+.sel-info { font-size: 0.75rem; color: var(--muted); margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.link-btn { background: none; color: var(--primary); border: none; padding: 0; font-size: 0.75rem; cursor: pointer; text-decoration: underline; }
+.category-header { flex-wrap: wrap; row-gap: 4px; }
+.cat-actions { display: flex; gap: 6px; flex-basis: 100%; }
+.cat-actions button { background: white; color: var(--muted); border: 1px solid var(--border); padding: 1px 6px; font-size: 0.7rem; border-radius: 4px; }
+.cat-actions button:hover { color: var(--text); border-color: var(--primary); }
+.empty-filter { font-size: 0.8rem; color: var(--muted); padding: 10px 4px; text-align: center; }
+.view-banner { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
+button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+/* Histórico */
+.hist-controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 0.85rem; margin-bottom: 4px; }
+.hist-chart { position: relative; }
+.hist-chart svg { width: 100%; height: auto; display: block; }
+.hist-tip { position: absolute; pointer-events: none; background: #1e293b; color: #fff; font-size: 0.78rem; padding: 6px 10px; border-radius: 6px; white-space: nowrap; display: none; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.hist-stats { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.8rem; color: var(--muted); margin: 4px 0 6px; }
+.hist-stats b { color: var(--text); font-weight: 600; }
+.hist-table-wrap { overflow-x: auto; }
+.hist-table-wrap .hours-table { table-layout: auto; min-width: 900px; }
+.hist-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.hist-chip { display: inline-flex; align-items: center; gap: 6px; background: white; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 0.78rem; }
+.hist-chip.on { color: var(--text); border-color: #94a3b8; font-weight: 600; }
+.hist-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+.hist-chip .sw { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
+.hist-hours th, .hist-hours td { padding: 4px 6px; white-space: nowrap; font-size: 0.75rem; }
+.hist-hours .var-col { position: sticky; left: 0; background: #fff; z-index: 2; min-width: 170px; text-align: left; font-weight: 500; box-shadow: 1px 0 0 var(--border); }
+.hist-hours thead .var-col { background: #f8fafc; }
+.hist-hours th:first-child:not(.var-col) { width: auto; text-align: center; padding-left: 6px; }
+.hist-hours .dia-head { background: #f1f5f9; font-weight: 600; }
+.hist-hours .dia-ini { border-left: 2px solid #94a3b8; }
+.hist-hours th.turno-ini { color: var(--primary); }
+details.hist-details summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -128,12 +168,21 @@
     <button id="btn">Actualizar</button>
     <button id="btnFechas" type="button">Listar fechas</button>
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
+    <button id="btnHistorico" type="button" style="background:#0f766e;">Histórico 7 días</button>
   </div>
   <div class="info">Último: <span id="ultimo">-</span> · Ahora: <span id="horaActual">-</span></div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
 <div class="layout">
   <div class="sidebar" id="sidebar">
+    <div class="sidebar-filters">
+      <input id="sensorSearch" type="search" placeholder="Buscar señal (ej. TIT, presión, 028)" autocomplete="off">
+      <div class="filter-chips">
+        <label class="chip" id="chipAlarma"><input type="checkbox" id="fltAlarma"> Solo con alarma</label>
+        <label class="chip" id="chipDatos"><input type="checkbox" id="fltDatos"> Solo con datos</label>
+      </div>
+      <div id="selInfo" class="sel-info"></div>
+    </div>
     <div id="sensorList"></div>
   </div>
   <div class="main" id="main">
@@ -191,16 +240,98 @@ function debounce(fn, ms) {
     timer = setTimeout(() => fn.apply(this, args), ms);
   };
 }
-const debouncedRender = debounce(() => {
-  if (summaryMode) renderResumenTurno();
-  else renderMultiDetail();
-}, 50);
+const debouncedRender = debounce(() => renderCurrentView(), 50);
 
 let currentData = [];
-let summaryMode = false;
-let selectedTags = new Set();
-let summarySelectedTags = new Set();
+// Vista actual: 'tabla' | 'resumen' | 'historico'
+let viewMode = 'tabla';
+let summaryMode = false;   // se mantiene por compatibilidad (true cuando viewMode === 'resumen')
+// Una sola selección de sensores, compartida por la tabla, el resumen y el histórico.
+let selectedTags = new Set(JSON.parse(localStorage.getItem('selectedTags') || '[]'));
 const summaryVisibleVars = {};
+// Filtros del panel izquierdo
+let filtroTexto = '';
+let filtroAlarma = localStorage.getItem('filtroAlarma') === '1';
+let filtroDatos = localStorage.getItem('filtroDatos') === '1';
+
+function saveSelection() {
+  localStorage.setItem('selectedTags', JSON.stringify([...selectedTags]));
+}
+
+function setView(mode) {
+  viewMode = mode;
+  summaryMode = mode === 'resumen';
+  document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
+  document.getElementById('btnHistorico').classList.toggle('view-active', mode === 'historico');
+  renderSensorList();
+  renderCurrentView();
+}
+
+function renderCurrentView() {
+  if (viewMode === 'resumen') renderResumenTurno();
+  else if (viewMode === 'historico') renderHistorico();
+  else renderMultiDetail();
+}
+
+function normalizar(txt) {
+  return (txt || '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function sensorPasaFiltros(s) {
+  if (filtroAlarma && s.st === 'ok') return false;
+  if (filtroDatos && !s.hasData) return false;
+  if (filtroTexto) {
+    const catLabel = STRUCTURE[s.cat] ? STRUCTURE[s.cat].label : '';
+    const hay = normalizar(`${s.tag} ${s.short} ${s.desc} ${catLabel}`);
+    const palabras = normalizar(filtroTexto).split(/\s+/).filter(Boolean);
+    if (!palabras.every(p => hay.includes(p))) return false;
+  }
+  return true;
+}
+
+function hayFiltrosActivos() {
+  return !!(filtroTexto || filtroAlarma || filtroDatos);
+}
+
+// Tags que muestran el resumen y el histórico: los seleccionados; si no hay ninguno, los que pasan los filtros.
+function getTagsParaVista() {
+  const stats = computeSensorStats();
+  if (selectedTags.size > 0) {
+    return { tags: stats.filter(s => selectedTags.has(s.tag)), modo: 'seleccion', total: stats.length };
+  }
+  return { tags: stats.filter(sensorPasaFiltros), modo: hayFiltrosActivos() ? 'filtro' : 'todas', total: stats.length };
+}
+
+function rowMatchesSensor(s, rowTag) {
+  const rt = (rowTag || '').toUpperCase();
+  return rt === s.tag.toUpperCase() || (s.short === 'STOCKPILE' && rt.includes('STOCKPILE'));
+}
+
+function bannerVista(info, verbo) {
+  const n = info.tags.length;
+  let txt;
+  if (info.modo === 'seleccion') txt = `${verbo} ${n} de ${info.total} señales seleccionadas.`;
+  else if (info.modo === 'filtro') txt = `Ninguna señal seleccionada: ${verbo.toLowerCase()} las ${n} señales que cumplen los filtros del panel.`;
+  else txt = `Ninguna señal seleccionada: ${verbo.toLowerCase()} todas las señales (${n}). Marca casillas en el panel izquierdo para acotar.`;
+  const btn = selectedTags.size ? `<button class="link-btn" onclick="limpiarSeleccion()">Limpiar selección</button>` : '';
+  return `<div class="view-banner"><span>${txt}</span>${btn}</div>`;
+}
+
+function limpiarSeleccion() {
+  selectedTags.clear();
+  saveSelection();
+  renderSensorList();
+  renderCurrentView();
+}
+
+function seleccionarCategoria(catId, marcar, ev) {
+  if (ev) ev.stopPropagation();
+  const stats = computeSensorStats().filter(s => s.cat === catId && sensorPasaFiltros(s));
+  stats.forEach(s => { if (marcar) selectedTags.add(s.tag); else selectedTags.delete(s.tag); });
+  saveSelection();
+  renderSensorList();
+  renderCurrentView();
+}
 
 let ventanaHoras = parseInt(localStorage.getItem('ventanaHoras') || '4');
 let showConfig = false;
@@ -599,7 +730,7 @@ async function cargar() {
       document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false});
     }
     renderSensorList();
-    renderMultiDetail();
+    renderCurrentView();
   } catch (e) {
     status.textContent = 'Error: ' + e.message;
   }
@@ -645,9 +776,8 @@ function renderSensorList() {
   if (showAlerts && alerts.length > 0) {
     html += `<div class="alarm-list">`;
     alerts.forEach(s => {
-      const activeSet = summaryMode ? summarySelectedTags : selectedTags;
-      const checked = activeSet.has(s.tag) ? 'checked' : '';
-      const active = activeSet.has(s.tag) ? 'active' : '';
+      const checked = selectedTags.has(s.tag) ? 'checked' : '';
+      const active = selectedTags.has(s.tag) ? 'active' : '';
       const dotClass = s.st === 'crit' ? 'status-crit' : 'status-warn';
       html += `<div class="sensor-item ${active}" onclick="toggleSelect('${s.tag}', event)">
         <div class="sensor-info">
@@ -660,25 +790,36 @@ function renderSensorList() {
     html += `</div>`;
   }
 
-  // Categorías con contadores exactos
+  // Categorías con contadores exactos (aplicando búsqueda y filtros)
+  let totalVisibles = 0;
   Object.entries(STRUCTURE).forEach(([catId, cat]) => {
-    const items = stats.filter(s => s.cat === catId);
+    const items = stats.filter(s => s.cat === catId && sensorPasaFiltros(s));
+    if (hayFiltrosActivos() && items.length === 0) return;
+    totalVisibles += items.length;
     const totalSensors = cat.sensors.length;
     const totalParams = cat.sensors.reduce((a, s) => a + s.params, 0);
     const totalVars = cat.sensors.reduce((a, s) => a + s.vars, 0);
-    const expanded = expandedCats[catId];
+    // Al buscar se despliegan las categorías para ver los resultados
+    const expanded = expandedCats[catId] || !!filtroTexto;
+    const nSel = cat.sensors.filter(s => selectedTags.has(s.tag)).length;
+    const conteo = hayFiltrosActivos()
+      ? `${items.length}/${totalSensors} sens`
+      : `${totalSensors} sens · ${totalParams} param · ${totalVars} var`;
 
     html += `<div class="category-header" onclick="toggleCategory('${catId}')">
-      <span style="color:${cat.color}">${cat.label}</span>
-      <span class="category-count">${totalSensors} sens · ${totalParams} param · ${totalVars} var · ${expanded ? '▼' : '▶'}</span>
+      <span style="color:${cat.color}">${cat.label}${nSel ? ` <span class="category-count">(${nSel} sel.)</span>` : ''}</span>
+      <span class="category-count">${conteo} · ${expanded ? '▼' : '▶'}</span>
+      <span class="cat-actions">
+        <button type="button" title="Marcar todas las señales visibles de ${cat.label}" onclick="seleccionarCategoria('${catId}', true, event)">Marcar todos</button>
+        <button type="button" title="Desmarcar las señales visibles de ${cat.label}" onclick="seleccionarCategoria('${catId}', false, event)">Ninguno</button>
+      </span>
     </div>`;
 
     if (expanded) {
       html += `<div class="category-content">`;
       items.forEach(s => {
-        const activeSet = summaryMode ? summarySelectedTags : selectedTags;
-      const checked = activeSet.has(s.tag) ? 'checked' : '';
-        const active = activeSet.has(s.tag) ? 'active' : '';
+        const checked = selectedTags.has(s.tag) ? 'checked' : '';
+        const active = selectedTags.has(s.tag) ? 'active' : '';
         const dotClass = s.st === 'crit' ? 'status-crit' : s.st === 'warn' ? 'status-warn' : 'status-ok';
         const opacity = s.hasData ? '1' : '0.55';
         html += `<div class="sensor-item ${active}" style="opacity:${opacity}" onclick="toggleSelect('${s.tag}', event)">
@@ -692,6 +833,20 @@ function renderSensorList() {
       html += `</div>`;
     }
   });
+
+  if (hayFiltrosActivos() && totalVisibles === 0) {
+    html += `<div class="empty-filter">Ninguna señal coincide con los filtros.<br><button class="link-btn" onclick="limpiarFiltros()">Quitar filtros</button></div>`;
+  }
+
+  // Resumen de selección (fuera de la lista para no perder el foco del buscador)
+  const selInfo = document.getElementById('selInfo');
+  if (selInfo) {
+    selInfo.innerHTML = selectedTags.size
+      ? `<span>${selectedTags.size} señal${selectedTags.size !== 1 ? 'es' : ''} seleccionada${selectedTags.size !== 1 ? 's' : ''}</span><button class="link-btn" onclick="limpiarSeleccion()">Limpiar</button>`
+      : `<span>Sin selección${viewMode !== 'tabla' ? ': se muestran las señales filtradas' : ''}</span>`;
+  }
+  document.getElementById('chipAlarma').classList.toggle('on', filtroAlarma);
+  document.getElementById('chipDatos').classList.toggle('on', filtroDatos);
 
   list.innerHTML = html;
 }
@@ -708,22 +863,18 @@ function toggleCategory(cat) {
 
 function toggleSelect(tag, event) {
   if (event) event.stopPropagation();
-  const tags = summaryMode ? summarySelectedTags : selectedTags;
-  if (tags.has(tag)) {
-    tags.delete(tag);
+  if (selectedTags.has(tag)) {
+    selectedTags.delete(tag);
   } else {
-    tags.add(tag);
+    selectedTags.add(tag);
   }
+  saveSelection();
   renderSensorList();
-  if (summaryMode) {
-    renderResumenTurno();
-  } else {
-    renderMultiDetail();
-  }
+  renderCurrentView();
 }
 
 function renderMultiDetail() {
-  if (summaryMode) return;
+  if (viewMode !== 'tabla') return;
   const main = document.getElementById('main');
   if (selectedTags.size === 0) {
     main.innerHTML = `<div class="card">
@@ -897,156 +1048,522 @@ function selectAllSummaryVars(tag) {
 }
 
 
-let openSummaryDropdown = null;
+let openSummaryDropdown = null;   // id del menú ▼ abierto en el resumen (se mantiene abierto al re-dibujar)
 function toggleSummaryFilter(e, safeTag) {
   e.stopPropagation();
-  const drop = document.getElementById('summaryDrop_' + safeTag);
+  const id = 'summaryDrop_' + safeTag;
+  document.querySelectorAll('.excel-dropdown.open').forEach(d => { if (d.id !== id) d.classList.remove('open'); });
+  const drop = document.getElementById(id);
   if (!drop) return;
-  if (openSummaryDropdown && openSummaryDropdown !== drop) {
-    openSummaryDropdown.classList.remove('open');
-  }
   drop.classList.toggle('open');
-  openSummaryDropdown = drop.classList.contains('open') ? drop : null;
+  openSummaryDropdown = drop.classList.contains('open') ? id : null;
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.excel-filter') && openSummaryDropdown) {
-    openSummaryDropdown.classList.remove('open');
+    const d = document.getElementById(openSummaryDropdown);
+    if (d) d.classList.remove('open');
     openSummaryDropdown = null;
   }
 });
 
-function renderResumenTurno() {
-  if (!summaryMode) {
-    summarySelectedTags = new Set();
-  }
-  summaryMode = true;
-  renderSensorList();
-  try {
-  const main = document.getElementById('main');
-  const turno = turnoSelect.value;
-  const horasObj = getHoras(turno);
-  const horasTurno = horasObj.map(h => h.hora);
-  const porTag = {};
-  
-  // Solo datos del turno seleccionado
-  currentData.forEach(r => {
-    if (!horasTurno.includes(r.hora)) return;
-    const tag = (r.tag || '').toUpperCase();
-    if (!porTag[tag]) porTag[tag] = [];
-    porTag[tag].push(r);
-  });
+function formatTs(ts) {
+  const parts = ts.replace('T', ' ').split(' ');
+  const dp = parts[0].split('-');
+  return dp[2] + '-' + dp[1] + '-' + dp[0] + ' ' + (parts[1] || '').substring(0, 8);
+}
 
-  let html = '<div class="card"><h2>Resumen del Turno ' + turnoSelect.value + 
-    ' <button onclick="summaryMode=false;renderMultiDetail();" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button></h2>';
-  
-  // Ordenar por el orden del panel izquierdo
-  const orderedTags = [];
-  Object.values(STRUCTURE).forEach(cat => {
-    cat.sensors.forEach(s => {
-      const t = s.tag.toUpperCase();
-      if (porTag[t]) orderedTags.push(t);
-    });
-  });
-  // Agregar los que no estén en STRUCTURE
-  Object.keys(porTag).forEach(t => {
-    if (!orderedTags.includes(t)) orderedTags.push(t);
-  });
-  
-  orderedTags.forEach(tag => {
-    const rows = porTag[tag];
-    const info = getSensorInfo(tag);
-    const fields = getFieldsForTag(tag);
-    
-    // Check if sensor is selected in left panel
-    const isSelected = [...summarySelectedTags].some(t => t.toUpperCase() === tag);
-    if (!isSelected && summarySelectedTags.size > 0) return;
-    
-    // Check category expansion
-    let cat = 'otros';
-    for (const [catId, catObj] of Object.entries(STRUCTURE)) {
-      if (catObj.sensors.some(s => s.tag.toUpperCase() === tag || (s.short === 'STOCKPILE' && tag.includes('STOCKPILE')))) {
-        cat = catId;
-        break;
-      }
-    }
-    if (!expandedCats[cat]) return;
-    
-    const summaryVisible = ensureSummaryVisible(tag);
-    const visibleFields = fields.filter(([, label]) => summaryVisible.has(label));
-    if (!visibleFields.length) return;
-    
-    // Filter menu for this sensor
-    const safeTag = tag.replace(/[^a-zA-Z0-9]/g, '_');
-    const filterMenu = `<div class="excel-filter">
+function formatDuracion(seg) {
+  const h = Math.floor(seg / 3600);
+  const m = Math.floor((seg % 3600) / 60);
+  const s = Math.floor(seg % 60);
+  return String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+
+// Agrega un campo sobre varias horas (misma lógica que la hoja del Excel).
+// Devuelve { valor, horaStr, raw, campoTipo }
+function agregarCampo(campo, rows) {
+  const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora, fecha: r.fecha }))
+    .filter(x => x.v != null && x.v !== 0 && x.v !== '');
+  if (!vals.length) return { valor: '0,0', horaStr: '-', raw: null };
+  if (campo.startsWith('tiempo_') || campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) {
+    const total = vals.reduce((a, x) => a + Number(x.v), 0);
+    return { valor: campo.startsWith('tiempo_') ? formatDuracion(total) : String(Math.round(total)), horaStr: '', raw: total, suma: true };
+  }
+  if (campo === 'final' || campo === 'inicio') {
+    const ordenadas = [...rows].sort((a, b) => (a.fecha + String(a.hora).padStart(2,'0')).localeCompare(b.fecha + String(b.hora).padStart(2,'0')));
+    const item = campo === 'final'
+      ? [...ordenadas].reverse().find(r => r[campo] && r[campo] !== 0)
+      : ordenadas.find(r => r[campo] && r[campo] !== 0);
+    return { valor: item ? Number(item[campo]).toFixed(1).replace('.',',') : '0,0', horaStr: '-', raw: item ? Number(item[campo]) : null };
+  }
+  if (campo === 'maximo' || campo === 'minimo') {
+    const esMax = campo === 'maximo';
+    const item = vals.reduce((a, x) => (esMax ? Number(x.v) > Number(a.v) : Number(x.v) < Number(a.v)) ? x : a, vals[0]);
+    const horaStr = item.ts ? formatTs(item.ts) : String(item.hora).padStart(2,'0') + ':00';
+    return { valor: Number(item.v).toFixed(1).replace('.',','), horaStr, raw: Number(item.v) };
+  }
+  const avg = vals.reduce((a, x) => a + Number(x.v), 0) / vals.length;
+  return { valor: avg.toFixed(1).replace('.',','), horaStr: '', raw: avg };
+}
+
+function menuVariablesResumen(tag, safeTag, fields, summaryVisible) {
+  const abierto = openSummaryDropdown === 'summaryDrop_' + safeTag ? 'open' : '';
+  return `<div class="excel-filter">
       <button class="excel-filter-btn" onclick="toggleSummaryFilter(event, '${safeTag}')" title="Filtrar variables">&#9660;</button>
-      <div class="excel-dropdown" id="summaryDrop_${safeTag}">
+      <div class="excel-dropdown ${abierto}" id="summaryDrop_${safeTag}">
         <label class="excel-dropdown-item">
           <input type="checkbox" ${fields.every(([,l]) => summaryVisible.has(l)) ? 'checked' : ''} onchange="selectAllSummaryVars('${tag}')">
           (Seleccionar todo)
         </label>
+        <div class="excel-dropdown-sep"></div>
         ${fields.map(([, l]) => `<label class="excel-dropdown-item">
           <input type="checkbox" ${summaryVisible.has(l) ? 'checked' : ''} onchange="toggleSummaryVar('${tag}', '${l}')">
           ${l}
         </label>`).join('')}
       </div>
     </div>`;
-    
-    html += `<h3 style="margin:16px 0 8px;font-size:1rem;">${info ? info.short : tag} · ${info ? info.desc : ''}</h3>`;
-    html += `<table class="hours-table"><thead><tr><th style="text-align:left;">Variable ${filterMenu}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
-    
-    visibleFields.forEach(([campo, label]) => {
-      const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora })).filter(x => x.v != null && x.v !== 0 && x.v !== '');
-      if (!vals.length) {
-        html += `<tr><td style="text-align:left;">${label}</td><td>0,0</td><td>-</td></tr>`;
-        return;
-      }
-      
-      let valor, horaStr = '';
-      if (campo.startsWith('tiempo_') || campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) {
-        valor = vals.reduce((a, x) => a + Number(x.v), 0);
-        if (campo.startsWith('tiempo_')) {
-          const h = Math.floor(valor / 3600);
-          const m = Math.floor((valor % 3600) / 60);
-          const s = Math.floor(valor % 60);
-          valor = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
-        } else valor = Math.round(valor);
-      } else if (campo === 'final' || campo === 'inicio') {
-        const last = [...rows].reverse().find(r => r[campo] && r[campo] !== 0);
-        valor = last ? Number(last[campo]).toFixed(1).replace('.',',') : '0,0';
-        horaStr = '-';
-      } else if (campo === 'maximo') {
-        const maxItem = vals.reduce((a, x) => Number(x.v) > Number(a.v) ? x : a, vals[0]);
-        valor = Number(maxItem.v).toFixed(1).replace('.',',');
-        if (maxItem.ts) {
-          const parts = maxItem.ts.replace('T', ' ').split(' ');
-          const dp = parts[0].split('-');
-          horaStr = dp[2] + '-' + dp[1] + '-' + dp[0] + ' ' + (parts[1] || '').substring(0, 8);
-        } else {
-          horaStr = String(maxItem.hora).padStart(2,'0') + ':00';
-        }
-      } else if (campo === 'minimo') {
-        const minItem = vals.reduce((a, x) => Number(x.v) < Number(a.v) ? x : a, vals[0]);
-        valor = Number(minItem.v).toFixed(1).replace('.',',');
-        if (minItem.ts) {
-          const parts = minItem.ts.replace('T', ' ').split(' ');
-          const dp = parts[0].split('-');
-          horaStr = dp[2] + '-' + dp[1] + '-' + dp[0] + ' ' + (parts[1] || '').substring(0, 8);
-        } else {
-          horaStr = String(minItem.hora).padStart(2,'0') + ':00';
-        }
-      } else {
-        const avg = vals.reduce((a, x) => a + Number(x.v), 0) / vals.length;
-        valor = avg.toFixed(1).replace('.',',');
-      }
-      
-      html += `<tr><td style="text-align:left;">${label}</td><td>${valor}</td><td>${horaStr}</td></tr>`;
+}
+
+function renderResumenTurno() {
+  if (viewMode !== 'resumen') { setView('resumen'); return; }
+  try {
+  const main = document.getElementById('main');
+  const turno = turnoSelect.value;
+  // Clave fecha_hora de cada hora del turno (el TB cruza la medianoche: 19–23 del día y 00–06 del día siguiente)
+  const fechaBase = fechaInput.value;
+  const clavesTurno = new Set(getHoras(turno).map(h => (h.diaOffset === 0 ? fechaBase : addDays(fechaBase, 1)) + '_' + h.hora));
+  const vista = getTagsParaVista();
+
+  let html = '<div class="card"><h2>Resumen del Turno ' + turno +
+    ' <button onclick="setView(\'tabla\')" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button></h2>';
+  html += bannerVista(vista, 'Mostrando');
+
+  let dibujados = 0;
+  vista.tags.forEach(s => {
+    // Solo datos del turno seleccionado
+    const rows = currentData.filter(r => rowMatchesSensor(s, r.tag) && clavesTurno.has(r.fecha + '_' + r.hora));
+    if (!rows.length && filtroDatos) return;
+    const tag = s.tag.toUpperCase();
+    const fields = getFieldsForTag(tag);
+    const summaryVisible = ensureSummaryVisible(tag);
+    const visibleFields = fields.filter(([, label]) => summaryVisible.has(label));
+    const safeTag = tag.replace(/[^a-zA-Z0-9]/g, '_');
+    const dot = s.st === 'crit' ? 'status-crit' : s.st === 'warn' ? 'status-warn' : 'status-ok';
+    dibujados++;
+
+    html += `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
+    html += `<table class="hours-table"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
+    if (!rows.length) {
+      html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
+    } else if (!visibleFields.length) {
+      html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Todas las variables ocultas (usa ▼)</td></tr>`;
+    }
+    if (rows.length) visibleFields.forEach(([campo, label]) => {
+      const ag = agregarCampo(campo, rows);
+      const isValueField = !ag.suma && ag.raw != null;
+      const st = isValueField ? getStatus(s.tag, ag.raw) : 'ok';
+      const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
+      html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
     html += '</tbody></table>';
   });
-  
+  if (!dibujados) {
+    html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
+  }
+
   html += '</div>';
   main.innerHTML = html;
-  } catch(e) { console.error(e); alert("Error: " + e.message); }
+  } catch(e) { console.error(e); document.getElementById('status').textContent = 'Error en resumen: ' + e.message; }
+}
+
+/* ===================== HISTÓRICO ===================== */
+let historicoDias = parseInt(localStorage.getItem('historicoDias') || '7');
+let historicoSerie = localStorage.getItem('historicoSerie') || 'banda';
+let historicoCache = { key: null, data: [], cargadoEn: 0, desde: null, hasta: null };
+let historicoCargando = false;
+const HIST_TTL_MS = 5 * 60 * 1000;
+const histCharts = {};
+
+function historicoRango() {
+  let hasta = fechaInput.value;
+  if (!hasta) {
+    const opts = [...fechaInput.options].map(o => o.value).filter(Boolean);
+    hasta = opts[0] || new Date().toISOString().slice(0, 10);
+  }
+  return { desde: addDays(hasta, -(historicoDias - 1)), hasta };
+}
+
+function turnoDe(fecha, hora) {
+  if (hora >= 7 && hora < 19) return { fecha, turno: 'TA' };
+  if (hora >= 19) return { fecha, turno: 'TB' };
+  return { fecha: addDays(fecha, -1), turno: 'TB' };
+}
+
+async function cargarHistorico(forzar = false) {
+  const { desde, hasta } = historicoRango();
+  const key = desde + '_' + hasta;
+  const fresco = historicoCache.key === key && (Date.now() - historicoCache.cargadoEn) < HIST_TTL_MS;
+  if ((fresco && !forzar) || historicoCargando) return;
+  historicoCargando = true;
+  const status = document.getElementById('status');
+  status.textContent = `Cargando histórico ${desde} → ${hasta}...`;
+  try {
+    // Se pide un día extra para completar el turno TB del último día (00:00–07:00)
+    const res = await fetch(`/api/historico?desde=${desde}&hasta=${addDays(hasta, 1)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    historicoCache = { key, data: data.resultados || [], cargadoEn: Date.now(), desde, hasta };
+    status.textContent = `Histórico ${desde} → ${hasta} · ${historicoCache.data.length} registros horarios`;
+  } catch (e) {
+    status.textContent = 'Error al cargar histórico: ' + e.message;
+  } finally {
+    historicoCargando = false;
+  }
+  if (viewMode === 'historico') renderHistorico();
+}
+
+function setHistoricoDias(v) { historicoDias = parseInt(v); localStorage.setItem('historicoDias', historicoDias); renderHistorico(); }
+function setHistoricoSerie(v) { historicoSerie = v; localStorage.setItem('historicoSerie', v); renderHistorico(); }
+
+const UMBRAL_LABELS = {
+  trip: ['Trip', 'crit'], alarma_alta_alta: ['Alta-alta', 'crit'], alarma_alta: ['Alarma alta', 'warn'],
+  alarma_baja: ['Alarma baja', 'warn'], alarma_bajo_bajo: ['Bajo-bajo', 'crit']
+};
+
+// Paleta categórica validada (8 colores). El color sigue a la señal mientras esté en el gráfico.
+const HIST_PALETA = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const HIST_MAX_SERIES = 8;
+let histPlotTags = JSON.parse(localStorage.getItem('histPlotTags') || '[]');   // orden = slot de color
+let historicoEscala = localStorage.getItem('historicoEscala') || 'auto';
+let histChart = null;
+let histVaciadoPorUsuario = false;   // 'Quitar todas' deja el gráfico vacío a propósito
+
+function saveHistPlot() { localStorage.setItem('histPlotTags', JSON.stringify(histPlotTags)); }
+function setHistoricoEscala(v) { historicoEscala = v; localStorage.setItem('historicoEscala', v); renderHistorico(); }
+
+function unidadDe(tag) {
+  const t = tag.toUpperCase();
+  if (t.includes(':II')) return 'A';
+  if (t.includes('TIT')) return '°C';
+  if (t.includes('PIT') || t.includes('DPI')) return 'presión';
+  if (t.includes('FIT')) return 'flujo';
+  if (t.includes('VIT')) return 'mA';
+  if (t.includes('ZIT') || t.includes('LIT') || t.includes('STOCKPILE')) return '%';
+  return 'estado';
+}
+
+function colorDe(tag) {
+  const i = histPlotTags.indexOf(tag);
+  return i >= 0 ? HIST_PALETA[i % HIST_PALETA.length] : '#94a3b8';
+}
+
+function toggleHistPlot(tag) {
+  histVaciadoPorUsuario = false;
+  const i = histPlotTags.indexOf(tag);
+  if (i >= 0) {
+    // Se deja el hueco para no repintar las demás señales
+    histPlotTags[i] = null;
+    while (histPlotTags.length && histPlotTags[histPlotTags.length - 1] == null) histPlotTags.pop();
+  } else {
+    const libre = histPlotTags.indexOf(null);
+    if (libre >= 0) histPlotTags[libre] = tag;
+    else if (histPlotTags.length < HIST_MAX_SERIES) histPlotTags.push(tag);
+    else { document.getElementById('status').textContent = `Máximo ${HIST_MAX_SERIES} señales a la vez en el gráfico. Quita una para agregar otra.`; return; }
+  }
+  saveHistPlot();
+  renderHistorico();
+}
+
+function histPlotTodas(tags) {
+  histVaciadoPorUsuario = false;
+  histPlotTags = tags.slice(0, HIST_MAX_SERIES);
+  saveHistPlot();
+  renderHistorico();
+}
+
+function renderHistorico() {
+  if (viewMode !== 'historico') { setView('historico'); return; }
+  const main = document.getElementById('main');
+  const { desde, hasta } = historicoRango();
+  const key = desde + '_' + hasta;
+  const vista = getTagsParaVista();
+
+  let html = `<div class="card"><h2>Histórico ${desde.split('-').reverse().join('-')} → ${hasta.split('-').reverse().join('-')}
+    <button onclick="setView('tabla')" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button></h2>
+    <div class="hist-controls">
+      <label>Período:
+        <select onchange="setHistoricoDias(this.value)">
+          ${[3, 7, 14].map(d => `<option value="${d}" ${historicoDias === d ? 'selected' : ''}>Últimos ${d} días</option>`).join('')}
+        </select>
+      </label>
+      <label>Serie:
+        <select onchange="setHistoricoSerie(this.value)">
+          <option value="promedio" ${historicoSerie === 'promedio' || historicoSerie === 'banda' ? 'selected' : ''}>Promedio horario</option>
+          <option value="maximo" ${historicoSerie === 'maximo' ? 'selected' : ''}>Máximo horario</option>
+          <option value="minimo" ${historicoSerie === 'minimo' ? 'selected' : ''}>Mínimo horario</option>
+          <option value="final" ${historicoSerie === 'final' ? 'selected' : ''}>Final de cada hora</option>
+        </select>
+      </label>
+      <label>Escala:
+        <select onchange="setHistoricoEscala(this.value)">
+          <option value="auto" ${historicoEscala === 'auto' ? 'selected' : ''}>Automática</option>
+          <option value="real" ${historicoEscala === 'real' ? 'selected' : ''}>Valores reales</option>
+          <option value="norm" ${historicoEscala === 'norm' ? 'selected' : ''}>Normalizada (0–100 %)</option>
+        </select>
+      </label>
+      <button onclick="cargarHistorico(true)" style="font-size:0.8rem;padding:4px 10px;">Recargar</button>
+    </div>`;
+
+  if (historicoCache.key !== key) {
+    main.innerHTML = html + `<p style="color:var(--muted);">Cargando datos…</p></div>`;
+    cargarHistorico();
+    return;
+  }
+  if (Date.now() - historicoCache.cargadoEn > HIST_TTL_MS) cargarHistorico();
+
+  html += bannerVista(vista, 'Mostrando');
+
+  // Filas por señal
+  const porTag = {};
+  vista.tags.forEach(s => { porTag[s.tag] = historicoCache.data.filter(r => rowMatchesSensor(s, r.tag)); });
+  const conDatos = vista.tags.filter(s => porTag[s.tag].length);
+  const disponibles = filtroDatos ? conDatos : vista.tags;
+
+  // Señales en el gráfico: las elegidas que sigan en la vista; si no hay, las primeras con datos
+  const enVista = new Set(disponibles.map(s => s.tag));
+  if (!histVaciadoPorUsuario && !histPlotTags.some(t => t && enVista.has(t))) {
+    histPlotTags = conDatos.slice(0, Math.min(4, HIST_MAX_SERIES)).map(s => s.tag);
+    saveHistPlot();
+  }
+  const plot = histPlotTags.map((t, i) => t && enVista.has(t) ? { s: disponibles.find(x => x.tag === t), color: HIST_PALETA[i] } : null).filter(Boolean);
+
+  // ----- Gráfico general -----
+  html += `<div class="card" style="margin-top:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h3 style="margin:0;font-size:1rem;">Tendencia general</h3>
+      <span style="font-size:0.8rem;color:var(--muted);">Marca hasta ${HIST_MAX_SERIES} señales ·
+        <button class="link-btn" onclick='histPlotTodas(${JSON.stringify(conDatos.map(s => s.tag))})'>Primeras ${HIST_MAX_SERIES}</button> ·
+        <button class="link-btn" onclick="histPlotTags=[];histVaciadoPorUsuario=true;saveHistPlot();renderHistorico()">Quitar todas</button></span>
+    </div>
+    <div class="hist-chips">
+      ${disponibles.map(s => {
+        const on = histPlotTags.includes(s.tag) && enVista.has(s.tag);
+        const sinDatos = !porTag[s.tag].length;
+        return `<button type="button" class="hist-chip ${on ? 'on' : ''}" ${sinDatos ? 'disabled title="Sin datos en el período"' : ''} onclick="toggleHistPlot('${s.tag}')">
+          <span class="sw" style="background:${on ? colorDe(s.tag) : 'transparent'};border-color:${on ? colorDe(s.tag) : '#cbd5e1'}"></span>${s.short}</button>`;
+      }).join('')}
+    </div>
+    <div class="hist-chart" id="histGeneral"></div>
+    <div id="histNota" style="font-size:0.75rem;color:var(--muted);margin-top:4px;"></div>
+  </div>`;
+
+  // ----- Tablas con datos por hora -----
+  disponibles.forEach(s => {
+    const rows = porTag[s.tag];
+    html += `<div class="card" style="margin-top:12px;">
+      <h3 style="margin:0 0 4px;font-size:1rem;">${s.short} <span style="font-weight:normal;color:var(--muted);font-size:0.9rem;">· ${s.desc}</span></h3>
+      ${rows.length ? historicoStats(s, rows) + historicoTablaHoras(s, rows, desde, hasta) : '<p style="color:var(--muted);">Sin datos en el período.</p>'}
+    </div>`;
+  });
+  if (!disponibles.length) html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
+  html += '</div>';
+  main.innerHTML = html;
+  dibujarGraficoGeneral(plot, porTag, desde, hasta);
+  // Las tablas parten mostrando las horas más recientes
+  document.querySelectorAll('.hist-table-wrap').forEach(w => { w.scrollLeft = w.scrollWidth; });
+}
+
+function historicoStats(s, rows) {
+  const maxR = rows.filter(r => r.maximo != null).reduce((a, r) => (!a || r.maximo > a.maximo) ? r : a, null);
+  const minR = rows.filter(r => r.minimo != null).reduce((a, r) => (!a || r.minimo < a.minimo) ? r : a, null);
+  let horasAlarma = 0, horasCrit = 0;
+  rows.forEach(r => {
+    const sts = [r.maximo, r.minimo, r.promedio].filter(v => v != null).map(v => getStatus(s.tag, v));
+    if (sts.includes('crit')) horasCrit++;
+    else if (sts.includes('warn')) horasAlarma++;
+  });
+  const f = (r, c) => r ? `<b>${Number(r[c]).toFixed(1).replace('.', ',')}</b> (${r[c + '_ts'] ? formatTs(r[c + '_ts']) : r.fecha + ' ' + String(r.hora).padStart(2, '0') + ':00'})` : '-';
+  return `<div class="hist-stats">
+    <span>Máx. período: ${f(maxR, 'maximo')}</span>
+    <span>Mín. período: ${f(minR, 'minimo')}</span>
+    <span>Horas en advertencia: <b>${horasAlarma}</b></span>
+    <span>Horas en crítico: <b>${horasCrit}</b></span>
+    <span>Horas con datos: <b>${rows.length}</b></span>
+  </div>`;
+}
+
+// Tabla hora a hora (mismo formato que la tabla del turno), con todas las horas del período
+function historicoTablaHoras(s, rows, desde, hasta) {
+  const byKey = {};
+  rows.forEach(r => { byKey[r.fecha + '_' + r.hora] = r; });
+  const horas = [];
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) for (let h = 0; h < 24; h++) horas.push({ fecha: d, hora: h });
+  const dias = [];
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) dias.push(d);
+  const head1 = dias.map(d => `<th colspan="24" class="dia-head">${d.split('-').reverse().join('-')}</th>`).join('');
+  const head2 = horas.map(x => `<th class="${x.hora === 0 ? 'dia-ini' : ''}${x.hora === 7 || x.hora === 19 ? ' turno-ini' : ''}" title="Turno ${turnoDe(x.fecha, x.hora).turno}">${String(x.hora).padStart(2, '0')}</th>`).join('');
+  const fields = getFieldsForTag(s.tag);
+  const body = fields.map(([campo, label]) => {
+    const cells = horas.map(x => {
+      const row = byKey[x.fecha + '_' + x.hora];
+      const cls = x.hora === 0 ? ' class="dia-ini"' : '';
+      const v = row?.[campo];
+      if (v == null || v === '') return `<td${cls} style="color:#cbd5e1;">-</td>`;
+      let display;
+      if (campo.startsWith('tiempo_')) display = `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+      else if (campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) display = Math.round(v);
+      else display = Number(v).toFixed(1).replace('.', ',');
+      const isValueField = !campo.startsWith('tiempo_') && campo !== 'n' && campo !== 'arranques' && !campo.startsWith('sobre_');
+      const st = isValueField ? getStatus(s.tag, Number(v)) : 'ok';
+      const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
+      const click = ((campo === 'maximo' || campo === 'minimo') && row[campo + '_ts']) ? ` onclick="mostrarTimestamp('${row[campo + '_ts']}', '${label}')"` : '';
+      return `<td${cls} style="${style}"${click}>${display}</td>`;
+    }).join('');
+    return `<tr><td class="var-col">${label}</td>${cells}</tr>`;
+  }).join('');
+  return `<div class="hist-table-wrap"><table class="hours-table hist-hours">
+    <thead><tr><th class="var-col" rowspan="2">Variable</th>${head1}</tr><tr>${head2}</tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
+
+function dibujarGraficoGeneral(plot, porTag, desde, hasta) {
+  const cont = document.getElementById('histGeneral');
+  const nota = document.getElementById('histNota');
+  if (!cont) return;
+  histChart = null;
+  if (!plot.length) { cont.innerHTML = '<p style="color:var(--muted);">Marca una o más señales arriba para graficarlas.</p>'; return; }
+  const W = 1000, H = 300, m = { l: 52, r: 96, t: 12, b: 28 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const t0 = new Date(desde + 'T00:00:00').getTime();
+  const t1 = new Date(addDays(hasta, 1) + 'T00:00:00').getTime();
+  const campo = historicoSerie === 'banda' ? 'promedio' : historicoSerie;
+  const unidades = new Set(plot.map(p => unidadDe(p.s.tag)));
+  const normalizar = historicoEscala === 'norm' || (historicoEscala === 'auto' && unidades.size > 1);
+
+  const series = plot.map(p => {
+    const pts = porTag[p.s.tag].map(r => ({ t: new Date(`${r.fecha}T${String(r.hora).padStart(2, '0')}:30:00`).getTime(), v: r[campo], r }))
+      .filter(x => x.v != null && x.t >= t0 && x.t <= t1).sort((a, b) => a.t - b.t);
+    const vs = pts.map(x => Number(x.v));
+    const lo = vs.length ? Math.min(...vs) : 0, hi = vs.length ? Math.max(...vs) : 1;
+    pts.forEach(x => { x.y = normalizar ? (hi > lo ? (x.v - lo) / (hi - lo) * 100 : 50) : Number(x.v); });
+    return { ...p, pts, lo, hi };
+  }).filter(sr => sr.pts.length);
+  if (!series.length) { cont.innerHTML = '<p style="color:var(--muted);">Sin datos en el período.</p>'; return; }
+
+  let lo, hi;
+  if (normalizar) { lo = 0; hi = 100; }
+  else { lo = Math.min(...series.map(s => s.lo)); hi = Math.max(...series.map(s => s.hi)); }
+  // Umbrales: solo con una señal y valores reales (con varias se confunden)
+  let umbrales = [];
+  if (series.length === 1 && !normalizar) {
+    const u = UMBRALES[series[0].s.tag] || {}, span0 = (hi - lo) || 1;
+    umbrales = Object.entries(UMBRAL_LABELS).filter(([k]) => u[k] != null).map(([k, [lbl, nivel]]) => ({ v: u[k], lbl, nivel }))
+      .filter(x => x.v >= lo - span0 * 0.6 && x.v <= hi + span0 * 0.6);
+    umbrales.forEach(x => { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); });
+  }
+  const pad = ((hi - lo) || 1) * 0.06; if (!normalizar) { lo -= pad; hi += pad; }
+  const X = t => m.l + (t - t0) / (t1 - t0) * iw;
+  const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+  const fmt = v => Number(v).toFixed(1).replace('.', ',');
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia general">`;
+  for (let d = addDays(desde, -1); d <= hasta; d = addDays(d, 1)) {
+    const a = Math.max(t0, new Date(d + 'T19:00:00').getTime()), b = Math.min(t1, new Date(addDays(d, 1) + 'T07:00:00').getTime());
+    if (b > a) svg += `<rect x="${X(a)}" y="${m.t}" width="${X(b) - X(a)}" height="${ih}" fill="#f1f5f9"/>`;
+  }
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) {
+    const a = new Date(d + 'T00:00:00').getTime();
+    svg += `<line x1="${X(a)}" x2="${X(a)}" y1="${m.t}" y2="${m.t + ih}" stroke="#cbd5e1" stroke-width="1"/>`;
+    svg += `<text x="${X(new Date(d + 'T12:00:00').getTime())}" y="${H - 8}" font-size="11" fill="#64748b" text-anchor="middle">${d.slice(8, 10)}-${d.slice(5, 7)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Y(v);
+    svg += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`;
+    svg += `<text x="${m.l - 6}" y="${y + 4}" font-size="11" fill="#64748b" text-anchor="end">${normalizar ? Math.round(v) + ' %' : fmt(v)}</text>`;
+  }
+  umbrales.forEach(x => {
+    const c = x.nivel === 'crit' ? '#dc2626' : '#d97706', y = Y(x.v);
+    svg += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="${c}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    svg += `<text x="${m.l + iw + 6}" y="${y + 4}" font-size="11" fill="#1e293b">${x.lbl} ${fmt(x.v)}</text>`;
+  });
+  series.forEach(sr => {
+    const segs = []; let cur = [];
+    sr.pts.forEach((p, i) => { if (i && p.t - sr.pts[i - 1].t > 90 * 60 * 1000) { segs.push(cur); cur = []; } cur.push(p); });
+    if (cur.length) segs.push(cur);
+    segs.forEach(sg => {
+      if (sg.length === 1) { svg += `<circle cx="${X(sg[0].t)}" cy="${Y(sg[0].y)}" r="2" fill="${sr.color}"/>`; return; }
+      svg += `<path d="${sg.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join('')}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    });
+    if (series.length === 1) {
+      sr.pts.forEach(p => {
+        const st = getStatus(sr.s.tag, Number(p.v));
+        if (st !== 'ok') svg += `<circle cx="${X(p.t)}" cy="${Y(p.y)}" r="4" fill="${st === 'crit' ? '#dc2626' : '#d97706'}" stroke="#fff" stroke-width="2"/>`;
+      });
+    }
+  });
+  // Etiquetas directas al final de cada línea (hasta 4 señales), separadas para que no se monten
+  if (series.length <= 4) {
+    const labels = series.map(sr => ({ sr, y: Y(sr.pts[sr.pts.length - 1].y) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
+    const exceso = labels.length ? labels[labels.length - 1].y - (m.t + ih) : 0;
+    if (exceso > 0) labels.forEach(l => { l.y -= exceso; });
+    labels.forEach(l => {
+      svg += `<text x="${m.l + iw + 6}" y="${l.y + 4}" font-size="11" fill="#1e293b"><tspan fill="${l.sr.color}">●</tspan> ${l.sr.s.short}</text>`;
+    });
+  }
+  svg += `<line id="histGeneral_x" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="#1e293b" stroke-width="1" visibility="hidden"/>`;
+  svg += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair" onmousemove="histHover(event)" onmouseleave="histLeave()"/>`;
+  svg += `</svg><div class="hist-tip" id="histGeneral_tip"></div>`;
+  cont.innerHTML = svg;
+  histChart = { series, X, t0, t1, W, m, iw, fmt, campo };
+  const etiquetaCampo = { promedio: 'promedio', maximo: 'máximo', minimo: 'mínimo', final: 'final' }[campo];
+  nota.textContent = (normalizar
+    ? `Escala normalizada: cada señal va de 0 % (su mínimo del período) a 100 % (su máximo), porque tienen unidades distintas. El tooltip muestra el valor real.`
+    : `Valores reales del ${etiquetaCampo} horario.`) + (series.length === 1 ? ' Líneas punteadas = umbrales de alarma/trip.' : ' Con una sola señal se muestran sus umbrales de alarma.') + ' Zona gris = turno TB (19:00–07:00).';
+}
+
+function histHover(ev) {
+  const c = histChart; if (!c) return;
+  const svg = ev.currentTarget.ownerSVGElement;
+  const box = svg.getBoundingClientRect();
+  const sx = (ev.clientX - box.left) / box.width * c.W;
+  const t = c.t0 + (sx - c.m.l) / c.iw * (c.t1 - c.t0);
+  // Hora más cercana con datos en cualquier serie
+  let bestT = null;
+  c.series.forEach(sr => sr.pts.forEach(p => { if (bestT == null || Math.abs(p.t - t) < Math.abs(bestT - t)) bestT = p.t; }));
+  if (bestT == null) return;
+  const x = c.X(bestT);
+  const line = document.getElementById('histGeneral_x');
+  line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible');
+  const d = new Date(bestT);
+  const fecha = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+  const hora = d.getHours();
+  let filas = c.series.map(sr => {
+    const p = sr.pts.find(p => p.t === bestT);
+    if (!p) return `<span style="color:${sr.color}">●</span> ${sr.s.short}: -`;
+    const st = getStatus(sr.s.tag, Number(p.v));
+    const est = st === 'crit' ? ' ⛔ crítico' : st === 'warn' ? ' ⚠ advertencia' : '';
+    return `<span style="color:${sr.color}">●</span> ${sr.s.short}: <b>${c.fmt(p.v)}</b>${est}`;
+  }).join('<br>');
+  const tip = document.getElementById('histGeneral_tip');
+  tip.innerHTML = `<b>${fecha} ${String(hora).padStart(2, '0')}:00</b> · Turno ${hora >= 7 && hora < 19 ? 'TA' : 'TB'}<br>${filas}`;
+  tip.style.display = 'block';
+  const px = x / c.W * box.width;
+  tip.style.left = (px + 12 + tip.offsetWidth > box.width ? px - tip.offsetWidth - 12 : px + 12) + 'px';
+  tip.style.top = '8px';
+}
+function histLeave() {
+  const l = document.getElementById('histGeneral_x'); if (l) l.setAttribute('visibility', 'hidden');
+  const tip = document.getElementById('histGeneral_tip'); if (tip) tip.style.display = 'none';
+}
+
+function limpiarFiltros() {
+  filtroTexto = ''; filtroAlarma = false; filtroDatos = false;
+  document.getElementById('sensorSearch').value = '';
+  document.getElementById('fltAlarma').checked = false;
+  document.getElementById('fltDatos').checked = false;
+  localStorage.setItem('filtroAlarma', '0'); localStorage.setItem('filtroDatos', '0');
+  renderSensorList(); renderCurrentView();
 }
 
 async function cargarFechas() {
@@ -1064,8 +1581,23 @@ async function cargarFechas() {
   } catch(e) {}
 }
 document.getElementById('btnFechas').addEventListener('click', cargarFechas);
-document.getElementById('btnResumen').addEventListener('click', renderResumenTurno);
-document.getElementById('btnActualizar')?.addEventListener('click', () => { summaryMode = false; });
+document.getElementById('btnResumen').addEventListener('click', () => setView('resumen'));
+document.getElementById('btnHistorico').addEventListener('click', () => setView('historico'));
+
+// Filtros del panel izquierdo
+const debouncedFiltro = debounce(() => { renderSensorList(); if (viewMode !== 'tabla') renderCurrentView(); }, 150);
+document.getElementById('sensorSearch').addEventListener('input', (e) => { filtroTexto = e.target.value.trim(); debouncedFiltro(); });
+document.getElementById('fltAlarma').checked = filtroAlarma;
+document.getElementById('fltDatos').checked = filtroDatos;
+document.getElementById('fltAlarma').addEventListener('change', (e) => {
+  filtroAlarma = e.target.checked; localStorage.setItem('filtroAlarma', filtroAlarma ? '1' : '0');
+  renderSensorList(); renderCurrentView();
+});
+document.getElementById('fltDatos').addEventListener('change', (e) => {
+  filtroDatos = e.target.checked; localStorage.setItem('filtroDatos', filtroDatos ? '1' : '0');
+  renderSensorList(); renderCurrentView();
+});
+renderSensorList();
 cargarFechas();
 </script>
 </body>
