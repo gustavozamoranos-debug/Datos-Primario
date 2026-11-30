@@ -262,8 +262,22 @@ function setView(mode) {
   viewMode = mode;
   summaryMode = mode === 'resumen';
   document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
+  const pt = document.getElementById('piTrend');
+  if (pt) pt.style.display = mode === 'resumen' ? 'none' : '';
   renderSensorList();
   renderCurrentView();
+}
+
+// Re-dibuja la vista sin perder la posición: ni el scroll de la página ni el del menú ▼ abierto
+function setMainHTML(html) {
+  const main = document.getElementById('main');
+  const wrap = document.getElementById('mainWrap');
+  const dd = main.querySelector('.excel-dropdown.open');
+  const ddId = dd ? dd.id : null, ddTop = dd ? dd.scrollTop : 0;
+  const top = wrap.scrollTop;
+  main.innerHTML = html;
+  wrap.scrollTop = top;
+  if (ddId) { const n = document.getElementById(ddId); if (n) n.scrollTop = ddTop; }
 }
 
 function renderCurrentView() {
@@ -978,7 +992,7 @@ function renderMultiDetail() {
       </div>`;
   });
 
-  main.innerHTML = html;
+  setMainHTML(html);
 }
 
 function toggleExcelFilter(e, tag) {
@@ -1170,7 +1184,7 @@ function renderResumenTurno() {
   }
 
   html += '</div>';
-  main.innerHTML = html;
+  setMainHTML(html);
   } catch(e) { console.error(e); document.getElementById('status').textContent = 'Error en resumen: ' + e.message; }
 }
 
@@ -1179,11 +1193,12 @@ function renderResumenTurno() {
 const PI_COLORES = ['#00ff00', '#ff00ff', '#ffff00', '#00ffff', '#f4c58e', '#ff0000', '#ffffff', '#000080', '#000000', '#ff8000'];
 const PI_MAX_TRAZAS = PI_COLORES.length;
 const PI_HORA = 3600 * 1000;
-let piDuracion = parseInt(localStorage.getItem('piDuracion') || String(12 * PI_HORA));
+const PI_MAX_HORAS = 12;
+let piDuracion = Math.min(PI_MAX_HORAS * PI_HORA, parseInt(localStorage.getItem('piDuracion') || String(PI_MAX_HORAS * PI_HORA)));
 let piHasta = Date.now();
 let piDesde = piHasta - piDuracion;
 let piLive = true;                       // "Hasta" = ahora (como '*' en PI)
-let piSerie = localStorage.getItem('piSerie') || 'promedio';
+const piSerie = 'promedio';   // fuera del tramo crudo se usa el promedio horario
 let piEscala = localStorage.getItem('piEscala') || 'unica';
 let piYMin = localStorage.getItem('piYMin') || '';
 let piYMax = localStorage.getItem('piYMax') || '';
@@ -1197,7 +1212,6 @@ let piChart = null;
 
 function piGuardar() {
   localStorage.setItem('piDuracion', piDuracion);
-  localStorage.setItem('piSerie', piSerie);
   localStorage.setItem('piEscala', piEscala);
   localStorage.setItem('piYMin', piYMin);
   localStorage.setItem('piYMax', piYMax);
@@ -1218,25 +1232,13 @@ function initPiTrend() {
   const cont = document.getElementById('piTrend');
   cont.innerHTML = `
     <div class="pi-bar">
-      <label>Desde <input type="datetime-local" step="1" id="piDesde"></label>
-      <label>Hasta <input type="datetime-local" step="1" id="piHasta"></label>
-      <button class="pi-btn" onclick="piAplicarFechas()">Aplicar</button>
-      <button class="pi-btn" onclick="piAhora()" title="Hasta = ahora, manteniendo la duración (como * en PI)">Ahora</button>
-      <span class="pi-sep"></span>
-      ${[[8, '8 h'], [12, '12 h'], [24, '1 d'], [72, '3 d'], [168, '7 d']].map(([h, l]) => `<button class="pi-btn" onclick="piRapido(${h})" title="*-${l.replace(' ', '')} a *">${l}</button>`).join('')}
-      <span class="pi-sep"></span>
-      <button class="pi-btn" onclick="piMover(-1)" title="Retroceder un período">◀</button>
-      <button class="pi-btn" onclick="piMover(1)" title="Avanzar un período">▶</button>
-      <button class="pi-btn" onclick="piZoom(0.5)" title="Acercar (mitad del período)">＋</button>
-      <button class="pi-btn" onclick="piZoom(2)" title="Alejar (doble del período)">－</button>
-      <span class="pi-sep"></span>
-      <label>Valor
-        <select id="piSerie" onchange="piSerie=this.value;piGuardar();dibujarPI()">
-          <option value="promedio">Promedio horario</option>
-          <option value="maximo">Máximo horario</option>
-          <option value="minimo">Mínimo horario</option>
-          <option value="final">Final de hora</option>
+      <label>Mostrar
+        <select id="piDur" onchange="piRapido(Number(this.value))">
+          ${[12, 8, 4, 2, 1].map(h => `<option value="${h}">Últimas ${h} h</option>`).join('')}
         </select></label>
+      <button class="pi-btn" id="piReset" onclick="piRapido(Number(document.getElementById('piDur').value))" style="display:none" title="Volver al período elegido, en vivo">⟲ Volver a en vivo</button>
+      <span style="color:var(--muted);font-size:0.78rem;">Arrastra sobre el gráfico para ver un tramo · doble clic para volver</span>
+      <span class="pi-sep"></span>
       <label>Escala
         <select id="piEscala" onchange="piEscala=this.value;piGuardar();dibujarPI()">
           <option value="unica">Única (todas las trazas)</option>
@@ -1244,50 +1246,71 @@ function initPiTrend() {
         </select></label>
       <label>Mín <input type="number" id="piYMin" placeholder="auto" onchange="piYMin=this.value;piGuardar();dibujarPI()"></label>
       <label>Máx <input type="number" id="piYMax" placeholder="auto" onchange="piYMax=this.value;piGuardar();dibujarPI()"></label>
-      <label><input type="checkbox" id="piLimites" onchange="piLimites=this.checked;piGuardar();dibujarPI()"> Límites</label>
+      <button class="pi-btn" id="piLimBtn" onclick="piToggleLimites()" title="Mostrar u ocultar las líneas rojas de alarma y trip"></button>
     </div>
     <div class="pi-trend" id="piPlot"></div>
     <div class="pi-legend" id="piLegend"></div>
     <div class="pi-note" id="piNote"></div>`;
-  document.getElementById('piSerie').value = piSerie;
+  document.getElementById('piDur').value = String(Math.round(piDuracion / PI_HORA));
   document.getElementById('piEscala').value = piEscala;
   document.getElementById('piYMin').value = piYMin;
   document.getElementById('piYMax').value = piYMax;
-  document.getElementById('piLimites').checked = piLimites;
+  piPintarBotonLimites();
+  window.addEventListener('mouseup', piDragFin);
   piSetRango(Date.now() - piDuracion, Date.now(), true);
-  // Refresco en vivo cada minuto
-  setInterval(() => { if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); }, 60000);
+  // Refresco en vivo cada minuto (si se está viendo un tramo elegido con el mouse, se mantiene)
+  setInterval(() => { if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 60000);
 }
 
+function piPintarBotonLimites() {
+  const b = document.getElementById('piLimBtn');
+  if (!b) return;
+  b.textContent = piLimites ? 'Ocultar alarmas/trip' : 'Mostrar alarmas/trip';
+  b.style.background = piLimites ? '#fee2e2' : '#e5e7eb';
+}
+function piToggleLimites() { piLimites = !piLimites; piGuardar(); piPintarBotonLimites(); dibujarPI(); }
+
 function piSetRango(desde, hasta, live = false) {
-  if (hasta <= desde) { document.getElementById('piNote').textContent = '"Hasta" debe ser posterior a "Desde".'; return; }
-  if (hasta - desde > 31 * 24 * PI_HORA) { document.getElementById('piNote').textContent = 'El rango máximo es de 31 días.'; return; }
-  piDesde = desde; piHasta = hasta; piDuracion = hasta - desde; piLive = live;
-  piGuardar();
-  document.getElementById('piDesde').value = inputLocal(desde);
-  document.getElementById('piHasta').value = inputLocal(hasta);
+  const minimo = Date.now() - PI_MAX_HORAS * PI_HORA - 60000;
+  desde = Math.max(desde, minimo);
+  if (hasta - desde < 60000) return;   // tramo demasiado corto
+  piDesde = desde; piHasta = hasta; piLive = live;
+  if (live) { piDuracion = hasta - desde; piGuardar(); }
+  document.getElementById('piReset').style.display = live ? 'none' : '';
   piCargar();
 }
 
-function piAplicarFechas() {
-  const d = new Date(document.getElementById('piDesde').value).getTime();
-  const h = new Date(document.getElementById('piHasta').value).getTime();
-  if (isNaN(d) || isNaN(h)) { document.getElementById('piNote').textContent = 'Fecha inválida.'; return; }
-  piSetRango(d, h, Math.abs(h - Date.now()) < 60000);
-}
-function piAhora() { piSetRango(Date.now() - piDuracion, Date.now(), true); }
 function piRapido(horas) { piSetRango(Date.now() - horas * PI_HORA, Date.now(), true); }
-function piMover(dir) {
-  let d = piDesde + dir * piDuracion, h = piHasta + dir * piDuracion;
-  if (h >= Date.now()) { h = Date.now(); d = h - piDuracion; }
-  piSetRango(d, h, h >= Date.now() - 1000);
+
+// ---- Selección de un tramo con el mouse (como el zoom de PI) ----
+let piDrag = null;
+function piXaT(ev) {
+  const c = piChart; const svg = ev.currentTarget.ownerSVGElement || ev.currentTarget;
+  const box = svg.getBoundingClientRect();
+  const sx = (ev.clientX - box.left) / box.width * c.W;
+  return { sx, t: piDesde + (sx - c.left) / c.iw * (piHasta - piDesde) };
 }
-function piZoom(f) {
-  const nueva = Math.max(PI_HORA, Math.min(31 * 24 * PI_HORA, piDuracion * f));
-  if (piLive) { piSetRango(piHasta - nueva, piHasta, true); return; }
-  const c = (piDesde + piHasta) / 2;
-  let h = Math.min(Date.now(), c + nueva / 2);
-  piSetRango(h - nueva, h, h >= Date.now() - 1000);
+function piDragInicio(ev) {
+  if (!piChart || ev.button !== 0) return;
+  ev.preventDefault();
+  piDrag = { x0: piXaT(ev).sx, x1: null };
+}
+function piDragMover(ev) {
+  if (!piDrag) return;
+  piDrag.x1 = piXaT(ev).sx;
+  const sel = document.getElementById('piSel');
+  const a = Math.min(piDrag.x0, piDrag.x1), b = Math.max(piDrag.x0, piDrag.x1);
+  sel.setAttribute('x', a); sel.setAttribute('width', b - a); sel.setAttribute('visibility', 'visible');
+}
+function piDragFin() {
+  if (!piDrag) return;
+  const d = piDrag; piDrag = null;
+  const sel = document.getElementById('piSel'); if (sel) sel.setAttribute('visibility', 'hidden');
+  if (d.x1 == null || Math.abs(d.x1 - d.x0) < 6) return;
+  const c = piChart;
+  const aT = piDesde + (Math.min(d.x0, d.x1) - c.left) / c.iw * (piHasta - piDesde);
+  const bT = piDesde + (Math.max(d.x0, d.x1) - c.left) / c.iw * (piHasta - piDesde);
+  piSetRango(aT, bT, false);
 }
 
 // Segundos "hora local como UTC" (formato que guarda el backend) -> ms en hora local del navegador
@@ -1452,7 +1475,7 @@ function dibujarPI() {
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos
-  const intervalos = [PI_HORA, 2 * PI_HORA, 3 * PI_HORA, 6 * PI_HORA, 12 * PI_HORA, 24 * PI_HORA, 48 * PI_HORA];
+  const intervalos = [5 * 60000, 10 * 60000, 15 * 60000, 30 * 60000, PI_HORA, 2 * PI_HORA, 3 * PI_HORA, 6 * PI_HORA, 12 * PI_HORA, 24 * PI_HORA, 48 * PI_HORA];
   const paso = intervalos.find(x => (piHasta - piDesde) / x <= 14) || 7 * 24 * PI_HORA;
   const d0 = new Date(piDesde); d0.setMinutes(0, 0, 0);
   if (paso >= 24 * PI_HORA) d0.setHours(0);
@@ -1515,12 +1538,14 @@ function dibujarPI() {
 
   // Barra inferior: inicio · duración · fin
   svg += `<text x="6" y="${H - 8}" font-size="13" fill="#ffffff">${fmtPI(piDesde)}</text>`;
-  svg += `<text x="${W / 2}" y="${H - 8}" font-size="13" fill="#ffffff" text-anchor="middle">${fmtDuracion(piHasta - piDesde)}${piLive ? ' · en vivo' : ''}</text>`;
+  svg += `<text x="${W / 2}" y="${H - 8}" font-size="13" fill="#ffffff" text-anchor="middle">${fmtDuracion(piHasta - piDesde)}${piLive ? ' · en vivo' : ' · tramo seleccionado'}</text>`;
   svg += `<text x="${W - 6}" y="${H - 8}" font-size="13" fill="#ffffff" text-anchor="end">${fmtPI(piHasta)}</text>`;
 
   // Cursor
   svg += `<line id="piCursor" x1="0" x2="0" y1="${top}" y2="${top + ih}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>`;
-  svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair" onmousemove="piHover(event)" onmouseleave="piLeave()"/>`;
+  svg += `<rect id="piSel" x="0" y="${top}" width="0" height="${ih}" fill="#ffffff" opacity="0.25" stroke="#ffffff" stroke-width="1" visibility="hidden" pointer-events="none"/>`;
+  svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair"
+    onmousedown="piDragInicio(event)" onmousemove="piDragMover(event);piHover(event)" onmouseleave="piLeave()" ondblclick="piRapido(Number(document.getElementById('piDur').value))"/>`;
   svg += `</svg><div class="pi-tip" id="piTip"></div>`;
   plotDiv.innerHTML = trazas.length ? svg : svg.replace('</svg>', `<text x="${W / 2}" y="${H / 2}" font-size="15" fill="#fff" text-anchor="middle">Elige una o más señales abajo para graficarlas</text></svg>`);
   piChart = { trazas, X, W, left, iw };
@@ -1531,7 +1556,6 @@ function dibujarPI() {
   document.getElementById('piNote').textContent =
     (conCrudo.length ? `Datos crudos de PI desde ${fmtPI(desdeCrudo)} (últimas 12 h del último TXT subido, línea punteada). Antes de eso, ` : '') +
     `${conCrudo.length ? 'cada' : 'Cada'} punto es el ${etiqueta} de una hora.` +
-    (piSerie === 'maximo' || piSerie === 'minimo' ? ' Se dibuja en el instante exacto en que ocurrió.' : '') +
     ` ${piCache.data.length ? '' : 'Sin datos en el rango.'}`;
 }
 
