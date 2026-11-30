@@ -48,4 +48,4 @@ La web (`/api/resumen`) ahora lee desde Supabase, por lo que puedes ver el hist�
 - `tags` es opcional.
 - Pagina la consulta a Supabase de 1000 en 1000 filas, porque ese es el máximo que entrega por consulta.
 
-En la web, el botón **Histórico 7 días** muestra las señales seleccionadas (o las filtradas, si no hay ninguna seleccionada) con un gráfico horario, las líneas de alarma y una tabla por turno.
+En la web, el botón **Histórico 7 días** muestra arriba un gráfico general con un selector de señales (hasta 8 a la vez) y, debajo, la tabla hora a hora de cada señal seleccionada (o filtrada).

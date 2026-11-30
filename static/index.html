@@ -136,6 +136,18 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .hist-stats b { color: var(--text); font-weight: 600; }
 .hist-table-wrap { overflow-x: auto; }
 .hist-table-wrap .hours-table { table-layout: auto; min-width: 900px; }
+.hist-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.hist-chip { display: inline-flex; align-items: center; gap: 6px; background: white; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 0.78rem; }
+.hist-chip.on { color: var(--text); border-color: #94a3b8; font-weight: 600; }
+.hist-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+.hist-chip .sw { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
+.hist-hours th, .hist-hours td { padding: 4px 6px; white-space: nowrap; font-size: 0.75rem; }
+.hist-hours .var-col { position: sticky; left: 0; background: #fff; z-index: 2; min-width: 170px; text-align: left; font-weight: 500; box-shadow: 1px 0 0 var(--border); }
+.hist-hours thead .var-col { background: #f8fafc; }
+.hist-hours th:first-child:not(.var-col) { width: auto; text-align: center; padding-left: 6px; }
+.hist-hours .dia-head { background: #f1f5f9; font-weight: 600; }
+.hist-hours .dia-ini { border-left: 2px solid #94a3b8; }
+.hist-hours th.turno-ini { color: var(--primary); }
 details.hist-details summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
 </style>
 </head>
@@ -1218,6 +1230,57 @@ const UMBRAL_LABELS = {
   alarma_baja: ['Alarma baja', 'warn'], alarma_bajo_bajo: ['Bajo-bajo', 'crit']
 };
 
+// Paleta categórica validada (8 colores). El color sigue a la señal mientras esté en el gráfico.
+const HIST_PALETA = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const HIST_MAX_SERIES = 8;
+let histPlotTags = JSON.parse(localStorage.getItem('histPlotTags') || '[]');   // orden = slot de color
+let historicoEscala = localStorage.getItem('historicoEscala') || 'auto';
+let histChart = null;
+let histVaciadoPorUsuario = false;   // 'Quitar todas' deja el gráfico vacío a propósito
+
+function saveHistPlot() { localStorage.setItem('histPlotTags', JSON.stringify(histPlotTags)); }
+function setHistoricoEscala(v) { historicoEscala = v; localStorage.setItem('historicoEscala', v); renderHistorico(); }
+
+function unidadDe(tag) {
+  const t = tag.toUpperCase();
+  if (t.includes(':II')) return 'A';
+  if (t.includes('TIT')) return '°C';
+  if (t.includes('PIT') || t.includes('DPI')) return 'presión';
+  if (t.includes('FIT')) return 'flujo';
+  if (t.includes('VIT')) return 'mA';
+  if (t.includes('ZIT') || t.includes('LIT') || t.includes('STOCKPILE')) return '%';
+  return 'estado';
+}
+
+function colorDe(tag) {
+  const i = histPlotTags.indexOf(tag);
+  return i >= 0 ? HIST_PALETA[i % HIST_PALETA.length] : '#94a3b8';
+}
+
+function toggleHistPlot(tag) {
+  histVaciadoPorUsuario = false;
+  const i = histPlotTags.indexOf(tag);
+  if (i >= 0) {
+    // Se deja el hueco para no repintar las demás señales
+    histPlotTags[i] = null;
+    while (histPlotTags.length && histPlotTags[histPlotTags.length - 1] == null) histPlotTags.pop();
+  } else {
+    const libre = histPlotTags.indexOf(null);
+    if (libre >= 0) histPlotTags[libre] = tag;
+    else if (histPlotTags.length < HIST_MAX_SERIES) histPlotTags.push(tag);
+    else { document.getElementById('status').textContent = `Máximo ${HIST_MAX_SERIES} señales a la vez en el gráfico. Quita una para agregar otra.`; return; }
+  }
+  saveHistPlot();
+  renderHistorico();
+}
+
+function histPlotTodas(tags) {
+  histVaciadoPorUsuario = false;
+  histPlotTags = tags.slice(0, HIST_MAX_SERIES);
+  saveHistPlot();
+  renderHistorico();
+}
+
 function renderHistorico() {
   if (viewMode !== 'historico') { setView('historico'); return; }
   const main = document.getElementById('main');
@@ -1235,14 +1298,19 @@ function renderHistorico() {
       </label>
       <label>Serie:
         <select onchange="setHistoricoSerie(this.value)">
-          <option value="banda" ${historicoSerie === 'banda' ? 'selected' : ''}>Promedio con banda mín–máx</option>
-          <option value="promedio" ${historicoSerie === 'promedio' ? 'selected' : ''}>Promedio horario</option>
+          <option value="promedio" ${historicoSerie === 'promedio' || historicoSerie === 'banda' ? 'selected' : ''}>Promedio horario</option>
           <option value="maximo" ${historicoSerie === 'maximo' ? 'selected' : ''}>Máximo horario</option>
           <option value="minimo" ${historicoSerie === 'minimo' ? 'selected' : ''}>Mínimo horario</option>
           <option value="final" ${historicoSerie === 'final' ? 'selected' : ''}>Final de cada hora</option>
         </select>
       </label>
-      <span style="color:var(--muted);">Termina en la fecha elegida arriba. Zona gris = turno TB (19:00–07:00).</span>
+      <label>Escala:
+        <select onchange="setHistoricoEscala(this.value)">
+          <option value="auto" ${historicoEscala === 'auto' ? 'selected' : ''}>Automática</option>
+          <option value="real" ${historicoEscala === 'real' ? 'selected' : ''}>Valores reales</option>
+          <option value="norm" ${historicoEscala === 'norm' ? 'selected' : ''}>Normalizada (0–100 %)</option>
+        </select>
+      </label>
       <button onclick="cargarHistorico(true)" style="font-size:0.8rem;padding:4px 10px;">Recargar</button>
     </div>`;
 
@@ -1254,24 +1322,55 @@ function renderHistorico() {
   if (Date.now() - historicoCache.cargadoEn > HIST_TTL_MS) cargarHistorico();
 
   html += bannerVista(vista, 'Mostrando');
-  const dibujar = [];
-  vista.tags.forEach(s => {
-    const rows = historicoCache.data.filter(r => rowMatchesSensor(s, r.tag));
-    if (!rows.length && filtroDatos) return;
-    const chartId = 'hist_' + s.tag.replace(/[^a-zA-Z0-9]/g, '_');
-    const color = (STRUCTURE[s.cat] || {}).color || '#f97316';
-    dibujar.push({ s, rows, chartId, color });
+
+  // Filas por señal
+  const porTag = {};
+  vista.tags.forEach(s => { porTag[s.tag] = historicoCache.data.filter(r => rowMatchesSensor(s, r.tag)); });
+  const conDatos = vista.tags.filter(s => porTag[s.tag].length);
+  const disponibles = filtroDatos ? conDatos : vista.tags;
+
+  // Señales en el gráfico: las elegidas que sigan en la vista; si no hay, las primeras con datos
+  const enVista = new Set(disponibles.map(s => s.tag));
+  if (!histVaciadoPorUsuario && !histPlotTags.some(t => t && enVista.has(t))) {
+    histPlotTags = conDatos.slice(0, Math.min(4, HIST_MAX_SERIES)).map(s => s.tag);
+    saveHistPlot();
+  }
+  const plot = histPlotTags.map((t, i) => t && enVista.has(t) ? { s: disponibles.find(x => x.tag === t), color: HIST_PALETA[i] } : null).filter(Boolean);
+
+  // ----- Gráfico general -----
+  html += `<div class="card" style="margin-top:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h3 style="margin:0;font-size:1rem;">Tendencia general</h3>
+      <span style="font-size:0.8rem;color:var(--muted);">Marca hasta ${HIST_MAX_SERIES} señales ·
+        <button class="link-btn" onclick='histPlotTodas(${JSON.stringify(conDatos.map(s => s.tag))})'>Primeras ${HIST_MAX_SERIES}</button> ·
+        <button class="link-btn" onclick="histPlotTags=[];histVaciadoPorUsuario=true;saveHistPlot();renderHistorico()">Quitar todas</button></span>
+    </div>
+    <div class="hist-chips">
+      ${disponibles.map(s => {
+        const on = histPlotTags.includes(s.tag) && enVista.has(s.tag);
+        const sinDatos = !porTag[s.tag].length;
+        return `<button type="button" class="hist-chip ${on ? 'on' : ''}" ${sinDatos ? 'disabled title="Sin datos en el período"' : ''} onclick="toggleHistPlot('${s.tag}')">
+          <span class="sw" style="background:${on ? colorDe(s.tag) : 'transparent'};border-color:${on ? colorDe(s.tag) : '#cbd5e1'}"></span>${s.short}</button>`;
+      }).join('')}
+    </div>
+    <div class="hist-chart" id="histGeneral"></div>
+    <div id="histNota" style="font-size:0.75rem;color:var(--muted);margin-top:4px;"></div>
+  </div>`;
+
+  // ----- Tablas con datos por hora -----
+  disponibles.forEach(s => {
+    const rows = porTag[s.tag];
     html += `<div class="card" style="margin-top:12px;">
       <h3 style="margin:0 0 4px;font-size:1rem;">${s.short} <span style="font-weight:normal;color:var(--muted);font-size:0.9rem;">· ${s.desc}</span></h3>
-      ${rows.length ? historicoStats(s, rows) : ''}
-      <div class="hist-chart" id="${chartId}">${rows.length ? '' : '<p style="color:var(--muted);">Sin datos en el período.</p>'}</div>
-      ${rows.length ? historicoTablaTurnos(s, rows, desde, hasta) : ''}
+      ${rows.length ? historicoStats(s, rows) + historicoTablaHoras(s, rows, desde, hasta) : '<p style="color:var(--muted);">Sin datos en el período.</p>'}
     </div>`;
   });
-  if (!dibujar.length) html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
+  if (!disponibles.length) html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
   html += '</div>';
   main.innerHTML = html;
-  dibujar.forEach(d => { if (d.rows.length) dibujarGraficoHistorico(d.s, d.rows, d.chartId, d.color, desde, hasta); });
+  dibujarGraficoGeneral(plot, porTag, desde, hasta);
+  // Las tablas parten mostrando las horas más recientes
+  document.querySelectorAll('.hist-table-wrap').forEach(w => { w.scrollLeft = w.scrollWidth; });
 }
 
 function historicoStats(s, rows) {
@@ -1293,135 +1392,169 @@ function historicoStats(s, rows) {
   </div>`;
 }
 
-function historicoTablaTurnos(s, rows, desde, hasta) {
-  const turnos = [];
-  for (let d = desde; d <= hasta; d = addDays(d, 1)) { turnos.push({ fecha: d, turno: 'TA' }); turnos.push({ fecha: d, turno: 'TB' }); }
-  const grupos = {};
-  rows.forEach(r => { const t = turnoDe(r.fecha, r.hora); (grupos[t.fecha + '_' + t.turno] = grupos[t.fecha + '_' + t.turno] || []).push(r); });
+// Tabla hora a hora (mismo formato que la tabla del turno), con todas las horas del período
+function historicoTablaHoras(s, rows, desde, hasta) {
+  const byKey = {};
+  rows.forEach(r => { byKey[r.fecha + '_' + r.hora] = r; });
+  const horas = [];
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) for (let h = 0; h < 24; h++) horas.push({ fecha: d, hora: h });
+  const dias = [];
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) dias.push(d);
+  const head1 = dias.map(d => `<th colspan="24" class="dia-head">${d.split('-').reverse().join('-')}</th>`).join('');
+  const head2 = horas.map(x => `<th class="${x.hora === 0 ? 'dia-ini' : ''}${x.hora === 7 || x.hora === 19 ? ' turno-ini' : ''}" title="Turno ${turnoDe(x.fecha, x.hora).turno}">${String(x.hora).padStart(2, '0')}</th>`).join('');
   const fields = getFieldsForTag(s.tag);
-  const head = turnos.map(t => `<th>${t.fecha.slice(8, 10)}-${t.fecha.slice(5, 7)}<span class="hour-time">${t.turno}</span></th>`).join('');
   const body = fields.map(([campo, label]) => {
-    const cells = turnos.map(t => {
-      const g = grupos[t.fecha + '_' + t.turno];
-      if (!g) return '<td style="color:var(--muted);">-</td>';
-      const ag = agregarCampo(campo, g);
-      const st = (!ag.suma && ag.raw != null) ? getStatus(s.tag, ag.raw) : 'ok';
+    const cells = horas.map(x => {
+      const row = byKey[x.fecha + '_' + x.hora];
+      const cls = x.hora === 0 ? ' class="dia-ini"' : '';
+      const v = row?.[campo];
+      if (v == null || v === '') return `<td${cls} style="color:#cbd5e1;">-</td>`;
+      let display;
+      if (campo.startsWith('tiempo_')) display = `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+      else if (campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) display = Math.round(v);
+      else display = Number(v).toFixed(1).replace('.', ',');
+      const isValueField = !campo.startsWith('tiempo_') && campo !== 'n' && campo !== 'arranques' && !campo.startsWith('sobre_');
+      const st = isValueField ? getStatus(s.tag, Number(v)) : 'ok';
       const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
-      const title = ag.horaStr && ag.horaStr !== '-' ? ` title="${ag.horaStr}"` : '';
-      return `<td style="${style}"${title}>${ag.valor}</td>`;
+      const click = ((campo === 'maximo' || campo === 'minimo') && row[campo + '_ts']) ? ` onclick="mostrarTimestamp('${row[campo + '_ts']}', '${label}')"` : '';
+      return `<td${cls} style="${style}"${click}>${display}</td>`;
     }).join('');
-    return `<tr><td style="text-align:left;font-weight:500;">${label}</td>${cells}</tr>`;
+    return `<tr><td class="var-col">${label}</td>${cells}</tr>`;
   }).join('');
-  return `<details class="hist-details"><summary>Tabla por turno (${turnos.length} turnos)</summary>
-    <div class="hist-table-wrap"><table class="hours-table"><thead><tr><th style="text-align:left;">Variable</th>${head}</tr></thead><tbody>${body}</tbody></table></div>
-  </details>`;
+  return `<div class="hist-table-wrap"><table class="hours-table hist-hours">
+    <thead><tr><th class="var-col" rowspan="2">Variable</th>${head1}</tr><tr>${head2}</tr></thead>
+    <tbody>${body}</tbody></table></div>`;
 }
 
-function dibujarGraficoHistorico(s, rows, chartId, color, desde, hasta) {
-  const cont = document.getElementById(chartId);
+function dibujarGraficoGeneral(plot, porTag, desde, hasta) {
+  const cont = document.getElementById('histGeneral');
+  const nota = document.getElementById('histNota');
   if (!cont) return;
-  const W = 1000, H = 230, m = { l: 48, r: 92, t: 10, b: 28 };
+  histChart = null;
+  if (!plot.length) { cont.innerHTML = '<p style="color:var(--muted);">Marca una o más señales arriba para graficarlas.</p>'; return; }
+  const W = 1000, H = 300, m = { l: 52, r: 96, t: 12, b: 28 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const t0 = new Date(desde + 'T07:00:00').getTime();
-  const t1 = new Date(addDays(hasta, 1) + 'T07:00:00').getTime();
-  const serie = historicoSerie === 'banda' ? 'promedio' : historicoSerie;
-  const pts = rows.map(r => ({
-    t: new Date(`${r.fecha}T${String(r.hora).padStart(2, '0')}:30:00`).getTime(),
-    v: r[serie], max: r.maximo, min: r.minimo, r
-  })).filter(p => p.t >= t0 && p.t <= t1 && p.v != null).sort((a, b) => a.t - b.t);
-  if (!pts.length) { cont.innerHTML = '<p style="color:var(--muted);">Sin datos en el período.</p>'; return; }
+  const t0 = new Date(desde + 'T00:00:00').getTime();
+  const t1 = new Date(addDays(hasta, 1) + 'T00:00:00').getTime();
+  const campo = historicoSerie === 'banda' ? 'promedio' : historicoSerie;
+  const unidades = new Set(plot.map(p => unidadDe(p.s.tag)));
+  const normalizar = historicoEscala === 'norm' || (historicoEscala === 'auto' && unidades.size > 1);
 
-  let vals = pts.map(p => p.v);
-  if (historicoSerie === 'banda') vals = vals.concat(pts.map(p => p.max).filter(v => v != null), pts.map(p => p.min).filter(v => v != null));
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  const span0 = (hi - lo) || Math.abs(hi) || 1;
-  const u = UMBRALES[s.tag] || {};
-  const umbrales = Object.entries(UMBRAL_LABELS).filter(([k]) => u[k] != null)
-    .map(([k, [lbl, nivel]]) => ({ v: u[k], lbl, nivel }))
-    .filter(x => x.v >= lo - span0 * 0.6 && x.v <= hi + span0 * 0.6);
-  umbrales.forEach(x => { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); });
-  const pad = ((hi - lo) || 1) * 0.08; lo -= pad; hi += pad;
+  const series = plot.map(p => {
+    const pts = porTag[p.s.tag].map(r => ({ t: new Date(`${r.fecha}T${String(r.hora).padStart(2, '0')}:30:00`).getTime(), v: r[campo], r }))
+      .filter(x => x.v != null && x.t >= t0 && x.t <= t1).sort((a, b) => a.t - b.t);
+    const vs = pts.map(x => Number(x.v));
+    const lo = vs.length ? Math.min(...vs) : 0, hi = vs.length ? Math.max(...vs) : 1;
+    pts.forEach(x => { x.y = normalizar ? (hi > lo ? (x.v - lo) / (hi - lo) * 100 : 50) : Number(x.v); });
+    return { ...p, pts, lo, hi };
+  }).filter(sr => sr.pts.length);
+  if (!series.length) { cont.innerHTML = '<p style="color:var(--muted);">Sin datos en el período.</p>'; return; }
 
+  let lo, hi;
+  if (normalizar) { lo = 0; hi = 100; }
+  else { lo = Math.min(...series.map(s => s.lo)); hi = Math.max(...series.map(s => s.hi)); }
+  // Umbrales: solo con una señal y valores reales (con varias se confunden)
+  let umbrales = [];
+  if (series.length === 1 && !normalizar) {
+    const u = UMBRALES[series[0].s.tag] || {}, span0 = (hi - lo) || 1;
+    umbrales = Object.entries(UMBRAL_LABELS).filter(([k]) => u[k] != null).map(([k, [lbl, nivel]]) => ({ v: u[k], lbl, nivel }))
+      .filter(x => x.v >= lo - span0 * 0.6 && x.v <= hi + span0 * 0.6);
+    umbrales.forEach(x => { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); });
+  }
+  const pad = ((hi - lo) || 1) * 0.06; if (!normalizar) { lo -= pad; hi += pad; }
   const X = t => m.l + (t - t0) / (t1 - t0) * iw;
   const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
   const fmt = v => Number(v).toFixed(1).replace('.', ',');
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia ${s.short}">`;
 
-  // Turnos TB sombreados y separadores de día
-  for (let d = desde; d <= hasta; d = addDays(d, 1)) {
-    const a = new Date(d + 'T19:00:00').getTime(), b = new Date(addDays(d, 1) + 'T07:00:00').getTime();
-    svg += `<rect x="${X(a)}" y="${m.t}" width="${X(b) - X(a)}" height="${ih}" fill="#f1f5f9"/>`;
-    const mid = new Date(d + 'T13:00:00').getTime();
-    svg += `<text x="${X(mid)}" y="${H - 8}" font-size="11" fill="#64748b" text-anchor="middle">${d.slice(8, 10)}-${d.slice(5, 7)}</text>`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia general">`;
+  for (let d = addDays(desde, -1); d <= hasta; d = addDays(d, 1)) {
+    const a = Math.max(t0, new Date(d + 'T19:00:00').getTime()), b = Math.min(t1, new Date(addDays(d, 1) + 'T07:00:00').getTime());
+    if (b > a) svg += `<rect x="${X(a)}" y="${m.t}" width="${X(b) - X(a)}" height="${ih}" fill="#f1f5f9"/>`;
   }
-  // Grilla Y
+  for (let d = desde; d <= hasta; d = addDays(d, 1)) {
+    const a = new Date(d + 'T00:00:00').getTime();
+    svg += `<line x1="${X(a)}" x2="${X(a)}" y1="${m.t}" y2="${m.t + ih}" stroke="#cbd5e1" stroke-width="1"/>`;
+    svg += `<text x="${X(new Date(d + 'T12:00:00').getTime())}" y="${H - 8}" font-size="11" fill="#64748b" text-anchor="middle">${d.slice(8, 10)}-${d.slice(5, 7)}</text>`;
+  }
   for (let i = 0; i <= 4; i++) {
     const v = lo + (hi - lo) * i / 4, y = Y(v);
     svg += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`;
-    svg += `<text x="${m.l - 6}" y="${y + 4}" font-size="11" fill="#64748b" text-anchor="end">${fmt(v)}</text>`;
+    svg += `<text x="${m.l - 6}" y="${y + 4}" font-size="11" fill="#64748b" text-anchor="end">${normalizar ? Math.round(v) + ' %' : fmt(v)}</text>`;
   }
-  // Umbrales
   umbrales.forEach(x => {
     const c = x.nivel === 'crit' ? '#dc2626' : '#d97706', y = Y(x.v);
     svg += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="${c}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
     svg += `<text x="${m.l + iw + 6}" y="${y + 4}" font-size="11" fill="#1e293b">${x.lbl} ${fmt(x.v)}</text>`;
   });
-  // Segmentos continuos (se corta la línea si faltan horas)
-  const segs = []; let cur = [];
-  pts.forEach((p, i) => { if (i && p.t - pts[i - 1].t > 90 * 60 * 1000) { segs.push(cur); cur = []; } cur.push(p); });
-  if (cur.length) segs.push(cur);
-  if (historicoSerie === 'banda') {
+  series.forEach(sr => {
+    const segs = []; let cur = [];
+    sr.pts.forEach((p, i) => { if (i && p.t - sr.pts[i - 1].t > 90 * 60 * 1000) { segs.push(cur); cur = []; } cur.push(p); });
+    if (cur.length) segs.push(cur);
     segs.forEach(sg => {
-      const ok = sg.filter(p => p.max != null && p.min != null);
-      if (ok.length < 2) return;
-      const d = ok.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.max).toFixed(1)}`).join('') +
-        [...ok].reverse().map(p => `L${X(p.t).toFixed(1)},${Y(p.min).toFixed(1)}`).join('') + 'Z';
-      svg += `<path d="${d}" fill="${color}" opacity="0.18"/>`;
+      if (sg.length === 1) { svg += `<circle cx="${X(sg[0].t)}" cy="${Y(sg[0].y)}" r="2" fill="${sr.color}"/>`; return; }
+      svg += `<path d="${sg.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join('')}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    });
+    if (series.length === 1) {
+      sr.pts.forEach(p => {
+        const st = getStatus(sr.s.tag, Number(p.v));
+        if (st !== 'ok') svg += `<circle cx="${X(p.t)}" cy="${Y(p.y)}" r="4" fill="${st === 'crit' ? '#dc2626' : '#d97706'}" stroke="#fff" stroke-width="2"/>`;
+      });
+    }
+  });
+  // Etiquetas directas al final de cada línea (hasta 4 señales), separadas para que no se monten
+  if (series.length <= 4) {
+    const labels = series.map(sr => ({ sr, y: Y(sr.pts[sr.pts.length - 1].y) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
+    const exceso = labels.length ? labels[labels.length - 1].y - (m.t + ih) : 0;
+    if (exceso > 0) labels.forEach(l => { l.y -= exceso; });
+    labels.forEach(l => {
+      svg += `<text x="${m.l + iw + 6}" y="${l.y + 4}" font-size="11" fill="#1e293b"><tspan fill="${l.sr.color}">●</tspan> ${l.sr.s.short}</text>`;
     });
   }
-  segs.forEach(sg => {
-    if (sg.length === 1) { svg += `<circle cx="${X(sg[0].t)}" cy="${Y(sg[0].v)}" r="2" fill="${color}"/>`; return; }
-    svg += `<path d="${sg.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join('')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
-  });
-  // Marcadores en horas con alarma
-  pts.forEach(p => {
-    const sts = [p.v, historicoSerie === 'banda' ? p.max : null, historicoSerie === 'banda' ? p.min : null].filter(v => v != null).map(v => getStatus(s.tag, v));
-    const st = sts.includes('crit') ? 'crit' : sts.includes('warn') ? 'warn' : 'ok';
-    if (st !== 'ok') svg += `<circle cx="${X(p.t)}" cy="${Y(p.v)}" r="4" fill="${st === 'crit' ? '#dc2626' : '#d97706'}" stroke="#fff" stroke-width="2"/>`;
-  });
-  svg += `<line id="${chartId}_x" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="#1e293b" stroke-width="1" visibility="hidden"/>`;
-  svg += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair"
-    onmousemove="histHover(event,'${chartId}')" onmouseleave="histLeave('${chartId}')"/>`;
-  svg += `</svg><div class="hist-tip" id="${chartId}_tip"></div>`;
+  svg += `<line id="histGeneral_x" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="#1e293b" stroke-width="1" visibility="hidden"/>`;
+  svg += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair" onmousemove="histHover(event)" onmouseleave="histLeave()"/>`;
+  svg += `</svg><div class="hist-tip" id="histGeneral_tip"></div>`;
   cont.innerHTML = svg;
-  histCharts[chartId] = { pts, X, t0, t1, W, m, iw, fmt };
+  histChart = { series, X, t0, t1, W, m, iw, fmt, campo };
+  const etiquetaCampo = { promedio: 'promedio', maximo: 'máximo', minimo: 'mínimo', final: 'final' }[campo];
+  nota.textContent = (normalizar
+    ? `Escala normalizada: cada señal va de 0 % (su mínimo del período) a 100 % (su máximo), porque tienen unidades distintas. El tooltip muestra el valor real.`
+    : `Valores reales del ${etiquetaCampo} horario.`) + (series.length === 1 ? ' Líneas punteadas = umbrales de alarma/trip.' : ' Con una sola señal se muestran sus umbrales de alarma.') + ' Zona gris = turno TB (19:00–07:00).';
 }
 
-function histHover(ev, chartId) {
-  const c = histCharts[chartId]; if (!c) return;
+function histHover(ev) {
+  const c = histChart; if (!c) return;
   const svg = ev.currentTarget.ownerSVGElement;
   const box = svg.getBoundingClientRect();
   const sx = (ev.clientX - box.left) / box.width * c.W;
   const t = c.t0 + (sx - c.m.l) / c.iw * (c.t1 - c.t0);
-  let best = c.pts[0];
-  c.pts.forEach(p => { if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; });
-  const line = document.getElementById(chartId + '_x');
-  const x = c.X(best.t);
+  // Hora más cercana con datos en cualquier serie
+  let bestT = null;
+  c.series.forEach(sr => sr.pts.forEach(p => { if (bestT == null || Math.abs(p.t - t) < Math.abs(bestT - t)) bestT = p.t; }));
+  if (bestT == null) return;
+  const x = c.X(bestT);
+  const line = document.getElementById('histGeneral_x');
   line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible');
-  const r = best.r, tn = turnoDe(r.fecha, r.hora);
-  const tip = document.getElementById(chartId + '_tip');
-  tip.innerHTML = `<b>${r.fecha.split('-').reverse().join('-')} ${String(r.hora).padStart(2, '0')}:00</b> · Turno ${tn.turno}<br>
-    Promedio: ${r.promedio != null ? c.fmt(r.promedio) : '-'}<br>
-    Máx: ${r.maximo != null ? c.fmt(r.maximo) : '-'}${r.maximo_ts ? ' (' + formatTs(r.maximo_ts).slice(11, 19) + ')' : ''} · Mín: ${r.minimo != null ? c.fmt(r.minimo) : '-'}<br>
-    Final: ${r.final != null ? c.fmt(r.final) : '-'}`;
+  const d = new Date(bestT);
+  const fecha = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+  const hora = d.getHours();
+  let filas = c.series.map(sr => {
+    const p = sr.pts.find(p => p.t === bestT);
+    if (!p) return `<span style="color:${sr.color}">●</span> ${sr.s.short}: -`;
+    const st = getStatus(sr.s.tag, Number(p.v));
+    const est = st === 'crit' ? ' ⛔ crítico' : st === 'warn' ? ' ⚠ advertencia' : '';
+    return `<span style="color:${sr.color}">●</span> ${sr.s.short}: <b>${c.fmt(p.v)}</b>${est}`;
+  }).join('<br>');
+  const tip = document.getElementById('histGeneral_tip');
+  tip.innerHTML = `<b>${fecha} ${String(hora).padStart(2, '0')}:00</b> · Turno ${hora >= 7 && hora < 19 ? 'TA' : 'TB'}<br>${filas}`;
   tip.style.display = 'block';
   const px = x / c.W * box.width;
-  tip.style.left = Math.min(px + 12, box.width - tip.offsetWidth - 4) + 'px';
+  tip.style.left = (px + 12 + tip.offsetWidth > box.width ? px - tip.offsetWidth - 12 : px + 12) + 'px';
   tip.style.top = '8px';
 }
-function histLeave(chartId) {
-  const l = document.getElementById(chartId + '_x'); if (l) l.setAttribute('visibility', 'hidden');
-  const tip = document.getElementById(chartId + '_tip'); if (tip) tip.style.display = 'none';
+function histLeave() {
+  const l = document.getElementById('histGeneral_x'); if (l) l.setAttribute('visibility', 'hidden');
+  const tip = document.getElementById('histGeneral_tip'); if (tip) tip.style.display = 'none';
 }
 
 function limpiarFiltros() {
