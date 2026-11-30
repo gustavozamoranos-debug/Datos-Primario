@@ -11,6 +11,8 @@ import shutil
 from datetime import datetime, date, timedelta
 
 from procesador import procesar_tag_completo, parse_pi_txt
+import calidad
+import time
 from supabase import create_client, Client
 
 app = FastAPI(title="Procesador PI - Histórico Supabase")
@@ -211,6 +213,37 @@ async def crudos(tags: str = None):
         q = q.in_("tag", lista)
     resp = q.execute()
     return JSONResponse(content={"crudos": resp.data or []})
+
+
+_calidad_cache = {"t": 0.0, "data": None}
+_limites_cache = {"t": 0.0, "data": None}
+
+
+def _limites_calidad():
+    """Límites del detector desde la tabla calidad_limites (cache 5 min). Si falla, usa los por defecto."""
+    if time.time() - _limites_cache["t"] < 300 and _limites_cache["data"] is not None:
+        return _limites_cache["data"]
+    try:
+        filas = supabase.table("calidad_limites").select("*").execute().data or []
+        data = {(f.get("tag") or "").upper(): f for f in filas}
+    except Exception as e:
+        print(f"WARN calidad_limites: {type(e).__name__}: {e}")
+        data = {}
+    _limites_cache.update(t=time.time(), data=data)
+    return data
+
+
+@app.get("/api/calidad")
+async def api_calidad():
+    """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal (cache 60 s)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    if time.time() - _calidad_cache["t"] < 60 and _calidad_cache["data"] is not None:
+        return JSONResponse(content=_calidad_cache["data"])
+    filas = supabase.table("crudos_ultimo").select("tag,subido_en,puntos").execute().data or []
+    data = calidad.evaluar_todo(filas, _limites_calidad())
+    _calidad_cache.update(t=time.time(), data=data)
+    return JSONResponse(content=data)
 
 
 @app.get("/api/resumen")

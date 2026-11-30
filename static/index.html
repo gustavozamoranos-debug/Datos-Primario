@@ -151,6 +151,18 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .hours-table.resumen-auto th, .hours-table.resumen-auto td { white-space: nowrap; padding: 6px 14px; }
 .hours-table.resumen-auto th:first-child, .hours-table.resumen-auto td:first-child { width: auto; }
 .hours-table.resumen-auto td:nth-child(2) { text-align: right; }
+.calidad-counter { background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-weight: 600; font-size: 0.9rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+.calidad-counter.zero { background: #f8fafc; border-color: var(--border); color: var(--muted); font-weight: 500; }
+.calidad-list { margin: -6px 0 12px; border: 1px solid #c7d2fe; border-top: none; border-radius: 0 0 8px 8px; padding: 6px 8px; font-size: 0.78rem; }
+.calidad-item { padding: 6px 4px; border-bottom: 1px solid #eef2ff; cursor: pointer; }
+.calidad-item:last-child { border-bottom: none; }
+.calidad-item b { font-size: 0.82rem; }
+.calidad-prob { color: #334155; margin-top: 2px; }
+.calidad-prob.hist { color: #94a3b8; }
+.q-badge { display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 0 5px; border-radius: 4px; margin-left: 6px; vertical-align: 1px; cursor: help; }
+.q-crit { background: #e0e7ff; color: #3730a3; border: 1px solid #6366f1; }
+.q-warn { background: #fef9c3; color: #854d0e; border: 1px solid #eab308; }
+.q-hist { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
 </style>
 </head>
 <body>
@@ -181,6 +193,7 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
       <div class="filter-chips">
         <label class="chip" id="chipAlarma"><input type="checkbox" id="fltAlarma"> Solo con alarma</label>
         <label class="chip" id="chipDatos"><input type="checkbox" id="fltDatos"> Solo con datos</label>
+        <label class="chip" id="chipCalidad"><input type="checkbox" id="fltCalidad"> Problema de señal</label>
       </div>
       <div id="selInfo" class="sel-info"></div>
     </div>
@@ -296,6 +309,7 @@ function normalizar(txt) {
 function sensorPasaFiltros(s) {
   if (filtroAlarma && s.st === 'ok') return false;
   if (filtroDatos && !s.hasData) return false;
+  if (filtroCalidad) { const q = calidadDe(s.tag); if (!q || q.estado === 'ok' || q.estado === 'hist') return false; }
   if (filtroTexto) {
     const catLabel = STRUCTURE[s.cat] ? STRUCTURE[s.cat].label : '';
     const hay = normalizar(`${s.tag} ${s.short} ${s.desc} ${catLabel}`);
@@ -306,7 +320,7 @@ function sensorPasaFiltros(s) {
 }
 
 function hayFiltrosActivos() {
-  return !!(filtroTexto || filtroAlarma || filtroDatos);
+  return !!(filtroTexto || filtroAlarma || filtroDatos || filtroCalidad);
 }
 
 // Tags que muestran el resumen y el histórico: los seleccionados; si no hay ninguno, los que pasan los filtros.
@@ -406,6 +420,45 @@ function checkAndNotify(alerts) {
 }
 
 let showAlerts = false;
+
+/* ===== Detector de problemas de señal ===== */
+let calidadData = {};          // tag -> { estado, problemas }
+let calidadGenerado = null;
+let showCalidad = false;
+let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
+const REGLA_LABEL = {
+  fija: 'Señal fija', bad: 'Bad Input', rango: 'Fuera de rango', saturacion: 'Saturada',
+  cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos'
+};
+async function cargarCalidad() {
+  try {
+    const res = await fetch('/api/calidad');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    const out = {};
+    (data.senales || []).forEach(x => { out[(x.tag || '').toUpperCase()] = x; });
+    calidadData = out;
+    calidadGenerado = data.generado;
+    renderSensorList();
+  } catch (e) { console.warn('Calidad de señal:', e.message); }
+}
+function calidadDe(tag) {
+  const t = (tag || '').toUpperCase();
+  return calidadData[t] || (t.includes('STOCKPILE') ? Object.values(calidadData).find(x => x.tag.includes('STOCKPILE')) : null);
+}
+function horaCorta(iso) { return iso ? iso.slice(11, 16) : ''; }
+function textoProblema(p) {
+  const cuando = p.desde ? (p.desde === p.hasta ? ` (${horaCorta(p.desde)})` : ` (${horaCorta(p.desde)}–${horaCorta(p.hasta)})`) : '';
+  return `${REGLA_LABEL[p.regla] || p.regla}: ${p.detalle}${cuando}`;
+}
+function badgeCalidad(tag) {
+  const q = calidadDe(tag);
+  if (!q || q.estado === 'ok') return '';
+  const lista = q.problemas.map(p => (p.activo ? '• ' : '◦ ') + textoProblema(p)).join('\n').replace(/"/g, '&quot;');
+  const txt = q.estado === 'hist' ? '🔧' : '🔧 ' + (REGLA_LABEL[(q.problemas.find(p => p.activo) || q.problemas[0]).regla] || '');
+  return `<span class="q-badge q-${q.estado}" title="Problemas de señal (• activo última hora, ◦ en las últimas 12 h):\n${lista}">${txt}</span>`;
+}
+function toggleCalidad() { showCalidad = !showCalidad; renderSensorList(); }
 let expandedCats = { corriente: true, temperaturas: true, presiones: true, otros: true };
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
@@ -789,6 +842,27 @@ function renderSensorList() {
     </div>`;
   }
 
+  // Contador de problemas de señal (separado de las alarmas de proceso)
+  const conProblema = stats.filter(s => { const q = calidadDe(s.tag); return q && (q.estado === 'crit' || q.estado === 'warn'); });
+  const conHist = stats.filter(s => { const q = calidadDe(s.tag); return q && q.estado === 'hist'; });
+  if (calidadGenerado) {
+    html += `<div class="calidad-counter ${conProblema.length ? '' : 'zero'}" onclick="toggleCalidad()" title="Detector de calidad de dato: señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos">
+      <span>${conProblema.length ? `🔧 ${conProblema.length} señal${conProblema.length !== 1 ? 'es' : ''} con problema de señal` : '🔧 Señales sin problemas'}${conHist.length ? ` <span style="font-weight:400;color:#64748b;">· ${conHist.length} con eventos en 12 h</span>` : ''}</span>
+      <span>${showCalidad ? '▼' : '▶'}</span>
+    </div>`;
+    if (showCalidad) {
+      const lista = conProblema.concat(conHist);
+      html += `<div class="calidad-list">` + (lista.length ? lista.map(s => {
+        const q = calidadDe(s.tag);
+        return `<div class="calidad-item" onclick="toggleSelect('${s.tag}', event)" title="Clic para seleccionar la señal">
+          <b>${s.short}</b> <span style="color:var(--muted);">${s.desc}</span>
+          ${q.problemas.map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div>`).join('')}
+        </div>`;
+      }).join('') : '<div style="color:var(--muted);">Sin problemas en las últimas 12 h.</div>') +
+        `<div style="color:var(--muted);margin-top:4px;">• activo en la última hora · ◦ ocurrió en las últimas 12 h. Límites editables en la tabla <i>calidad_limites</i> de Supabase.</div></div>`;
+    }
+  }
+
   if (showAlerts && alerts.length > 0) {
     html += `<div class="alarm-list">`;
     alerts.forEach(s => {
@@ -797,7 +871,7 @@ function renderSensorList() {
       const dotClass = s.st === 'crit' ? 'status-crit' : 'status-warn';
       html += `<div class="sensor-item ${active}" onclick="toggleSelect('${s.tag}', event)">
         <div class="sensor-info">
-          <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}</div>
+          <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeCalidad(s.tag)}</div>
           <div class="sensor-meta">${s.desc}</div>
         </div>
         <input type="checkbox" class="sensor-checkbox" ${checked} onclick="event.stopPropagation(); toggleSelect('${s.tag}', event)">
@@ -840,7 +914,7 @@ function renderSensorList() {
         const opacity = s.hasData ? '1' : '0.55';
         html += `<div class="sensor-item ${active}" style="opacity:${opacity}" onclick="toggleSelect('${s.tag}', event)">
           <div class="sensor-info">
-            <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}</div>
+            <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeCalidad(s.tag)}</div>
             <div class="sensor-meta">${s.desc}</div>
           </div>
           <input type="checkbox" class="sensor-checkbox" ${checked} onclick="event.stopPropagation(); toggleSelect('${s.tag}', event)">
@@ -863,6 +937,7 @@ function renderSensorList() {
   }
   document.getElementById('chipAlarma').classList.toggle('on', filtroAlarma);
   document.getElementById('chipDatos').classList.toggle('on', filtroDatos);
+  document.getElementById('chipCalidad').classList.toggle('on', filtroCalidad);
 
   list.innerHTML = html;
 }
@@ -1604,7 +1679,8 @@ const UMBRAL_LABELS = {
 };
 
 function limpiarFiltros() {
-  filtroTexto = ''; filtroAlarma = false; filtroDatos = false;
+  filtroTexto = ''; filtroAlarma = false; filtroDatos = false; filtroCalidad = false;
+  document.getElementById('fltCalidad').checked = false; localStorage.setItem('filtroCalidad', '0');
   document.getElementById('sensorSearch').value = '';
   document.getElementById('fltAlarma').checked = false;
   document.getElementById('fltDatos').checked = false;
@@ -1642,7 +1718,14 @@ document.getElementById('fltDatos').addEventListener('change', (e) => {
   filtroDatos = e.target.checked; localStorage.setItem('filtroDatos', filtroDatos ? '1' : '0');
   renderSensorList(); renderCurrentView();
 });
+document.getElementById('fltCalidad').checked = filtroCalidad;
+document.getElementById('fltCalidad').addEventListener('change', (e) => {
+  filtroCalidad = e.target.checked; localStorage.setItem('filtroCalidad', filtroCalidad ? '1' : '0');
+  renderSensorList(); renderCurrentView();
+});
 renderSensorList();
+cargarCalidad();
+setInterval(cargarCalidad, 60000);
 initPiTrend();
 cargarFechas();
 </script>

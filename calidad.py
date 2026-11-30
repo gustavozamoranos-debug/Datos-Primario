@@ -1,0 +1,299 @@
+"""
+Detector de problemas de señal (calidad de dato), sobre los datos crudos del último TXT.
+
+Reglas:
+ 1. fija        - el valor no cambia más que `tol_fija` durante `fija_min` minutos con el equipo operando
+ 2. bad         - porcentaje de datos Bad Input / DETENIDO / vacíos
+ 3. rango       - valores negativos o fuera del rango físico [rango_min, rango_max]
+ 4. saturacion  - señal pegada en el tope (o piso) del instrumento
+ 5. picos       - cambios más rápidos de lo físicamente posible (max_cambio_min) o puntos aislados
+                  muy lejos de la mediana de sus vecinos (filtro de Hampel, robusto a los propios picos)
+ 6. oscilacion  - muchos saltos grandes por hora (señal que va y viene entre extremos)
+ 7. par         - dos sensores redundantes (A/B) que se separan más de `tol_par`
+ 8. sin_datos   - el archivo de la señal no se sube hace más de 30 minutos
+
+Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_ultimo).
+"""
+from datetime import datetime, timezone
+from statistics import median
+from typing import Dict, List, Optional
+
+# Límites por defecto. La tabla `calidad_limites` en Supabase, si existe, los reemplaza.
+_TEMP = dict(tipo="analogica", rango_min=0, rango_max=150, max_cambio_min=3, tol_fija=0.05, fija_min=60, detectar_picos=True)
+_PRES = dict(tipo="analogica", rango_min=0, rango_max=500, max_cambio_min=None, tol_fija=0.05, fija_min=60, detectar_picos=True)
+_PCT = dict(tipo="analogica", rango_min=-0.5, rango_max=100.5, max_cambio_min=None, tol_fija=0.05, fija_min=120, detectar_picos=True)
+LIMITES_DEFECTO: Dict[str, dict] = {
+    "S110CR001:II": dict(tipo="analogica", rango_min=0, rango_max=400, max_cambio_min=None, tol_fija=0.05, fija_min=30, detectar_picos=False),
+    "S110CR01:TIT028A": dict(_TEMP, par="S110CR01:TIT028B", tol_par=5),
+    "S110CR01:TIT028B": dict(_TEMP, par="S110CR01:TIT028A", tol_par=5),
+    "S110CR01:TIT015A": dict(_TEMP, par="S110CR01:TIT015B", tol_par=5),
+    "S110CR01:TIT015B": dict(_TEMP, par="S110CR01:TIT015A", tol_par=5),
+    "S110CR01:TIT019": dict(_TEMP),
+    "S110CR01:TIT020": dict(_TEMP),
+    "S110CR01:PIT017": dict(_PRES),
+    "S110CR01:PIT019": dict(_PRES, rango_max=150),
+    "S110CR01:PIT020": dict(_PRES, rango_max=150),
+    "S110CR001:DPI023": dict(_PRES, rango_max=250),
+    "S110CR001:DPI024": dict(_PRES, rango_max=250),
+    "S110CR001:DPI025": dict(_PRES, rango_max=250),
+    "S110CR001:DPI026": dict(_PRES, rango_max=250),
+    "S110CR01:FIT019": dict(_PRES, rango_max=300),
+    "S110CR01:FIT020": dict(_PRES, rango_max=300),
+    "S110CR01:VIT014A": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014B", tol_par=3),
+    "S110CR01:VIT014B": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014A", tol_par=3),
+    "S110CR01:ZIT011": dict(_PCT),
+    "S110CR01:LIT029": dict(_PCT),
+    "C120STOCKPILE:LIT": dict(_PCT),
+    "S110CR001041:RUN": dict(tipo="digital"),
+    "S110CR001041:RUN_BBA": dict(tipo="digital"),
+    "S110CR001:LAL016": dict(tipo="digital"),
+}
+TAG_CORRIENTE = "S110CR001:II"
+UMBRAL_OPERANDO = 39          # A: sobre esto el chancador está con carga/operando
+SIN_DATOS_MIN = 30
+BAD_PCT_WARN, BAD_PCT_CRIT = 5, 50
+SALTOS_OSC_HORA = 6
+
+
+def _fmt(seg: float) -> str:
+    return datetime.fromtimestamp(seg, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _num(x):
+    return None if x is None or x == "" else float(x)
+
+
+def limites_para(tag: str, tabla: Optional[Dict[str, dict]] = None) -> dict:
+    base = dict(LIMITES_DEFECTO.get(tag.upper(), dict(tipo="analogica", rango_min=None, rango_max=None,
+                                                       max_cambio_min=None, tol_fija=0.05, fija_min=60,
+                                                       detectar_picos=True)))
+    if tabla and tag.upper() in tabla:
+        for k, v in tabla[tag.upper()].items():
+            if k != "tag" and v is not None:
+                base[k] = v
+    return base
+
+
+def _operando_fraccion(corriente: List[list], a: float, b: float) -> Optional[float]:
+    """Fracción del intervalo [a, b] con la corriente sobre el umbral (valor vigente = último punto)."""
+    if not corriente or b <= a:
+        return None
+    total = 0.0
+    on = 0.0
+    prev_t, prev_v = None, None
+    for t, v in corriente:
+        if prev_t is not None:
+            s, e = max(prev_t, a), min(t, b)
+            if e > s:
+                total += e - s
+                if prev_v is not None and prev_v > UMBRAL_OPERANDO:
+                    on += e - s
+        prev_t, prev_v = t, v
+        if t >= b:
+            break
+    if prev_t is not None and prev_t < b:
+        s = max(prev_t, a)
+        total += b - s
+        if prev_v is not None and prev_v > UMBRAL_OPERANDO:
+            on += b - s
+    return on / total if total else None
+
+
+def _valor_en(puntos: List[list], t: float):
+    """Último valor válido a la fecha t."""
+    v = None
+    for pt, pv in puntos:
+        if pt > t:
+            break
+        if pv is not None:
+            v = pv
+    return v
+
+
+def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[List[list]],
+                ref_fin: float) -> List[dict]:
+    """Devuelve la lista de problemas de una señal. `ref_fin`: instante más reciente entre todas las señales."""
+    probs: List[dict] = []
+    if not puntos:
+        return probs
+    validos = [(t, v) for t, v in puntos if v is not None]
+    activo_desde = ref_fin - 3600   # un problema es "activo" si ocurrió en la última hora
+
+    def add(regla, nivel, detalle, desde, hasta):
+        probs.append(dict(regla=regla, nivel=nivel, detalle=detalle, desde=_fmt(desde), hasta=_fmt(hasta),
+                          activo=hasta >= activo_desde))
+
+    # 2. Bad Input / DETENIDO
+    malos = len(puntos) - len(validos)
+    if malos:
+        pct = 100 * malos / len(puntos)
+        ult_h = [p for p in puntos if p[0] >= activo_desde]
+        pct_h = 100 * sum(1 for p in ult_h if p[1] is None) / len(ult_h) if ult_h else 0
+        nivel = "crit" if pct_h >= BAD_PCT_CRIT else "warn"
+        if pct >= BAD_PCT_WARN or pct_h >= BAD_PCT_WARN:
+            ultimos_malos = [p[0] for p in puntos if p[1] is None]
+            add("bad", nivel, f"{pct:.0f}% de datos Bad Input/DETENIDO en 12 h ({pct_h:.0f}% en la última hora)",
+                ultimos_malos[0], ultimos_malos[-1])
+
+    if lim.get("tipo") == "digital" or not validos:
+        return probs
+
+    rmin, rmax = _num(lim.get("rango_min")), _num(lim.get("rango_max"))
+
+    # 3. Negativos / fuera de rango
+    neg = [(t, v) for t, v in validos if v < 0 and (rmin is None or v < rmin)]
+    if neg:
+        add("rango", "crit", f"{len(neg)} valores negativos (mín {min(v for _, v in neg):.2f})", neg[0][0], neg[-1][0])
+    fuera = [(t, v) for t, v in validos if (rmin is not None and v < rmin and v >= 0) or (rmax is not None and v > rmax)]
+    if fuera:
+        add("rango", "warn", f"{len(fuera)} valores fuera del rango {rmin}–{rmax}", fuera[0][0], fuera[-1][0])
+
+    # 4. Saturación: pegado en el máximo de la señal en 12 h, cuando ese máximo es plano y largo
+    vmax = max(v for _, v in validos)
+    span = (rmax - rmin) if (rmax is not None and rmin is not None) else (vmax - min(v for _, v in validos)) or 1
+    en_tope = [(t, v) for t, v in validos if (rmax is not None and v >= rmax - 0.005 * span)]
+    if en_tope:
+        # duración total pegada en el tope
+        dur = 0.0
+        for i, (t, v) in enumerate(puntos):
+            if v is not None and rmax is not None and v >= rmax - 0.005 * span:
+                t_sig = puntos[i + 1][0] if i + 1 < len(puntos) else t
+                dur += t_sig - t
+        if dur >= 60:
+            add("saturacion", "crit", f"señal pegada en el tope del instrumento ({rmax}) por {dur/60:.0f} min",
+                en_tope[0][0], en_tope[-1][0])
+
+    # 1. Señal fija (con el equipo operando)
+    tol = float(lim.get("tol_fija") or 0.05)
+    fija_seg = float(lim.get("fija_min") or 60) * 60
+    ancla_t, ancla_v = validos[0]
+    tramos = []
+    for t, v in validos[1:] + [(ref_fin, None)]:
+        if v is None or abs(v - ancla_v) > tol:
+            fin = t
+            if fin - ancla_t >= fija_seg:
+                tramos.append((ancla_t, fin, ancla_v))
+            if v is not None:
+                ancla_t, ancla_v = t, v
+    for a, b, v in tramos:
+        if rmax is not None and v >= rmax - 0.005 * span:
+            continue   # ya informado como saturación
+        frac = _operando_fraccion(corriente, a, b) if (corriente and tag.upper() != TAG_CORRIENTE) else None
+        if tag.upper() == TAG_CORRIENTE and v <= UMBRAL_OPERANDO:
+            continue   # corriente en 0 = chancador detenido, no es falla
+        if frac is not None and frac < 0.5:
+            continue   # equipo detenido la mayor parte del tramo: es normal que no cambie
+        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min", a, b)
+
+    # 5. Picos: cambio imposible por minuto y/o Hampel
+    max_cambio = _num(lim.get("max_cambio_min"))
+    bruscos = []
+    if max_cambio:
+        for (t1, v1), (t2, v2) in zip(validos, validos[1:]):
+            dt_min = max((t2 - t1) / 60, 1 / 60)
+            if dt_min <= 5 and abs(v2 - v1) / dt_min > max_cambio and abs(v2 - v1) > 0.5 * max_cambio:
+                bruscos.append((t2, abs(v2 - v1), t2 - t1))
+    if bruscos:
+        peor = max(bruscos, key=lambda b: b[1])
+        add("cambio_brusco", "warn",
+            f"{len(bruscos)} cambios más rápidos que lo físicamente posible (peor: {peor[1]:.1f} en {peor[2]:.0f} s; límite {max_cambio}/min)",
+            bruscos[0][0], bruscos[-1][0])
+    picos = []
+    if lim.get("detectar_picos", True) and len(validos) >= 7:
+        k = 3
+        vals = [v for _, v in validos]
+        umbral_abs = 0.10 * span
+        for i in range(k, len(vals) - k):
+            ventana = vals[i - k:i] + vals[i + 1:i + k + 1]
+            med = median(ventana)
+            mad = median(abs(x - med) for x in ventana) * 1.4826
+            if abs(vals[i] - med) > max(4 * mad, umbral_abs):
+                picos.append((validos[i][0], vals[i], med))
+    # 6. Oscilación entre extremos: saltos > 40% del rango, contados por hora
+    if len(validos) > 2:
+        saltos = [t2 for (t1, v1), (t2, v2) in zip(validos, validos[1:]) if abs(v2 - v1) > 0.4 * span]
+        por_hora: Dict[int, int] = {}
+        for t in saltos:
+            por_hora[int(t // 3600)] = por_hora.get(int(t // 3600), 0) + 1
+        malas = [h for h, c in por_hora.items() if c >= SALTOS_OSC_HORA]
+        if malas:
+            add("oscilacion", "crit", f"señal oscilando entre extremos ({max(por_hora.values())} saltos grandes en una hora)",
+                min(malas) * 3600, (max(malas) + 1) * 3600)
+    if picos and not any(p["regla"] == "oscilacion" for p in probs):
+        picos.sort()
+        peor = max(picos, key=lambda p: abs(p[1] - p[2]))
+        add("picos", "warn", f"{len(picos)} picos anómalos (peor: {peor[1]:.1f} cuando lo normal era {peor[2]:.1f})",
+            picos[0][0], picos[-1][0])
+
+    return probs
+
+
+def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[list], tol: float) -> Optional[dict]:
+    """7. Compara dos sensores redundantes minuto a minuto durante la última hora común."""
+    if not puntos or not par_puntos:
+        return None
+    fin = min(puntos[-1][0], par_puntos[-1][0])
+    ini = max(puntos[0][0], par_puntos[0][0], fin - 3600)
+    if fin - ini < 600:
+        return None
+    difs = []
+    t = ini
+    while t <= fin:
+        a, b = _valor_en(puntos, t), _valor_en(par_puntos, t)
+        if a is not None and b is not None:
+            difs.append(abs(a - b))
+        t += 60
+    if len(difs) < 10:
+        return None
+    d = median(difs)
+    if d > tol:
+        return dict(regla="par", nivel="warn",
+                    detalle=f"difiere {d:.1f} de su par {par_tag.split(':')[-1]} (tolerancia {tol})",
+                    desde=_fmt(ini), hasta=_fmt(fin), activo=True)
+    return None
+
+
+def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dict]] = None,
+                 ahora_utc: Optional[datetime] = None) -> dict:
+    ahora_utc = ahora_utc or datetime.now(timezone.utc)
+    por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
+    ref_fin = max((f["puntos"][-1][0] for f in filas_crudos if f.get("puntos")), default=0)
+    corriente = por_tag.get(TAG_CORRIENTE, {}).get("puntos") or []
+    salida = []
+    tags = sorted(set(LIMITES_DEFECTO) | set(por_tag))
+    for tag in tags:
+        lim = limites_para(tag, tabla_limites)
+        if lim.get("activo") is False:
+            continue
+        fila = por_tag.get(tag)
+        probs: List[dict] = []
+        if not fila:
+            probs.append(dict(regla="sin_datos", nivel="crit", detalle="no hay datos de esta señal",
+                              desde=None, hasta=None, activo=True))
+        else:
+            puntos = fila.get("puntos") or []
+            probs = evaluar_tag(tag, puntos, lim, corriente, ref_fin)
+            # 8. Sin datos nuevos: el archivo no se sube hace rato
+            subido = fila.get("subido_en")
+            if subido:
+                try:
+                    s = datetime.fromisoformat(str(subido).replace("Z", "+00:00"))
+                    if s.tzinfo is None:
+                        s = s.replace(tzinfo=timezone.utc)
+                    minutos = (ahora_utc - s).total_seconds() / 60
+                    if minutos > SIN_DATOS_MIN:
+                        probs.append(dict(regla="sin_datos", nivel="crit",
+                                          detalle=f"sin archivo nuevo hace {minutos:.0f} min",
+                                          desde=None, hasta=None, activo=True))
+                except ValueError:
+                    pass
+            par = lim.get("par")
+            if par and por_tag.get(par.upper()):
+                p = evaluar_par(tag, puntos, par, por_tag[par.upper()].get("puntos") or [], float(lim.get("tol_par") or 5))
+                if p:
+                    probs.append(p)
+        activos = [p for p in probs if p["activo"]]
+        # crit/warn: problema en la última hora; hist: hubo problemas en las 12 h pero no ahora
+        estado = "crit" if any(p["nivel"] == "crit" for p in activos) else ("warn" if activos else ("hist" if probs else "ok"))
+        salida.append(dict(tag=tag, estado=estado, problemas=probs))
+    return dict(generado=ahora_utc.isoformat(), senales=salida)
