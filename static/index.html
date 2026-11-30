@@ -157,6 +157,11 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .calidad-item { padding: 6px 6px; border: 2px solid transparent; border-bottom: 1px solid #eef2ff; border-radius: 6px; cursor: pointer; }
 .calidad-item:hover { background: #f5f7ff; }
 .calidad-item.sel { border: 2px solid #4f46e5; background: #eef2ff; }
+.alarm-list { border: 1px solid #fecaca; border-top: none; border-radius: 0 0 8px 8px; margin-top: -6px; padding: 6px 8px; }
+.alarm-item { padding: 6px 6px; border: 2px solid transparent; border-bottom: 1px solid #fee2e2; border-radius: 6px; cursor: pointer; }
+.alarm-item:last-child { border-bottom-color: transparent; }
+.alarm-item:hover { background: #fff5f5; }
+.alarm-item.sel { border: 2px solid #4f46e5; background: #eef2ff; }
 .calidad-item:last-child { border-bottom: none; }
 .calidad-item b { font-size: 0.82rem; }
 .calidad-prob { color: #334155; margin-top: 2px; }
@@ -293,9 +298,23 @@ function setMainHTML(html) {
   const wrap = document.getElementById('mainWrap');
   const dd = main.querySelector('.excel-dropdown.open');
   const ddId = dd ? dd.id : null, ddTop = dd ? dd.scrollTop : 0;
-  const top = wrap.scrollTop;
+  const top = wrap.scrollTop, prevH = main.offsetHeight;
   main.innerHTML = html;
+  // Si el contenido se achica (ej. al quitar variables) se rellena abajo para que la página
+  // no salte; el relleno se quita al volver arriba.
+  const falta = prevH - main.offsetHeight;
+  if (top > 0 && falta > 0) {
+    const sp = document.createElement('div');
+    sp.className = 'main-spacer'; sp.style.height = falta + 'px';
+    main.appendChild(sp);
+  }
   wrap.scrollTop = top;
+  if (!wrap.dataset.spacerListener) {
+    wrap.dataset.spacerListener = '1';
+    wrap.addEventListener('scroll', () => {
+      if (wrap.scrollTop < 20) wrap.querySelectorAll('.main-spacer').forEach(e => e.remove());
+    });
+  }
   if (ddId) { const n = document.getElementById(ddId); if (n) n.scrollTop = ddTop; }
 }
 
@@ -855,12 +874,9 @@ function renderSensorList() {
       const checked = selectedTags.has(s.tag) ? 'checked' : '';
       const active = selectedTags.has(s.tag) ? 'active' : '';
       const dotClass = s.st === 'crit' ? 'status-crit' : 'status-warn';
-      html += `<div class="sensor-item ${active}" onclick="toggleSelect('${s.tag}', event)">
-        <div class="sensor-info">
-          <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeCalidad(s.tag)}</div>
-          <div class="sensor-meta">${s.desc}</div>
-        </div>
-        <input type="checkbox" class="sensor-checkbox" ${checked} onclick="event.stopPropagation(); toggleSelect('${s.tag}', event)">
+      html += `<div class="alarm-item ${active ? 'sel' : ''}" onclick="toggleSelect('${s.tag}', event)" title="Clic para seleccionar la señal">
+        <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeCalidad(s.tag)}</div>
+        <div class="sensor-meta">${s.desc}</div>
       </div>`;
     });
     html += `</div>`;
