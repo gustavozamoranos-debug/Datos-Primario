@@ -114,10 +114,56 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
         by_date_hour[key].append(p)
     
     resultado = {"tag": data["tag"], "archivo": data["file"], "registros": []}
-    
+
+    # La primera hora del archivo casi siempre viene incompleta (el TXT parte a mitad de hora).
+    # Se marca para no pisar en Supabase la versión completa que dejó un archivo anterior.
+    t0 = points[0]["time"]
+    inicio_hora0 = t0.replace(minute=0, second=0, microsecond=0)
+    clave_parcial = (t0.date().isoformat(), t0.hour) if (t0 - inicio_hora0).total_seconds() > 10 else None
+
+    # Tiempos con carga / vacío / detenido: cada intervalo entre dos puntos consecutivos se
+    # asigna con el estado del primer punto y se reparte entre las horas que cruza, así una
+    # hora completa suma 60 min aunque PI guarde pocos puntos (compresión por excepción).
+    tiempos = defaultdict(lambda: defaultdict(float))
+    if is_corriente:
+        for i in range(len(points) - 1):
+            p1, p2 = points[i], points[i + 1]
+            if (p2["time"] - p1["time"]).total_seconds() <= 0:
+                continue
+            prev_vals = [points[j]["value"] for j in range(max(0, i - 4), i) if points[j]["value"] is not None]
+            clas = clasificar_punto(p1["value"], p1["is_bad"], prev_vals)
+            val = p1.get("value")
+            campo_sobre = None
+            if clas == "CON CARGA" and val is not None:
+                if 100 <= val <= 149:
+                    campo_sobre = "tiempo_sobre_100"
+                elif 150 <= val <= 179:
+                    campo_sobre = "tiempo_sobre_150"
+                elif val >= 180:
+                    campo_sobre = "tiempo_sobre_180"
+            campo = {"CON CARGA": "tiempo_con_carga", "VACIO": "tiempo_sin_carga"}.get(clas, "tiempo_detenido")
+            # Repartir [p1, p2) en tramos por hora
+            a = p1["time"]
+            while a < p2["time"]:
+                fin_hora = a.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+                b = min(fin_hora, p2["time"])
+                seg = (b - a).total_seconds()
+                key = (a.date().isoformat(), a.hour)
+                tiempos[key][campo] += seg
+                if campo_sobre:
+                    tiempos[key][campo_sobre] += seg
+                a = b
+            # Arranque: de DETENIDO a no-DETENIDO, se cuenta en la hora en que arranca
+            is_det = (p1["value"] == 0 or p1["is_bad"] or p1["value"] is None)
+            is_det_next = (p2["value"] == 0 or p2["is_bad"] or p2["value"] is None)
+            if is_det and not is_det_next:
+                tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
+
+    # Horas sin puntos pero cubiertas por un intervalo (valor estable) también llevan sus tiempos
+    for key in tiempos:
+        by_date_hour.setdefault(key, [])
+
     for (fecha, h), pts in sorted(by_date_hour.items()):
-        if not pts:
-            continue
         
         vals = [p["value"] for p in pts if p["value"] is not None]
         
@@ -188,53 +234,19 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                         hora_data["sobre_180_sin"] += 1
                     else:
                         hora_data["sobre_180_con"] += 1
-            
-            tiempo_con = 0.0
-            tiempo_sin = 0.0
-            tiempo_det = 0.0
-            arranques = 0
-            
-            for i in range(len(pts) - 1):
-                p1 = pts[i]
-                p2 = pts[i + 1]
-                if p1["time"] is None or p2["time"] is None:
-                    continue
-                # Solo contar si pertenecen a la misma hora (equivalente a BM7=BM6)
-                if p1["time"].hour != p2["time"].hour:
-                    continue
-                delta_sec = (p2["time"] - p1["time"]).total_seconds()
-                if delta_sec <= 0:
-                    continue
-                
-                prev_vals = [pts[j]["value"] for j in range(max(0, i-4), i) if pts[j]["value"] is not None]
-                clas = clasificar_punto(p1["value"], p1["is_bad"], prev_vals)
-                
-                if clas == "CON CARGA":
-                    tiempo_con += delta_sec
-                    val = p1.get("value")
-                    if val is not None:
-                        if 100 <= val <= 149:
-                            hora_data["tiempo_sobre_100"] = hora_data.get("tiempo_sobre_100", 0) + delta_sec
-                        elif 150 <= val <= 179:
-                            hora_data["tiempo_sobre_150"] = hora_data.get("tiempo_sobre_150", 0) + delta_sec
-                        elif val >= 180:
-                            hora_data["tiempo_sobre_180"] = hora_data.get("tiempo_sobre_180", 0) + delta_sec
-                elif clas == "VACIO":
-                    tiempo_sin += delta_sec
-                else:
-                    tiempo_det += delta_sec
-                
-                # Arranque: de DETENIDO a no-DETENIDO
-                is_det = (p1["value"] == 0 or p1["is_bad"] or p1["value"] is None)
-                is_det_next = (p2["value"] == 0 or p2["is_bad"] or p2["value"] is None)
-                if is_det and not is_det_next:
-                    arranques += 1
-            
-            hora_data["tiempo_con_carga"] = round(tiempo_con, 1)
-            hora_data["tiempo_sin_carga"] = round(tiempo_sin, 1)
-            hora_data["tiempo_detenido"] = round(tiempo_det, 1)
-            hora_data["arranques"] = arranques
-        
+
+        if is_corriente:
+            t = tiempos.get((fecha, h), {})
+            hora_data["tiempo_con_carga"] = round(t.get("tiempo_con_carga", 0.0), 1)
+            hora_data["tiempo_sin_carga"] = round(t.get("tiempo_sin_carga", 0.0), 1)
+            hora_data["tiempo_detenido"] = round(t.get("tiempo_detenido", 0.0), 1)
+            hora_data["tiempo_sobre_100"] = round(t.get("tiempo_sobre_100", 0.0), 1)
+            hora_data["tiempo_sobre_150"] = round(t.get("tiempo_sobre_150", 0.0), 1)
+            hora_data["tiempo_sobre_180"] = round(t.get("tiempo_sobre_180", 0.0), 1)
+            hora_data["arranques"] = int(t.get("arranques", 0))
+
+        if (fecha, h) == clave_parcial:
+            hora_data["parcial_inicio"] = True
         resultado["registros"].append(hora_data)
     
     return resultado

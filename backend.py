@@ -90,10 +90,12 @@ def guardar_en_supabase(resultado: dict):
     ahora = datetime.utcnow().isoformat()
     
     filas = []
+    parciales = []
     for datos in resultado.get("registros", []):
         if not datos:
             continue
-        filas.append({
+        destino = parciales if datos.get("parcial_inicio") else filas
+        destino.append({
             "tag": tag,
             "archivo": archivo,
             "fecha": datos.get("fecha"),
@@ -128,6 +130,10 @@ def guardar_en_supabase(resultado: dict):
         for i in range(0, len(filas), 100):
             lote = filas[i:i+100]
             supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora").execute()
+    if parciales:
+        # Primera hora del archivo (incompleta): solo se inserta si esa hora aún no existe,
+        # para no pisar la versión completa que dejó un archivo anterior.
+        supabase.table("resumenes").upsert(parciales, on_conflict="tag,fecha,hora", ignore_duplicates=True).execute()
 
 
 PAGE_SIZE = 1000  # Supabase/PostgREST entrega como máximo 1000 filas por consulta

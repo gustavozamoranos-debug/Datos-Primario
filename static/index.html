@@ -439,7 +439,7 @@ function getFieldsForTag(tag) {
   } else if (t.includes('VIT')) {
     return [['promedio','Promedio'], ['maximo','Máximo']];
   } else if (t.includes('ZIT')) {
-    return [['inicio','Inicio'], ['final','Termino']];
+    return [['inicio','Inicio'], ['final','Termino'], ['maximo','Máximo'], ['minimo','Mínimo']];
   } else if (t.includes('LIT029')) {
     return [['final','Final tramo'], ['maximo','Máximo'], ['minimo','Mínimo']];
   } else if (t.includes('STOCKPILE')) {
@@ -613,7 +613,7 @@ const STRUCTURE = {
       { tag: 'S110CR01:FIT019', short: 'FIT019', desc: 'Flujo aceite de baja presion', params: 1, vars: 3 },
       { tag: 'S110CR01:VIT014A', short: 'VIT014A', desc: 'Vibracion A Descanso Interior Eje [mA]', params: 1, vars: 2 },
       { tag: 'S110CR01:VIT014B', short: 'VIT014B', desc: 'Vibracion B Descanso Interior Eje [mA]', params: 1, vars: 2 },
-      { tag: 'S110CR01:ZIT011', short: 'ZIT011', desc: 'Posición del poste[%]', params: 1, vars: 2 },
+      { tag: 'S110CR01:ZIT011', short: 'ZIT011', desc: 'Posición del poste[%]', params: 1, vars: 4 },
       { tag: 'S110CR01:LIT029', short: 'LIT029', desc: 'Nivel del TK[%]', params: 1, vars: 3 },
       { tag: 'C120STOCKPILE:LIT', short: 'STOCKPILE', desc: 'Stockpile[%]', params: 1, vars: 1 },
       { tag: 'S110CR001041:RUN', short: 'RUN', desc: 'Status BBA lubricacion araña', params: 1, vars: 1 },
