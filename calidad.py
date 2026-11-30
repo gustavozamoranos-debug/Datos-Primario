@@ -33,15 +33,15 @@ LIMITES_DEFECTO: Dict[str, dict] = {
     "S110CR01:PIT017": dict(_PRES),
     "S110CR01:PIT019": dict(_PRES, rango_max=150),
     "S110CR01:PIT020": dict(_PRES, rango_max=150),
-    "S110CR001:DPI023": dict(_PRES, rango_max=250),
+    "S110CR001:DPI023": dict(_PRES, rango_max=250, respaldo=True),   # respaldo de DPI024
     "S110CR001:DPI024": dict(_PRES, rango_max=250),
-    "S110CR001:DPI025": dict(_PRES, rango_max=250),
+    "S110CR001:DPI025": dict(_PRES, rango_max=250, respaldo=True),   # respaldo de DPI026
     "S110CR001:DPI026": dict(_PRES, rango_max=250),
     "S110CR01:FIT019": dict(_PRES, rango_max=300),
     "S110CR01:FIT020": dict(_PRES, rango_max=300),
-    "S110CR01:VIT014A": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014B", tol_par=3),
-    "S110CR01:VIT014B": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014A", tol_par=3),
-    "S110CR01:ZIT011": dict(_PCT),
+    "S110CR01:VIT014A": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014B", tol_par=3, detectar_picos=False),
+    "S110CR01:VIT014B": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014A", tol_par=3, detectar_picos=False),
+    "S110CR01:ZIT011": dict(_PCT, fija_min=720),   # el poste puede quedar fijo hasta 12 h
     "S110CR01:LIT029": dict(_PCT),
     "C120STOCKPILE:LIT": dict(_PCT),
     "S110CR001041:RUN": dict(tipo="digital"),
@@ -123,9 +123,10 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         probs.append(dict(regla=regla, nivel=nivel, detalle=detalle, desde=_fmt(desde), hasta=_fmt(hasta),
                           activo=hasta >= activo_desde))
 
-    # 2. Bad Input / DETENIDO
+    # 2. Bad Input / DETENIDO. En digitales (solo se activan en falla) y equipos de respaldo
+    # estar DETENIDO es lo normal, así que no se marca.
     malos = len(puntos) - len(validos)
-    if malos:
+    if malos and lim.get("tipo") != "digital" and not lim.get("respaldo"):
         pct = 100 * malos / len(puntos)
         ult_h = [p for p in puntos if p[0] >= activo_desde]
         pct_h = 100 * sum(1 for p in ult_h if p[1] is None) / len(ult_h) if ult_h else 0
@@ -253,6 +254,17 @@ def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[lis
     return None
 
 
+REGLAS_PROPIAS = ("fija", "saturacion", "bad", "rango", "oscilacion")
+
+
+def _par_con_falla_propia(par: str, por_tag: dict, tabla_limites, corriente, ref_fin) -> bool:
+    """True si el sensor pareja ya tiene un problema propio: entonces la diferencia es culpa suya
+    y no se marca en este sensor (ej. TIT015B difiere porque TIT015A está fija)."""
+    puntos = por_tag[par].get("puntos") or []
+    probs = evaluar_tag(par, puntos, limites_para(par, tabla_limites), corriente, ref_fin)
+    return any(p["regla"] in REGLAS_PROPIAS for p in probs)
+
+
 def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dict]] = None,
                  ahora_utc: Optional[datetime] = None) -> dict:
     ahora_utc = ahora_utc or datetime.now(timezone.utc)
@@ -288,7 +300,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 except ValueError:
                     pass
             par = lim.get("par")
-            if par and por_tag.get(par.upper()):
+            if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corriente, ref_fin):
                 p = evaluar_par(tag, puntos, par, por_tag[par.upper()].get("puntos") or [], float(lim.get("tol_par") or 5))
                 if p:
                     probs.append(p)

@@ -37,3 +37,9 @@ insert into public.calidad_limites (tag,tipo,rango_min,rango_max,max_cambio_min,
 insert into public.calidad_limites (tag,tipo,rango_min,rango_max,max_cambio_min,tol_fija,fija_min,detectar_picos,par,tol_par) values ('S110CR001041:RUN','digital',null,null,null,null,null,true,null,null) on conflict (tag) do nothing;
 insert into public.calidad_limites (tag,tipo,rango_min,rango_max,max_cambio_min,tol_fija,fija_min,detectar_picos,par,tol_par) values ('S110CR001041:RUN_BBA','digital',null,null,null,null,null,true,null,null) on conflict (tag) do nothing;
 insert into public.calidad_limites (tag,tipo,rango_min,rango_max,max_cambio_min,tol_fija,fija_min,detectar_picos,par,tol_par) values ('S110CR001:LAL016','digital',null,null,null,null,null,true,null,null) on conflict (tag) do nothing;
+
+-- Ajustes 30-11-2026 (validados con Gustavo)
+alter table calidad_limites add column if not exists respaldo boolean not null default false;
+update calidad_limites set respaldo = true where tag in ('S110CR001:DPI023','S110CR001:DPI025');
+update calidad_limites set detectar_picos = false where tag in ('S110CR01:VIT014A','S110CR01:VIT014B');
+update calidad_limites set fija_min = 720 where tag = 'S110CR01:ZIT011';

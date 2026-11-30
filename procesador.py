@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional
 from collections import defaultdict
 
+# Señales digitales que solo se activan en caso de falla (normalmente DETENIDO).
+DIGITALES_FALLA = {"S110CR001041:RUN", "S110CR001041:RUN_BBA", "S110CR001:LAL016"}
+
+
 def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
     text = file_path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
@@ -41,7 +45,9 @@ def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
             try:
                 value = float(value_str.replace(",", "."))
             except ValueError:
-                value = None
+                # Señales digitales de falla: cualquier estado de texto que no sea DETENIDO/Bad
+                # significa que se activó, y se guarda como 1 para poder alarmar.
+                value = 1.0 if tag_name.upper() in DIGITALES_FALLA and value_str.strip() else None
         
         m = re.match(r"(\d{2})-(\d{2})-(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})", time_str)
         dt = None
