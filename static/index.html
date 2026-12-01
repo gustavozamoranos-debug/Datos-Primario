@@ -552,6 +552,17 @@ function getFieldsForTag(tag) {
     if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
     return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
   }
+  const pl = PLANTA_INFO[t];
+  if (pl) {
+    const cat = pl[4];
+    if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+    if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'nivel') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    if (cat === 'setting') return [['inicio','Inicio'], ['final','Término'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
+  }
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
     if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
@@ -724,6 +735,8 @@ function nombreEquipoDeTag(tag) {
   const t = (tag || '').toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) return 'Ripios · ' + (RIPIOS_NOMBRES[rip[3]] || rip[3]);
+  const pl = PLANTA_INFO[t];
+  if (pl) return `${PLANTA_GRUPO_DE[pl[3]].tipo} ${nombrePlanta(pl[3])}`;
   const h = t.match(/^S(14[05])SN0*(\d+)/);
   if (h) return `Harnero ${h[1] === '140' ? 'secundario' : 'terciario'} ${h[1]}-SN-${h[2].padStart(3, '0')}`;
   if (t.startsWith('S110') || t.startsWith('C120')) return 'Chancador primario';
@@ -839,6 +852,11 @@ function corrienteEquipo(tag) {
   const r = RIPIOS_INFO[t];
   if (r) {   // Ripios: la primera corriente (:II) del mismo equipo
     const c = RIPIOS_SENSORES.find(x => x[3] === r[3] && /:II$/i.test(x[0]));
+    return c ? c[0] : null;
+  }
+  const pl = PLANTA_INFO[t];
+  if (pl) {   // resto de la planta: la corriente del mismo equipo, si existe
+    const c = PLANTA_SENSORES.find(x => x[3] === pl[3] && x[4] === 'corriente');
     return c ? c[0] : null;
   }
   return corrienteHarnero(tag);
@@ -1129,22 +1147,91 @@ function sensoresRipios(eq) {
   }));
 }
 
+// ============================================================
+// Resto de la planta: chancadores secundarios y terciarios, correas de chancado y tambores
+// acidificadores. Por ahora solo las señales que ya llegan desde PI (01-12-2026); las
+// descripciones son provisorias hasta tener la lista de ListarSensores de cada display.
+// Formato: [tag, descripción, unidad, equipo, categoría]
+// ============================================================
+const CHANCADORES_SEC = { S140CR002: ['LIT002', 'ZI016'], S140CR003: ['LIT052', 'ZI066'], S140CR004: ['LIT102', 'ZI116'] };
+const CHANCADORES_TER = {
+  S145CR006: ['LIT154', 'ZI166'], S145CR007: ['LIT204', 'ZI266'], S145CR008: ['LIT254', 'ZI266'],
+  S145CR009: ['LIT304', 'ZI316'], S145CR010: ['LIT354', 'ZI366'], S145CR011: ['LIT404', 'ZI416'],
+};
+const PLANTA_SENSORES = [];
+Object.entries({ ...CHANCADORES_SEC, ...CHANCADORES_TER }).forEach(([eq, [lit, zi]]) => {
+  PLANTA_SENSORES.push(
+    [`${eq}:AI`, 'Corriente motor', '%', eq, 'corriente'],
+    [`${eq}:${lit}`, 'Nivel cámara / alimentación', '%', eq, 'nivel'],
+    [`${eq}:${zi}`, 'Posición / setting', '', eq, 'setting']);
+});
+PLANTA_SENSORES.push(
+  ['S120CV001:WIT014', 'Pesómetro correa 120-CV-001', 't/h', '120CV001', 'flujo'],
+  ['S147CV013:WIT217', 'Pesómetro correa 147-CV-013', 't/h', '147CV013', 'flujo'],
+  ['S147CV014:WIT267', 'Pesómetro correa 147-CV-014', 't/h', '147CV014', 'flujo'],
+  ['S147CV015:WIT317', 'Pesómetro correa 147-CV-015', 't/h', '147CV015', 'flujo'],
+  ['C150AD001:FIC002', 'Caudal FIC002 tambor 150-AD-001', '', '150AD001', 'flujo'],
+  ['C150AD001:FIC004', 'Caudal FIC004 tambor 150-AD-001', '', '150AD001', 'flujo'],
+  ['C150AD002:FIC052', 'Caudal FIC052 tambor 150-AD-002', '', '150AD002', 'flujo'],
+  ['C150AD002:FIC054', 'Caudal FIC054 tambor 150-AD-002', '', '150AD002', 'flujo'],
+  ['C150AD003:FIC102', 'Caudal FIC102 tambor 150-AD-003', '', '150AD003', 'flujo'],
+  ['C150AD003:FIC104', 'Caudal FIC104 tambor 150-AD-003', '', '150AD003', 'flujo'],
+);
+const PLANTA_INFO = {};
+PLANTA_SENSORES.forEach(r => { PLANTA_INFO[r[0].toUpperCase()] = r; });
+// "S140CR002" -> "140-CR-002", "120CV001" -> "120-CV-001"
+function nombrePlanta(eq) { return eq.replace(/^S/, '').replace(/^(\d+)([A-Z]+)(\d+)$/, '$1-$2-$3'); }
+const PLANTA_GRUPOS = {
+  chancSec: { label: 'Chancadores secundarios', eqs: Object.keys(CHANCADORES_SEC), tipo: 'Chancador secundario', prefijos: 'S140' },
+  chancTer: { label: 'Chancadores terciarios', eqs: Object.keys(CHANCADORES_TER), tipo: 'Chancador terciario', prefijos: 'S145' },
+  correasChanc: { label: 'Correas de chancado', eqs: ['120CV001', '147CV013', '147CV014', '147CV015'], tipo: 'Correa', prefijos: 'S120CV,S147CV' },
+  tambores: { label: 'Tambores acidificadores', eqs: ['150AD001', '150AD002', '150AD003'], tipo: 'Tambor acidificador', prefijos: 'C150AD' },
+};
+const PLANTA_GRUPO_DE = {};
+Object.values(PLANTA_GRUPOS).forEach(g => g.eqs.forEach(eq => { PLANTA_GRUPO_DE[eq] = g; }));
+const CAT_PLANTA = {
+  corriente: { label: 'Corriente', color: '#f97316' },
+  temperaturas: { label: 'Temperaturas', color: '#ef4444' },
+  vibraciones: { label: 'Vibraciones', color: '#8b5cf6' },
+  presiones: { label: 'Presiones', color: '#14b8a6' },
+  nivel: { label: 'Nivel', color: '#3b82f6' },
+  setting: { label: 'Setting / posición', color: '#eab308' },
+  flujo: { label: 'Flujo / tonelaje', color: '#22c55e' },
+  estado: { label: 'Estado (funcionando / alarmas)', color: '#64748b' },
+  otros: { label: 'Otros', color: '#0ea5e9' },
+};
+function sensoresPlanta(eq, conEquipo) {
+  return PLANTA_SENSORES.filter(r => r[3] === eq).map(([tag, desc, uni, , cat]) => ({
+    tag, short: (conEquipo ? nombrePlanta(eq) + ' ' : '') + (tag.split(':')[1] || tag),
+    desc: desc + (uni ? ` [${uni}]` : ''), params: 1, vars: 3, cat
+  }));
+}
+
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
-  { id: 'secundarios', label: 'Secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
+  { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
   ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140', harnero: e })),
-  { id: 'terciarios', label: 'Terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
+  { id: 'terciarios', label: 'Harneros terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
   ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145', harnero: e })),
   { id: 'RC001', area: 'ripios', label: RIPIOS_NOMBRES.RC001, titulo: 'Ripios · Rotopala RC001', prefijos: PREF_RIPIOS, ripios: 'RC001' },
   { id: 'correas', area: 'ripios', label: 'Correas (todas)', titulo: 'Ripios · Correas', prefijos: PREF_RIPIOS, grupoRipios: RIPIOS_CORREAS },
   ...RIPIOS_CORREAS.map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · Correa ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
   ...['ME001', 'ME002', 'TB001'].map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
+  ...Object.entries(PLANTA_GRUPOS).flatMap(([gid, g]) => [
+    { id: gid, area: gid === 'tambores' ? 'tambores' : 'chancado', label: `${g.label} (${gid === 'correasChanc' ? 'todas' : 'todos'})`, titulo: g.label, prefijos: g.prefijos, grupoPlanta: g.eqs },
+    ...g.eqs.map(e => ({ id: e, area: gid === 'tambores' ? 'tambores' : 'chancado', label: nombrePlanta(e), titulo: `${g.tipo} ${nombrePlanta(e)}`, prefijos: g.prefijos, planta: e })),
+  ]),
 ];
 EQUIPOS.forEach(e => { if (!e.area) e.area = 'chancado'; });
 // Secciones del selector y sus subcategorías
 const AREAS = [
-  { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']], ['Secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
-    ['Terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']]] },
+  { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']],
+    ['Chancadores secundarios', ['chancSec', ...PLANTA_GRUPOS.chancSec.eqs]],
+    ['Chancadores terciarios', ['chancTer', ...PLANTA_GRUPOS.chancTer.eqs]],
+    ['Harneros secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
+    ['Harneros terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']],
+    ['Correas de chancado', ['correasChanc', ...PLANTA_GRUPOS.correasChanc.eqs]]] },
+  { id: 'tambores', label: 'Tambores acidificadores', grupos: [['', ['tambores', ...PLANTA_GRUPOS.tambores.eqs]]] },
   { id: 'ripios', label: 'Ripios', grupos: [['', ['RC001']], ['Correas', ['correas', ...RIPIOS_CORREAS]], ['Otros equipos', ['ME001', 'ME002', 'TB001']]] },
 ];
 let equipoId = localStorage.getItem('equipo') || 'primario';
@@ -1164,6 +1251,19 @@ function sensoresHarnero(eq, conEquipo) {
   }));
 }
 function construirStructure(eqDef) {
+  if (eqDef.planta) {
+    const sens = sensoresPlanta(eqDef.planta, false), out = {};
+    Object.entries(CAT_PLANTA).forEach(([id, c]) => {
+      const lista = sens.filter(x => x.cat === id);
+      if (lista.length) out[id] = { label: c.label, color: c.color, sensors: lista };
+    });
+    return out;
+  }
+  if (eqDef.grupoPlanta) {
+    const out = {};
+    eqDef.grupoPlanta.forEach(eq => { out[eq] = { label: nombrePlanta(eq), color: '#0ea5e9', sensors: sensoresPlanta(eq, true) }; });
+    return out;
+  }
   if (eqDef.ripios) {
     const sens = sensoresRipios(eqDef.ripios), out = {};
     Object.entries(CAT_RIPIOS).forEach(([id, c]) => {
@@ -1203,6 +1303,7 @@ const TAG_CANON = {};
 [STRUCTURE_PRIMARIO, ...Object.keys(HARNEROS).map(eq => ({ x: { sensors: sensoresHarnero(eq, false) } }))]
   .forEach(st => Object.values(st).forEach(c => c.sensors.forEach(x => { TAG_CANON[normTag(x.tag)] = x.tag; })));
 RIPIOS_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
+PLANTA_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
 function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
@@ -2217,7 +2318,7 @@ function dibujarPI() {
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia" font-family="Tahoma, Verdana, sans-serif">`;
   svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#808080"/>`;
-  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
+  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().planta ? nombrePlanta(equipoActual().planta) : equipoActual().grupoPlanta ? equipoActual().titulo : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos

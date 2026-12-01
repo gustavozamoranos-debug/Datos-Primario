@@ -68,7 +68,8 @@ def _num(x):
 UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
 
 
-_RE_HARNERO = re.compile(r"^(S14[05]SN)(\d+)(.*)$")
+# Harneros (SN) y chancadores secundarios / terciarios (CR) de las áreas 140 y 145
+_RE_HARNERO = re.compile(r"^(S14[05](?:SN|CR))(\d+)(.*)$")
 
 
 def _partes_harnero(tag: str):
@@ -144,7 +145,18 @@ def _defecto_por_tipo(tag: str) -> dict:
         return dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=60, detectar_picos=False)
     if sen.startswith("LIT"):
+        if "CR" in _equipo(tag):
+            return dict(_PCT, rango_max=None)   # nivel de chancadores: aún sin rango confirmado (se ven > 100)
         return dict(_PCT)
+    if sen.startswith("ZI"):
+        # Setting / posición de chancadores: puede quedar fijo muchas horas (como el ZIT011 del primario)
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=720, detectar_picos=False)
+    if sen.startswith(("WIT", "FIC")):
+        # Pesómetros y caudales: con el equipo detenido quedan fijos (en 0 o en el último valor) y aún no
+        # hay corriente de esos equipos para saber si estaban andando: no se evalúa la señal fija.
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=24 * 60, detectar_picos=False)
     return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                 fija_min=60, detectar_picos=True)
 
