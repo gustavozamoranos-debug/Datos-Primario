@@ -484,7 +484,7 @@ function badgeCalidad(tag) {
   return `<span class="q-badge q-${q.estado}" title="Problemas de señal (• activo última hora, ◦ en las últimas 12 h):\n${lista}">${txt}</span>`;
 }
 function toggleCalidad() { showCalidad = !showCalidad; renderSensorList(); }
-let expandedCats = { corriente: true, temperaturas: true, presiones: true, otros: true };
+let expandedCats = {};   // todas las categorías parten cerradas
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
@@ -492,7 +492,7 @@ function getFieldsForTag(tag) {
   const t = tag.toUpperCase();
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
-    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
+    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (sen.startsWith('TIT')) return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('VIT')) return [['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('LIT')) return [['final','Final tramo'], ['maximo','Máximo'], ['minimo','Mínimo']];
@@ -840,9 +840,7 @@ function setEquipo(id) {
     Object.assign(summaryVisibleVars, prev.vars);
   } else {
     showAlerts = false; showCalidad = false;
-    // Un harnero solo: categorías abiertas; un grupo: cerradas (son muchos sensores)
-    expandedCats = {};
-    Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !eq.grupo; });
+    expandedCats = {};   // todas las categorías parten cerradas
   }
   currentData = [];
   piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
@@ -998,7 +996,11 @@ async function cargar() {
     }
 
     if (eqAlCargar !== equipoId) return;   // se cambió de equipo mientras cargaba
-    allResults.forEach(r => { r.tag = canonTag(r.tag); });
+    allResults.forEach(r => {
+      r.tag = canonTag(r.tag);
+      // Rango de corriente (máximo − mínimo de la hora), para los harneros
+      if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
+    });
     currentData = allResults;
     const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
     status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
@@ -1932,7 +1934,6 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
 });
 initEquipos();
 depurarSeleccion();
-if (equipoActual().harnero || equipoActual().grupo) { expandedCats = {}; Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !equipoActual().grupo; }); }
 renderSensorList();
 cargarCalidad();
 setInterval(cargarCalidad, 60000);
