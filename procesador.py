@@ -42,6 +42,24 @@ MOTOR_DETENIDO = 1.0   # % de corriente: bajo esto (o sin dato / Bad) el motor e
 _RE_CORRIENTE_RIPIOS = re.compile(r"^(S220[A-Z0-9]+?)(?:_M\d+)?:II$")
 
 
+# Señales con contador de eventos sobre su alarma (racha de puntos seguidos > límite = 1 evento)
+CONTEO_SOBRE = {"S220RC001:SE2524_V_GPS": 70.0}   # velocidad orugas rotopala, alarma 70 %
+
+
+def conteo_sobre(points: list, limite: float) -> dict:
+    out = defaultdict(int)
+    en_racha = False
+    for p in points:
+        v = p.get("value")
+        if p.get("is_bad") or v is None or v <= limite:
+            en_racha = False
+            continue
+        if not en_racha:
+            out[(p["time"].date().isoformat(), p["time"].hour)] += 1
+            en_racha = True
+    return out
+
+
 def es_corriente_ripios(tag: str) -> bool:
     return bool(_RE_CORRIENTE_RIPIOS.match(tag.upper()))
 
@@ -281,6 +299,7 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                 tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
 
     eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
+    sobre_alarma = conteo_sobre(points, CONTEO_SOBRE[tag]) if tag in CONTEO_SOBRE else None
     if eventos_ripios:
         for key in eventos_ripios:
             by_date_hour.setdefault(key, [])
@@ -380,6 +399,8 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
 
         if eventos_ripios is not None:
             hora_data.update(eventos_ripios.get((fecha, h), {}))
+        if sobre_alarma is not None:
+            hora_data["sobre_alarma"] = sobre_alarma.get((fecha, h), 0)
 
         if (fecha, h) == clave_parcial:
             hora_data["parcial_inicio"] = True

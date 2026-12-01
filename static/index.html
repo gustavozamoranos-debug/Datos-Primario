@@ -531,6 +531,7 @@ function getFieldsForTag(tag) {
         ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'],
         ['n','Cantidad de datos']];
     }
+    if (t === 'S220RC001:SE2524_V_GPS') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['sobre_alarma','Conteo sobre 70']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
@@ -944,9 +945,6 @@ const RIPIOS_SENSORES = [
   ["RC05_220TE2519_02", "Temperatura Estanque Aceite Auxiliares", "", "RC001", "temperaturas"],
   ["RC05_220TE2501_07", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
   ["RC05_220TE2501_08", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2535_01_V", "S220:Reductor 1 Alarma Temperatura Descanso A", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2535_02_V", "S220:Reductor 1 Alarma Temperatura Descanso B", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2535_03_V", "S220:Reductor 1 Alarma Temperatura Descanso C", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2502_01_V", "S220:Motor 1 Temperatura descanso lado carga_01", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2502_02_V", "S220:Motor 1 Temperatura descanso lado carga_02", "", "RC001", "temperaturas"],
   ["S220CV008_M1:II", "220: % de carga motor 1 correa 220-CV-008", "%", "220CV008", "corriente"],
@@ -1064,6 +1062,7 @@ RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
   if (eq === 'RC001' && /^RC05_220NE2511_0\d$/.test(tag)) UMBRALES[tag] = { alarma_alta: 8, alarma_alta_alta: 12 };
 });
 Object.keys(DIF_RIPIOS).forEach(tag => { UMBRALES[tag] = { alarma_alta: 10 }; });
+UMBRALES['S220RC001:SE2524_V_GPS'] = { alarma_alta: 70 };   // velocidad orugas rotopala
 UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
 UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
 
