@@ -172,15 +172,15 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .q-crit { background: #e0e7ff; color: #3730a3; border: 1px solid #6366f1; }
 .q-warn { background: #fef9c3; color: #854d0e; border: 1px solid #eab308; }
 .q-hist { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
-  .resumen-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
-  .resumen-grid > div > .card { margin: 0; }
-  .peaks-card { position: sticky; top: 0; margin: 0; max-height: calc(100vh - 140px); overflow-y: auto; }
-  .peaks-table { width: 100%; table-layout: auto; }
+  .resumen-con-peaks { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .peaks-card { margin: 0; padding: 0; box-shadow: none; border: none; max-width: 420px; }
+  .peaks-card h2 { font-size: 1rem; margin: 0 0 4px; }
+  .peaks-table { width: auto; table-layout: auto; }
   .peaks-table td, .peaks-table th { text-align: center; padding: 4px 8px; white-space: nowrap; width: auto; min-width: 0; }
   .peaks-table tr.peak-crit td, .peak-leyenda.peak-crit { background: #FFC7CE; color: #9C0006; font-weight: 600; }
   .peaks-table tr.peak-warn td, .peak-leyenda.peak-warn { background: #FFEB9C; color: #9C5700; font-weight: 600; }
   .peak-leyenda { padding: 1px 6px; border-radius: 4px; }
-  @media (max-width: 1100px) { .resumen-grid { grid-template-columns: 1fr; } .peaks-card { position: static; max-height: none; } }
+  .hours-table.peaks-table th:first-child, .hours-table.peaks-table td:first-child { min-width: 0; width: 2.5em; text-align: center; position: static; }
 </style>
 </head>
 <body>
@@ -1437,7 +1437,7 @@ function tablaPeaksTurno(clavesTurno) {
   const sinLista = filas.some(r => r.peaks == null && ((r.sobre_100_sin || 0) + (r.sobre_100_con || 0) + (r.sobre_150_sin || 0) +
     (r.sobre_150_con || 0) + (r.sobre_180_sin || 0) + (r.sobre_180_con || 0)) > 0);
   const fmt = v => v.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  let h = `<div class="card peaks-card"><h2>Peaks de corriente &ge; 100 %</h2>`;
+  let h = `<div class="peaks-card"><h2>Peaks de corriente &ge; 100 %</h2>`;
   h += `<div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">${peaks.length} peak${peaks.length !== 1 ? 's' : ''} en el turno · <span class="peak-leyenda peak-crit">&ge; 125</span> <span class="peak-leyenda peak-warn">&ge; 115</span></div>`;
   if (!peaks.length) {
     h += `<p style="color:var(--muted);">Sin peaks sobre 100 % en este turno.</p>`;
@@ -1482,6 +1482,9 @@ function renderResumenTurno() {
     dibujados++;
 
     html += `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
+    // Corriente del chancador: la tabla de peaks va justo al lado de su resumen
+    const conPeaks = equipoId === 'primario' && tag === 'S110CR001:II';
+    if (conPeaks) html += `<div class="resumen-con-peaks">`;
     html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
     if (!rows.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
@@ -1496,16 +1499,13 @@ function renderResumenTurno() {
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
     html += '</tbody></table>';
+    if (conPeaks) html += tablaPeaksTurno(clavesTurno) + `</div>`;
   });
   if (!dibujados) {
     html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
   }
 
   html += '</div>';
-  // Chancador primario: tabla de peaks de corriente a la derecha
-  if (equipoId === 'primario') {
-    html = `<div class="resumen-grid"><div>${html}</div>${tablaPeaksTurno(clavesTurno)}</div>`;
-  }
   setMainHTML(html);
   } catch(e) { console.error(e); document.getElementById('status').textContent = 'Error en resumen: ' + e.message; }
 }
