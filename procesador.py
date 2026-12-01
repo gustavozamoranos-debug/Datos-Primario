@@ -62,7 +62,7 @@ def conteo_sobre(points: list, limite: float) -> dict:
 
 
 # Torques de orugas / giro de Spreader (ME002), Puente (ME001) y Tripper (TB001): los negativos
-# son normales (sentido de giro), así que se separan máximo y mínimo de positivos y negativos.
+# son normales (sentido de giro): se guarda el máximo positivo y el máximo negativo (el más negativo).
 _RE_TORQUE_RIPIOS = re.compile(r"^S220[A-Z0-9]+:TORQ_")
 
 
@@ -71,9 +71,7 @@ def extremos_signo(vals: list) -> dict:
     neg = [v for v in vals if v is not None and v < 0]
     return {
         "max_positivo": round(max(pos), 2) if pos else None,
-        "min_positivo": round(min(pos), 2) if pos else None,
         "max_negativo": round(min(neg), 2) if neg else None,   # el más negativo (mayor magnitud)
-        "min_negativo": round(max(neg), 2) if neg else None,   # el más cercano a 0
     }
 
 

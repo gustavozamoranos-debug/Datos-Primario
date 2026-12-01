@@ -174,11 +174,9 @@ def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
             "maximo_partida": datos.get("maximo_partida"),
             "maximo_sin_partida": datos.get("maximo_sin_partida"),
             "sobre_alarma": datos.get("sobre_alarma", 0),
-            # Torques de Spreader / Puente / Tripper: extremos por signo
+            # Torques de Spreader / Puente / Tripper: máximo positivo y máximo negativo
             "max_positivo": datos.get("max_positivo"),
-            "min_positivo": datos.get("min_positivo"),
-            "max_negativo": datos.get("max_negativo"),
-            "min_negativo": datos.get("min_negativo"),   # eventos sobre la alarma (ej. orugas > 70 %)
+            "max_negativo": datos.get("max_negativo"),   # eventos sobre la alarma (ej. orugas > 70 %)
             "peaks": datos.get("peaks"),   # lista de peaks >= 100 con hora exacta (solo corriente)
         })
 
@@ -381,7 +379,7 @@ HISTORICO_COLUMNAS = (
     "arranques,sobre_100_sin,sobre_100_con,sobre_150_sin,sobre_150_con,sobre_180_sin,sobre_180_con,"
     "tiempo_con_carga,tiempo_sin_carga,tiempo_detenido,tiempo_sobre_100,tiempo_sobre_150,tiempo_sobre_180,"
     "maximo_ts,minimo_ts,detenciones_con_carga,detenciones_vacio,maximo_partida,maximo_sin_partida,sobre_alarma,"
-    "max_positivo,min_positivo,max_negativo,min_negativo"
+    "max_positivo,max_negativo"
 )
 
 
