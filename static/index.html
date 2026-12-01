@@ -519,7 +519,8 @@ function getFieldsForTag(tag) {
   const rip = RIPIOS_INFO[t];
   if (rip) {
     const cat = rip[4];
-    if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+    if (DIF_RIPIOS[t]) return [['promedio','Diferencia de promedios (M1 − M2)']];
+    if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
@@ -900,18 +901,18 @@ const RIPIOS_SENSORES = [
   ["S220TB001:TORQ_ORUGA3", "TORQUE TB001, VDF ORUGA 3", "%", "TB001", "otros"],
   ["S220TB001:TORQ_ORUGA4", "TORQUE TB001, VDF ORUGA 4", "%", "TB001", "otros"],
   ["RC05_220WE2510_01_03", "Sensor torque Cadetech", "kNm", "RC001", "otros"],
-  ["220RC01_220WE2510_01_01", "220:Fuerza Lateral Rotopala lado cola", "", "RC001", "otros"],
-  ["220RC01_220WE2510_01_02", "220:Fuerza Lateral Rotopala lado cabeza", "", "RC001", "otros"],
+  ["220RC01_220WE2510_01_01", "220:Fuerza Lateral Rotopala lado cola", "kN", "RC001", "otros"],
+  ["220RC01_220WE2510_01_02", "220:Fuerza Lateral Rotopala lado cabeza", "kN", "RC001", "otros"],
   ["RC05_220ZE2527_01", "INCLINACION VERTICAL DE LA PLUMA", "Grados", "RC001", "otros"],
   ["RC05_220ZE2527_02", "INCLINACION HORIZONTAL DE LA PLUMA", "Grados", "RC001", "otros"],
   ["RC05_220ZE2528_01", "INCLINACION VERTICAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
   ["RC05_220ZE2528_02", "INCLINACION HORIZONTAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
-  ["RC05_220NE2511_01", "Vibracion #1 Rodamiento Motor Disco", "", "RC001", "vibraciones"],
-  ["RC05_220NE2511_02", "Vibracion # 2 Rodamiento Motor Disco", "", "RC001", "vibraciones"],
-  ["RC05_220NE2511_03", "VIBRACION RADIAL REDUCTOR", "", "RC001", "vibraciones"],
-  ["RC05_220NE2511_04", "VIBRACION RADIAL LADO DISCO", "", "RC001", "vibraciones"],
-  ["RC05_220NE2511_05", "VIBRACION LADO DISCO AXIAL", "", "RC001", "vibraciones"],
-  ["RC05_220NE2511_06", "VIBRACION REDUCTOR AXIAL", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_01", "Vibracion #1 Rodamiento Motor Disco", "mm/s", "RC001", "vibraciones"],
+  ["RC05_220NE2511_02", "Vibracion # 2 Rodamiento Motor Disco", "mm/s", "RC001", "vibraciones"],
+  ["RC05_220NE2511_03", "VIBRACION RADIAL REDUCTOR", "mm/s", "RC001", "vibraciones"],
+  ["RC05_220NE2511_04", "VIBRACION RADIAL LADO DISCO", "mm/s", "RC001", "vibraciones"],
+  ["RC05_220NE2511_05", "VIBRACION LADO DISCO AXIAL", "mm/s", "RC001", "vibraciones"],
+  ["RC05_220NE2511_06", "VIBRACION REDUCTOR AXIAL", "mm/s", "RC001", "vibraciones"],
   ["S220RC001:II", "220: % de carga motor rueda de capachos", "%", "RC001", "corriente"],
   ["S220ROT:GPSY", "220: GPS Cabina Rotopala coordenada Y", "", "RC001", "otros"],
   ["S220RC001:SE2524_V_GPS", "220: Velocidad Orugas Rotopala", "%", "RC001", "otros"],
@@ -994,6 +995,65 @@ const RIPIOS_SENSORES = [
   ["S220CV005A_M3:II", "220: % de carga motor 3 correa 220-CV-005A", "%", "220CV005A", "corriente"],
   ["S220CV005A_M4:II", "220: % de carga motor 4 correa 220-CV-005A", "%", "220CV005A", "corriente"]
 ];
+// Diferencial de corriente entre los motores 1 y 2 (calculado en la página) en las correas 1, 2, 7 y 8
+const DIF_RIPIOS = {};
+['220CV001', '220CV002', '220CV007', '220CV008'].forEach(eq => {
+  const tag = `S${eq}:DIF_II`;
+  DIF_RIPIOS[tag] = [`S${eq}_M1:II`, `S${eq}_M2:II`];
+  const i = RIPIOS_SENSORES.findIndex(r => r[0] === `S${eq}_M2:II`);
+  RIPIOS_SENSORES.splice(i + 1, 0, [tag, `Diferencial de corriente motor 1 − motor 2 correa ${RIPIOS_NOMBRES_BASE(eq)} (calculado)`, '%', eq, 'corriente']);
+});
+function RIPIOS_NOMBRES_BASE(eq) { return eq.replace(/^220CV/, '220-CV-'); }
+// Agrega a una lista de filas por hora (resumen o histórico) las filas del diferencial:
+// promedio = promedio M1 − promedio M2 de la misma hora
+function agregarDiferenciales(filas) {
+  const idx = {};
+  filas.forEach(r => { idx[(r.tag || '').toUpperCase() + '|' + r.fecha + '|' + r.hora] = r; });
+  Object.entries(DIF_RIPIOS).forEach(([tag, [m1, m2]]) => {
+    filas.filter(r => (r.tag || '').toUpperCase() === m1.toUpperCase()).forEach(r1 => {
+      const r2 = idx[m2.toUpperCase() + '|' + r1.fecha + '|' + r1.hora];
+      if (!r2 || r1.promedio == null || r2.promedio == null) return;
+      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: r1.promedio - r2.promedio, final: r1.promedio - r2.promedio, n: Math.min(r1.n || 0, r2.n || 0) });
+    });
+  });
+  return filas;
+}
+// Lo mismo con los datos crudos de PI: M1 − M2 en cada punto de M1 (M2 con su último valor conocido)
+function agregarDiferencialesCrudos(crudos) {
+  Object.entries(DIF_RIPIOS).forEach(([tag, [m1, m2]]) => {
+    const a = crudos[m1.toUpperCase()], b = crudos[m2.toUpperCase()];
+    if (!a || !b) return;
+    let j = -1;
+    const pts = [];
+    a.pts.forEach(p => {
+      while (j + 1 < b.pts.length && b.pts[j + 1].t <= p.t) j++;
+      const vb = j >= 0 ? b.pts[j].v : null;
+      pts.push({ t: p.t, v: p.v == null || vb == null ? null : p.v - vb, crudo: true });
+    });
+    if (pts.length) crudos[tag.toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
+  });
+}
+
+// Alarmas de Ripios (valores entregados por Gustavo, 01-12-2026)
+//  - Corriente de todos los motores de correas: H 100 %
+//  - Temperatura de reductores: H 95 °C / HH 110 °C (CV-007: HH 100 °C según la pantalla de PI);
+//    correas 5 y 6: H 85 °C / HH 100 °C
+//  - Vibración rotopala: H 8 mm/s, HH (trip) 12 mm/s
+//  - Fuerza lateral rotopala: cola H 608 / HH 700 kN; cabeza H 620 / HH 689 kN
+const ALARMA_REDUCTOR = {
+  '220CV001': [95, 110], '220CV002': [95, 110], '220CV003': [95, 110], '220CV007': [95, 100], '220CV008': [95, 110],
+  '220CV005': [85, 100], '220CV006': [85, 100],
+};
+RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
+  if (/^220CV/.test(eq) && cat === 'corriente' && /_M\d+:II$/i.test(tag)) UMBRALES[tag] = { alarma_alta: 100 };
+  if (ALARMA_REDUCTOR[eq] && cat === 'temperaturas' && /reductor/i.test(desc)) {
+    UMBRALES[tag] = { alarma_alta: ALARMA_REDUCTOR[eq][0], alarma_alta_alta: ALARMA_REDUCTOR[eq][1] };
+  }
+  if (eq === 'RC001' && /^RC05_220NE2511_0\d$/.test(tag)) UMBRALES[tag] = { alarma_alta: 8, alarma_alta_alta: 12 };
+});
+UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
+UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
+
 const RIPIOS_INFO = {};
 RIPIOS_SENSORES.forEach(r => { RIPIOS_INFO[r[0].toUpperCase()] = r; });
 const RIPIOS_NOMBRES = {
@@ -1299,6 +1359,7 @@ async function cargar() {
       // Rango de corriente (máximo − mínimo de la hora), para los harneros
       if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
     });
+    agregarDiferenciales(allResults);
     currentData = allResults;
     const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
     status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
@@ -1943,6 +2004,7 @@ async function piCargarCrudos() {
       if (!pts.length) return;
       out[canonTag(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
     });
+    agregarDiferencialesCrudos(out);
     piCrudos = out;
     piCrudosEn = Date.now();
   } catch (e) {
@@ -1966,7 +2028,7 @@ async function piCargar() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     if (eqAlCargar !== equipoId) return;
     (data.resultados || []).forEach(r => { r.tag = canonTag(r.tag); });
-    piCache = { desde: dDesde, hasta: dHasta, data: data.resultados || [], cargadoEn: Date.now() };
+    piCache = { desde: dDesde, hasta: dHasta, data: agregarDiferenciales(data.resultados || []), cargadoEn: Date.now() };
   } catch (e) {
     document.getElementById('piNote').textContent = 'Error al cargar la tendencia: ' + e.message;
   } finally {
