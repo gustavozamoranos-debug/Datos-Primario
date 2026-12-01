@@ -519,7 +519,7 @@ function getFieldsForTag(tag) {
   const rip = RIPIOS_INFO[t];
   if (rip) {
     const cat = rip[4];
-    if (DIF_RIPIOS[t]) return [['promedio','Diferencia de promedios (M1 − M2)']];
+    if (DIF_RIPIOS[t]) return [['promedio','Diferencia de promedios |M1 − M2|']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
@@ -1001,11 +1001,11 @@ const DIF_RIPIOS = {};
   const tag = `S${eq}:DIF_II`;
   DIF_RIPIOS[tag] = [`S${eq}_M1:II`, `S${eq}_M2:II`];
   const i = RIPIOS_SENSORES.findIndex(r => r[0] === `S${eq}_M2:II`);
-  RIPIOS_SENSORES.splice(i + 1, 0, [tag, `Diferencial de corriente motor 1 − motor 2 correa ${RIPIOS_NOMBRES_BASE(eq)} (calculado)`, '%', eq, 'corriente']);
+  RIPIOS_SENSORES.splice(i + 1, 0, [tag, `Diferencial de corriente |motor 1 − motor 2| correa ${RIPIOS_NOMBRES_BASE(eq)} (calculado)`, '%', eq, 'corriente']);
 });
 function RIPIOS_NOMBRES_BASE(eq) { return eq.replace(/^220CV/, '220-CV-'); }
 // Agrega a una lista de filas por hora (resumen o histórico) las filas del diferencial:
-// promedio = promedio M1 − promedio M2 de la misma hora
+// promedio = |promedio M1 − promedio M2| de la misma hora
 function agregarDiferenciales(filas) {
   const idx = {};
   filas.forEach(r => { idx[(r.tag || '').toUpperCase() + '|' + r.fecha + '|' + r.hora] = r; });
@@ -1013,12 +1013,12 @@ function agregarDiferenciales(filas) {
     filas.filter(r => (r.tag || '').toUpperCase() === m1.toUpperCase()).forEach(r1 => {
       const r2 = idx[m2.toUpperCase() + '|' + r1.fecha + '|' + r1.hora];
       if (!r2 || r1.promedio == null || r2.promedio == null) return;
-      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: r1.promedio - r2.promedio, final: r1.promedio - r2.promedio, n: Math.min(r1.n || 0, r2.n || 0) });
+      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: Math.abs(r1.promedio - r2.promedio), final: Math.abs(r1.promedio - r2.promedio), n: Math.min(r1.n || 0, r2.n || 0) });
     });
   });
   return filas;
 }
-// Lo mismo con los datos crudos de PI: M1 − M2 en cada punto de M1 (M2 con su último valor conocido)
+// Lo mismo con los datos crudos de PI: |M1 − M2| en cada punto de M1 (M2 con su último valor conocido)
 function agregarDiferencialesCrudos(crudos) {
   Object.entries(DIF_RIPIOS).forEach(([tag, [m1, m2]]) => {
     const a = crudos[m1.toUpperCase()], b = crudos[m2.toUpperCase()];
@@ -1028,7 +1028,7 @@ function agregarDiferencialesCrudos(crudos) {
     a.pts.forEach(p => {
       while (j + 1 < b.pts.length && b.pts[j + 1].t <= p.t) j++;
       const vb = j >= 0 ? b.pts[j].v : null;
-      pts.push({ t: p.t, v: p.v == null || vb == null ? null : p.v - vb, crudo: true });
+      pts.push({ t: p.t, v: p.v == null || vb == null ? null : Math.abs(p.v - vb), crudo: true });
     });
     if (pts.length) crudos[tag.toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
   });
@@ -1037,12 +1037,13 @@ function agregarDiferencialesCrudos(crudos) {
 // Alarmas de Ripios (valores entregados por Gustavo, 01-12-2026)
 //  - Corriente de todos los motores de correas: H 100 %
 //  - Temperatura de reductores: H 95 °C / HH 110 °C (CV-007: HH 100 °C según la pantalla de PI);
-//    correas 5 y 6: H 85 °C / HH 100 °C
+//    correas 5, 5A y 6: H 85 °C / HH 100 °C
+//  - Diferencial de corriente |M1 − M2|: H 10 %
 //  - Vibración rotopala: H 8 mm/s, HH (trip) 12 mm/s
 //  - Fuerza lateral rotopala: cola H 608 / HH 700 kN; cabeza H 620 / HH 689 kN
 const ALARMA_REDUCTOR = {
   '220CV001': [95, 110], '220CV002': [95, 110], '220CV003': [95, 110], '220CV007': [95, 100], '220CV008': [95, 110],
-  '220CV005': [85, 100], '220CV006': [85, 100],
+  '220CV005': [85, 100], '220CV005A': [85, 100], '220CV006': [85, 100],
 };
 RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
   if (/^220CV/.test(eq) && cat === 'corriente' && /_M\d+:II$/i.test(tag)) UMBRALES[tag] = { alarma_alta: 100 };
@@ -1051,6 +1052,7 @@ RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
   }
   if (eq === 'RC001' && /^RC05_220NE2511_0\d$/.test(tag)) UMBRALES[tag] = { alarma_alta: 8, alarma_alta_alta: 12 };
 });
+Object.keys(DIF_RIPIOS).forEach(tag => { UMBRALES[tag] = { alarma_alta: 10 }; });
 UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
 UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
 
