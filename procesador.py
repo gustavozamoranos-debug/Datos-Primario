@@ -12,6 +12,16 @@ from collections import defaultdict
 # Señales digitales que solo se activan en caso de falla (normalmente DETENIDO).
 DIGITALES_FALLA = {"S110CR001041:RUN", "S110CR001041:RUN_BBA", "S110CR001:LAL016"}
 
+# Ripios (área 220): estados digitales de texto -> 1/0 (ej. RUN = FUNCIONANDO / DETENIDO,
+# alarmas = TRUE / FALSE). En Ripios DETENIDO es un estado válido (0), no un dato malo.
+PREFIJOS_RIPIOS = ("S220", "RC05", "220RC01")
+ESTADOS_1 = {"FUNCIONANDO", "TRUE", "ON", "ACTIVO", "ACTIVADO", "ALARMA", "MARCHA"}
+ESTADOS_0 = {"DETENIDO", "FALSE", "OFF", "INACTIVO", "NORMAL", "PARADO"}
+
+
+def es_ripios(tag: str) -> bool:
+    return tag.upper().startswith(PREFIJOS_RIPIOS)
+
 
 def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
     text = file_path.read_text(encoding="utf-8", errors="replace")
@@ -29,6 +39,7 @@ def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
             break
     
     points = []
+    ripios = es_ripios(tag_name)
     for line in lines[data_start:]:
         line = line.strip()
         if not line:
@@ -39,9 +50,13 @@ def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
         
         time_str = parts[0]
         value_str = parts[1]
-        is_bad = "Bad" in value_str or "bad" in value_str.lower() or value_str.upper() == "DETENIDO"
-        value = None
-        if not is_bad:
+        estado = value_str.strip().upper()
+        if ripios and (estado in ESTADOS_1 or estado in ESTADOS_0):
+            is_bad, value = False, (1.0 if estado in ESTADOS_1 else 0.0)
+        else:
+            is_bad = "Bad" in value_str or "bad" in value_str.lower() or value_str.upper() == "DETENIDO"
+            value = None
+        if not is_bad and value is None:
             try:
                 value = float(value_str.replace(",", "."))
             except ValueError:
