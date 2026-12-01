@@ -15,6 +15,7 @@ Reglas:
 Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_ultimo).
 """
 from datetime import datetime, timezone
+import re
 from bisect import bisect_right
 from statistics import median
 from typing import Dict, List, Optional
@@ -64,10 +65,45 @@ def _num(x):
     return None if x is None or x == "" else float(x)
 
 
+UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
+
+
+def _sensor(tag: str) -> str:
+    return tag.split(":", 1)[1].upper() if ":" in tag else tag.upper()
+
+
+def _equipo(tag: str) -> str:
+    """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el prefijo normalizado
+    del harnero (S145SN005 y S145SN05 quedan iguales)."""
+    pref = tag.split(":", 1)[0].upper()
+    if pref.startswith("S110CR") or pref.startswith("C120"):
+        return "PRIMARIO"
+    return re.sub(r"\d+", lambda m: str(int(m.group())), pref)
+
+
+def _es_corriente(tag: str) -> bool:
+    return tag.upper() == TAG_CORRIENTE or (_equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI"))
+
+
+def _defecto_por_tipo(tag: str) -> dict:
+    """Límites por defecto para tags sin configuración (ej. harneros), según el tipo de sensor."""
+    sen = _sensor(tag)
+    if sen in ("II", "AI"):
+        return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=30, detectar_picos=False)
+    if sen.startswith("TIT"):
+        return dict(_TEMP)
+    if sen.startswith("VIT"):
+        return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=60, detectar_picos=False)
+    if sen.startswith("LIT"):
+        return dict(_PCT)
+    return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                fija_min=60, detectar_picos=True)
+
+
 def limites_para(tag: str, tabla: Optional[Dict[str, dict]] = None) -> dict:
-    base = dict(LIMITES_DEFECTO.get(tag.upper(), dict(tipo="analogica", rango_min=None, rango_max=None,
-                                                       max_cambio_min=None, tol_fija=0.05, fija_min=60,
-                                                       detectar_picos=True)))
+    base = dict(LIMITES_DEFECTO.get(tag.upper()) or _defecto_por_tipo(tag))
     if tabla and tag.upper() in tabla:
         for k, v in tabla[tag.upper()].items():
             if k != "tag" and v is not None:
@@ -75,7 +111,7 @@ def limites_para(tag: str, tabla: Optional[Dict[str, dict]] = None) -> dict:
     return base
 
 
-def _operando_fraccion(corriente: List[list], a: float, b: float) -> Optional[float]:
+def _operando_fraccion(corriente: List[list], a: float, b: float, umbral: float = UMBRAL_OPERANDO) -> Optional[float]:
     """Fracción del intervalo [a, b] con la corriente sobre el umbral (valor vigente = último punto)."""
     if not corriente or b <= a:
         return None
@@ -87,7 +123,7 @@ def _operando_fraccion(corriente: List[list], a: float, b: float) -> Optional[fl
             s, e = max(prev_t, a), min(t, b)
             if e > s:
                 total += e - s
-                if prev_v is not None and prev_v > UMBRAL_OPERANDO:
+                if prev_v is not None and prev_v > umbral:
                     on += e - s
         prev_t, prev_v = t, v
         if t >= b:
@@ -95,7 +131,7 @@ def _operando_fraccion(corriente: List[list], a: float, b: float) -> Optional[fl
     if prev_t is not None and prev_t < b:
         s = max(prev_t, a)
         total += b - s
-        if prev_v is not None and prev_v > UMBRAL_OPERANDO:
+        if prev_v is not None and prev_v > umbral:
             on += b - s
     return on / total if total else None
 
@@ -131,7 +167,7 @@ def _valor_en(puntos: List[list], t: float):
 
 
 def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[List[list]],
-                ref_fin: float) -> List[dict]:
+                ref_fin: float, umbral: float = UMBRAL_OPERANDO) -> List[dict]:
     """Devuelve la lista de problemas de una señal. `ref_fin`: instante más reciente entre todas las señales."""
     probs: List[dict] = []
     if not puntos:
@@ -202,9 +238,10 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     for a, b, v in tramos:
         if rmax is not None and v >= rmax - 0.005 * span:
             continue   # ya informado como saturación
-        frac = _operando_fraccion(corriente, a, b) if (corriente and tag.upper() != TAG_CORRIENTE) else None
-        if tag.upper() == TAG_CORRIENTE and v <= UMBRAL_OPERANDO:
-            continue   # corriente en 0 = chancador detenido, no es falla
+        es_corr = _es_corriente(tag)
+        frac = _operando_fraccion(corriente, a, b, umbral) if (corriente and not es_corr) else None
+        if es_corr and v <= umbral:
+            continue   # corriente en 0 = equipo detenido, no es falla
         if frac is not None and frac < 0.5:
             continue   # equipo detenido la mayor parte del tramo: es normal que no cambie
         add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min", a, b)
@@ -293,7 +330,17 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
     ahora_utc = ahora_utc or datetime.now(timezone.utc)
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     ref_fin = max((f["puntos"][-1][0] for f in filas_crudos if f.get("puntos")), default=0)
-    corriente = por_tag.get(TAG_CORRIENTE, {}).get("puntos") or []
+    # Corriente de cada equipo: el chancador usa II; cada harnero su propia II o AI
+    corrientes = {"PRIMARIO": por_tag.get(TAG_CORRIENTE, {}).get("puntos") or []}
+    for t, f in por_tag.items():
+        if _es_corriente(t) and _equipo(t) != "PRIMARIO":
+            corrientes[_equipo(t)] = f.get("puntos") or []
+
+    def corr_de(t):
+        return corrientes.get(_equipo(t)) or []
+
+    def umbral_de(t):
+        return UMBRAL_OPERANDO if _equipo(t) == "PRIMARIO" else UMBRAL_OPERANDO_HARNERO
     salida = []
     tags = sorted(set(LIMITES_DEFECTO) | set(por_tag))
     for tag in tags:
@@ -307,7 +354,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                               desde=None, hasta=None, activo=True))
         else:
             puntos = fila.get("puntos") or []
-            probs = evaluar_tag(tag, puntos, lim, corriente, ref_fin)
+            probs = evaluar_tag(tag, puntos, lim, corr_de(tag), ref_fin, umbral_de(tag))
             # 8. Sin datos nuevos: el archivo no se sube hace rato
             subido = fila.get("subido_en")
             if subido:
@@ -323,7 +370,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 except ValueError:
                     pass
             par = lim.get("par")
-            if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corriente, ref_fin):
+            if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
                 p = evaluar_par(tag, puntos, par, por_tag[par.upper()].get("puntos") or [], float(lim.get("tol_par") or 5))
                 if p:
                     probs.append(p)

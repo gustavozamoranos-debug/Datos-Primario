@@ -177,10 +177,11 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 <body>
 <header>
   <div>
-    <h1>Monitoreo Chancado Primario</h1>
+    <h1 id="titulo">Monitoreo Chancado Primario</h1>
     <div class="info">Réplica del Excel · Datos horarios por turno</div>
   </div>
   <div class="controls">
+    <label>Equipo: <select id="equipo" onchange="setEquipo(this.value)"></select></label>
     <label>Fecha: <select id="fecha"><option value="">-- Selecciona --</option></select></label>
     <label>Turno: 
       <select id="turno">
@@ -459,7 +460,7 @@ async function cargarCalidad() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error');
     const out = {};
-    (data.senales || []).forEach(x => { out[(x.tag || '').toUpperCase()] = x; });
+    (data.senales || []).forEach(x => { out[canonTag(x.tag || '').toUpperCase()] = x; });
     calidadData = out;
     calidadGenerado = data.generado;
     renderSensorList();
@@ -488,6 +489,13 @@ let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
 function getFieldsForTag(tag) {
   const t = tag.toUpperCase();
+  if (/^S14[05]SN/.test(t)) {
+    const sen = t.split(':')[1] || '';
+    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
+    if (sen.startsWith('TIT')) return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
+    if (sen.startsWith('VIT')) return [['promedio','Promedio'], ['maximo','Máximo']];
+    if (sen.startsWith('LIT')) return [['final','Final tramo'], ['maximo','Máximo'], ['minimo','Mínimo']];
+  }
   if (t.includes('II') || t.includes('CR001:II')) {
     return [
       ['promedio','Promedio con carga'],
@@ -653,7 +661,7 @@ function getStatus(tag, valor, tipo = "promedio") {
 }
 
 // Estructura exacta según las imágenes
-const STRUCTURE = {
+const STRUCTURE_PRIMARIO = {
   corriente: {
     label: 'Corriente',
     color: '#f97316',
@@ -703,6 +711,106 @@ const STRUCTURE = {
     ]
   }
 };
+
+// ============================================================
+// Equipos: chancador primario y 9 harneros (secundarios 140SN001-003, terciarios 145SN005-010)
+// ============================================================
+const HARNEROS = {
+  'S140SN001': [["II", "Corriente motor"], ["TIT035A", "Temperatura caja C lado izquierdo"], ["TIT035B", "Temperatura caja C lado derecho"], ["TIT035C", "Temperatura caja B lado izquierdo"], ["TIT035D", "Temperatura caja B lado derecho"], ["TIT035E", "Temperatura caja A lado izquierdo"], ["TIT035F", "Temperatura caja A lado derecho"], ["TIT035G", "Temperatura motor"], ["VIT035A", "Vibracion caja C lado izquierdo"], ["VIT035B", "Vibracion caja C lado derecho"], ["VIT035C", "Vibracion caja B lado izquierdo"], ["VIT035D", "Vibracion caja B lado derecho"], ["VIT035E", "Vibracion caja A lado izquierdo"], ["VIT035F", "Vibracion caja A lado derecho"], ["VIT035G", "Corriente motor"], ["LIT001", "Nivel mineral"]],
+  'S140SN002': [["II", "Corriente motor"], ["TIT085A", "Temperatura caja C lado izquierdo"], ["TIT085B", "Temperatura caja C lado derecho"], ["TIT085C", "Temperatura caja B lado izquierdo"], ["TIT085D", "Temperatura caja B lado derecho"], ["TIT085E", "Temperatura caja A lado izquierdo"], ["TIT085F", "Temperatura caja A lado derecho"], ["TIT085G", "Temperatura motor"], ["VIT085A", "Vibracion caja C lado izquierdo"], ["VIT085B", "Vibracion caja C lado derecho"], ["VIT085C", "Vibracion caja B lado izquierdo"], ["VIT085D", "Vibracion caja B lado derecho"], ["VIT085E", "Vibracion caja A lado izquierdo"], ["VIT085F", "Vibracion caja A lado derecho"], ["VIT085G", "Corriente motor"], ["LIT002", "Nivel mineral"]],
+  'S140SN003': [["AI", "Corriente motor"], ["TIT135A", "Temperatura caja C lado izquierdo"], ["TIT135B", "Temperatura caja C lado derecho"], ["TIT135C", "Temperatura caja B lado izquierdo"], ["TIT135D", "Temperatura caja B lado derecho"], ["TIT135E", "Temperatura caja A lado izquierdo"], ["TIT135F", "Temperatura caja A lado derecho"], ["TIT135G", "Temperatura motor"], ["VIT135A", "Vibracion caja C lado izquierdo"], ["VIT135B", "Vibracion caja C lado derecho"], ["VIT135C", "Vibracion caja B lado izquierdo"], ["VIT135D", "Vibracion caja B lado derecho"], ["VIT135E", "Vibracion caja A lado izquierdo"], ["VIT135F", "Vibracion caja A lado derecho"], ["VIT135G", "Corriente motor"], ["LIT003", "Nivel mineral"]],
+  'S145SN005': [["II", "Corriente motor"], ["TIT150A", "Temperatura caja B lado izquierdo"], ["TIT150B", "Temperatura caja B lado derecho"], ["TIT150C", "Temperatura caja A lado izquierdo"], ["TIT150D", "Temperatura caja A lado derecho"], ["TIT150E", "Temperatura motor"], ["VIT150A", "Vibracion caja B lado izquierdo"], ["VIT150B", "Vibracion caja B lado derecho"], ["VIT150C", "Vibracion caja A lado izquierdo"], ["VIT150D", "Vibracion caja A lado derecho"], ["VIT150E", "Corriente motor"], ["LIT206", "Nivel mineral"]],
+  'S145SN006': [["II", "Corriente motor"], ["TIT200A", "Temperatura caja B lado izquierdo"], ["TIT200B", "Temperatura caja B lado derecho"], ["TIT200C", "Temperatura caja A lado izquierdo"], ["TIT200D", "Temperatura caja A lado derecho"], ["TIT200E", "Temperatura motor"], ["VIT200A", "Vibracion caja B lado izquierdo"], ["VIT200B", "Vibracion caja B lado derecho"], ["VIT200C", "Vibracion caja A lado izquierdo"], ["VIT200D", "Vibracion caja A lado derecho"], ["VIT200E", "Corriente motor"], ["LIT207", "Nivel mineral"]],
+  'S145SN007': [["II", "Corriente motor"], ["TIT250A", "Temperatura caja B lado izquierdo"], ["TIT250B", "Temperatura caja B lado derecho"], ["TIT250C", "Temperatura caja A lado izquierdo"], ["TIT250D", "Temperatura caja A lado derecho"], ["TIT250E", "Temperatura motor"], ["VIT250A", "Vibracion caja B lado izquierdo"], ["VIT250B", "Vibracion caja B lado derecho"], ["VIT250C", "Vibracion caja A lado izquierdo"], ["VIT250D", "Vibracion caja A lado derecho"], ["VIT250E", "Corriente motor"], ["LIT208", "Nivel mineral"]],
+  'S145SN008': [["II", "Corriente motor"], ["TIT300A", "Temperatura caja B lado izquierdo"], ["TIT300B", "Temperatura caja B lado derecho"], ["TIT300C", "Temperatura caja A lado izquierdo"], ["TIT300D", "Temperatura caja A lado derecho"], ["TIT300E", "Temperatura motor"], ["VIT300A", "Vibracion caja B lado izquierdo"], ["VIT300B", "Vibracion caja B lado derecho"], ["VIT300C", "Vibracion caja A lado izquierdo"], ["VIT300D", "Vibracion caja A lado derecho"], ["VIT300E", "Corriente motor"], ["LIT209", "Nivel mineral"]],
+  'S145SN009': [["AI", "Corriente motor"], ["TIT350A", "Temperatura caja B lado izquierdo"], ["TIT350B", "Temperatura caja B lado derecho"], ["TIT350C", "Temperatura caja A lado izquierdo"], ["TIT350D", "Temperatura caja A lado derecho"], ["TIT350E", "Temperatura motor"], ["VIT350A", "Vibracion caja B lado izquierdo"], ["VIT350B", "Vibracion caja B lado derecho"], ["VIT350C", "Vibracion caja A lado izquierdo"], ["VIT350D", "Vibracion caja A lado derecho"], ["VIT350E", "Corriente motor"], ["LIT210", "Nivel mineral"]],
+  'S145SN010': [["AI", "Corriente motor"], ["TIT400A", "Temperatura caja B lado izquierdo"], ["TIT400B", "Temperatura caja B lado derecho"], ["TIT400C", "Temperatura caja A lado izquierdo"], ["TIT400D", "Temperatura caja A lado derecho"], ["TIT400E", "Temperatura motor"], ["VIT400A", "Vibracion caja B lado izquierdo"], ["VIT400B", "Vibracion caja B lado derecho"], ["VIT400C", "Vibracion caja A lado izquierdo"], ["VIT400D", "Vibracion caja A lado derecho"], ["VIT400E", "Corriente motor"], ["LIT211", "Nivel mineral"]]
+};
+
+const EQUIPOS = [
+  { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
+  { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140SN', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
+  ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: `Harnero ${e.slice(1)}`, titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140SN', harnero: e })),
+  { id: 'terciarios', label: 'Harneros terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145SN', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
+  ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: `Harnero ${e.slice(1)}`, titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145SN', harnero: e })),
+];
+let equipoId = localStorage.getItem('equipo') || 'primario';
+if (!EQUIPOS.find(e => e.id === equipoId)) equipoId = 'primario';
+function equipoActual() { return EQUIPOS.find(e => e.id === equipoId); }
+
+const CAT_HARNERO = {
+  corriente: { label: 'Corriente', color: '#f97316', test: s => s === 'II' || s === 'AI' },
+  temperaturas: { label: 'Temperaturas', color: '#ef4444', test: s => s.startsWith('TIT') },
+  vibraciones: { label: 'Vibraciones', color: '#8b5cf6', test: s => s.startsWith('VIT') },
+  nivel: { label: 'Nivel', color: '#3b82f6', test: s => s.startsWith('LIT') },
+};
+function sensoresHarnero(eq, conEquipo) {
+  return HARNEROS[eq].map(([sen, desc]) => ({
+    tag: `${eq}:${sen}`, short: conEquipo ? `${eq.slice(1)} ${sen}` : sen,
+    desc: desc + (sen === 'II' || sen === 'AI' ? ' [A]' : ''), params: 1, vars: sen.startsWith('VIT') ? 2 : 3, sen
+  }));
+}
+function construirStructure(eqDef) {
+  if (eqDef.harnero) {
+    const sens = sensoresHarnero(eqDef.harnero, false), out = {};
+    Object.entries(CAT_HARNERO).forEach(([id, c]) => {
+      const lista = sens.filter(x => c.test(x.sen));
+      if (lista.length) out[id] = { label: c.label, color: c.color, sensors: lista };
+    });
+    return out;
+  }
+  if (eqDef.grupo) {
+    const out = {};
+    eqDef.grupo.forEach(eq => { out[eq] = { label: `Harnero ${eq.slice(1)}`, color: '#0ea5e9', sensors: sensoresHarnero(eq, true) }; });
+    return out;
+  }
+  return STRUCTURE_PRIMARIO;
+}
+
+// Los nombres en PI pueden variar en ceros o separadores (S145SN005 / S145SN05): se normalizan
+// para que cada dato calce con su sensor de la página.
+function normTag(t) {
+  return (t || '').toUpperCase().replace(/[^A-Z0-9:]/g, '').replace(/\d+/g, d => String(parseInt(d, 10)));
+}
+const TAG_CANON = {};
+[STRUCTURE_PRIMARIO, ...Object.keys(HARNEROS).map(eq => ({ x: { sensors: sensoresHarnero(eq, false) } }))]
+  .forEach(st => Object.values(st).forEach(c => c.sensors.forEach(x => { TAG_CANON[normTag(x.tag)] = x.tag; })));
+function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
+
+let STRUCTURE = construirStructure(equipoActual());
+
+function setEquipo(id) {
+  if (!EQUIPOS.find(e => e.id === id)) return;
+  equipoId = id;
+  localStorage.setItem('equipo', id);
+  STRUCTURE = construirStructure(equipoActual());
+  const eq = equipoActual();
+  document.getElementById('titulo').textContent = eq.titulo;
+  document.getElementById('equipo').value = id;
+  // Un harnero solo: categorías abiertas; un grupo: cerradas (son muchos sensores)
+  expandedCats = {};
+  Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !eq.grupo; });
+  currentData = [];
+  piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
+  piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
+  piCrudos = {}; piCrudosEn = 0; piChart = null;
+  renderSensorList();
+  renderCurrentView();
+  if (fechaInput.value) cargar();
+  piCargar();
+}
+
+function initEquipos() {
+  const sel = document.getElementById('equipo');
+  const grupos = [['', ['primario']], ['Secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
+                  ['Terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']]];
+  sel.innerHTML = grupos.map(([g, ids]) => {
+    const ops = ids.map(id => `<option value="${id}">${EQUIPOS.find(e => e.id === id).label}</option>`).join('');
+    return g ? `<optgroup label="${g}">${ops}</optgroup>` : ops;
+  }).join('');
+  sel.value = equipoId;
+  document.getElementById('titulo').textContent = equipoActual().titulo;
+}
 
 function getSensorInfo(tag) {
   const t = (tag || '').toUpperCase();
@@ -804,7 +912,9 @@ async function cargar() {
     let allResults = [];
     let ultimo = null;
 
-    const res1 = await fetch(`/api/resumen?fecha=${fecha}`);
+    const pref = `&prefijos=${encodeURIComponent(equipoActual().prefijos)}`;
+    const eqAlCargar = equipoId;
+    const res1 = await fetch(`/api/resumen?fecha=${fecha}${pref}`);
     const data1 = await res1.json();
     if (!res1.ok) throw new Error(data1.detail || 'Error');
     allResults = allResults.concat(data1.resultados || []);
@@ -812,7 +922,7 @@ async function cargar() {
 
     if (turno === 'TB') {
       const fechaNext = addDays(fecha, 1);
-      const res2 = await fetch(`/api/resumen?fecha=${fechaNext}`);
+      const res2 = await fetch(`/api/resumen?fecha=${fechaNext}${pref}`);
       const data2 = await res2.json();
       if (res2.ok) {
         allResults = allResults.concat(data2.resultados || []);
@@ -820,6 +930,8 @@ async function cargar() {
       }
     }
 
+    if (eqAlCargar !== equipoId) return;   // se cambió de equipo mientras cargaba
+    allResults.forEach(r => { r.tag = canonTag(r.tag); });
     currentData = allResults;
     const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
     status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
@@ -1306,7 +1418,8 @@ let piEscala = localStorage.getItem('piEscala') || 'unica';
 let piYMin = localStorage.getItem('piYMin') || '';
 let piYMax = localStorage.getItem('piYMax') || '';
 let piLimites = localStorage.getItem('piLimites') !== '0';
-let piTrazas = JSON.parse(localStorage.getItem('piTrazas') || 'null');   // null = nunca configurado
+// Trazas por equipo (null = nunca configurado). La clave antigua 'piTrazas' era del chancador.
+let piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + equipoId) || (equipoId === 'primario' ? localStorage.getItem('piTrazas') : null) || 'null');
 let piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
 let piCargando = false;
 let piCrudos = {};          // tag -> { desde, hasta, pts: [{t, v}] } del último TXT (últimas 12 h)
@@ -1319,7 +1432,7 @@ function piGuardar() {
   localStorage.setItem('piYMin', piYMin);
   localStorage.setItem('piYMax', piYMax);
   localStorage.setItem('piLimites', piLimites ? '1' : '0');
-  localStorage.setItem('piTrazas', JSON.stringify(piTrazas));
+  localStorage.setItem('piTrazas_' + equipoId, JSON.stringify(piTrazas));
 }
 
 function pad2(n) { return String(n).padStart(2, '0'); }
@@ -1425,14 +1538,14 @@ function crudoAMs(seg) {
 async function piCargarCrudos() {
   if (Date.now() - piCrudosEn < 55000) return;
   try {
-    const res = await fetch('/api/crudos');
+    const res = await fetch(`/api/crudos?prefijos=${encodeURIComponent(equipoActual().prefijos)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error');
     const out = {};
     (data.crudos || []).forEach(c => {
       const pts = (c.puntos || []).map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v), crudo: true }));
       if (!pts.length) return;
-      out[(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
+      out[canonTag(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
     });
     piCrudos = out;
     piCrudosEn = Date.now();
@@ -1451,9 +1564,12 @@ async function piCargar() {
   piCargando = true;
   if (!piChart) document.getElementById('piPlot').innerHTML = '<div style="color:#fff;padding:40px;text-align:center;font:13px Tahoma,sans-serif;">Cargando…</div>';
   try {
-    const res = await fetch(`/api/historico?desde=${dDesde}&hasta=${dHasta}`);
+    const eqAlCargar = equipoId;
+    const res = await fetch(`/api/historico?desde=${dDesde}&hasta=${dHasta}&prefijos=${encodeURIComponent(equipoActual().prefijos)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error');
+    if (eqAlCargar !== equipoId) return;
+    (data.resultados || []).forEach(r => { r.tag = canonTag(r.tag); });
     piCache = { desde: dDesde, hasta: dHasta, data: data.resultados || [], cargadoEn: Date.now() };
   } catch (e) {
     document.getElementById('piNote').textContent = 'Error al cargar la tendencia: ' + e.message;
@@ -1574,7 +1690,7 @@ function dibujarPI() {
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia" font-family="Tahoma, Verdana, sans-serif">`;
   svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#808080"/>`;
-  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">110-CR-001</text>`;
+  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos
@@ -1747,6 +1863,8 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
   filtroCalidad = e.target.checked; localStorage.setItem('filtroCalidad', filtroCalidad ? '1' : '0');
   renderSensorList(); renderCurrentView();
 });
+initEquipos();
+if (equipoActual().harnero || equipoActual().grupo) { expandedCats = {}; Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !equipoActual().grupo; }); }
 renderSensorList();
 cargarCalidad();
 setInterval(cargarCalidad, 60000);
