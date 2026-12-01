@@ -273,8 +273,9 @@ let currentData = [];
 // Vista actual: 'tabla' | 'resumen'
 let viewMode = 'tabla';
 let summaryMode = false;   // se mantiene por compatibilidad (true cuando viewMode === 'resumen')
-// Una sola selección de sensores, compartida por la tabla, el resumen y el histórico.
-let selectedTags = new Set(JSON.parse(localStorage.getItem('selectedTags') || '[]'));
+// Selección de sensores compartida por la tabla, el resumen y el histórico, independiente por equipo.
+function claveSeleccion(id) { return id === 'primario' ? 'selectedTags' : 'selectedTags_' + id; }
+let selectedTags = new Set(JSON.parse(localStorage.getItem(claveSeleccion(localStorage.getItem('equipo') || 'primario')) || '[]'));
 const summaryVisibleVars = {};
 // Filtros del panel izquierdo
 let filtroTexto = '';
@@ -282,7 +283,7 @@ let filtroAlarma = localStorage.getItem('filtroAlarma') === '1';
 let filtroDatos = localStorage.getItem('filtroDatos') === '1';
 
 function saveSelection() {
-  localStorage.setItem('selectedTags', JSON.stringify([...selectedTags]));
+  localStorage.setItem(claveSeleccion(equipoId), JSON.stringify([...selectedTags]));
 }
 
 function setView(mode) {
@@ -745,6 +746,12 @@ Object.entries(HARNEROS).forEach(([eq, sens]) => {
 });
 
 // Corriente del harnero al que pertenece un tag (para saber si estaba andando)
+const UMBRAL_MOTOR_ON = 5;   // % de corriente: bajo esto el motor está detenido
+function corrienteEquipo(tag) {
+  const t = (tag || '').toUpperCase();
+  if (t.startsWith('S110CR')) return 'S110CR001:II';
+  return corrienteHarnero(tag);
+}
 function corrienteHarnero(tag) {
   const eq = (tag || '').split(':')[0];
   if (!HARNEROS[eq]) return null;
@@ -805,17 +812,30 @@ function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
 
+// Estado del panel izquierdo por equipo: cada equipo conserva su propia selección,
+// columnas de la tabla y listas de alarmas/problemas abiertas o cerradas.
+const estadoPanel = {};
 function setEquipo(id) {
   if (!EQUIPOS.find(e => e.id === id)) return;
+  estadoPanel[equipoId] = { showAlerts, showCalidad, expandedCats, vars: { ...summaryVisibleVars } };
   equipoId = id;
   localStorage.setItem('equipo', id);
   STRUCTURE = construirStructure(equipoActual());
   const eq = equipoActual();
   document.getElementById('titulo').textContent = eq.titulo;
   document.getElementById('equipo').value = id;
-  // Un harnero solo: categorías abiertas; un grupo: cerradas (son muchos sensores)
-  expandedCats = {};
-  Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !eq.grupo; });
+  selectedTags = new Set(JSON.parse(localStorage.getItem(claveSeleccion(id)) || '[]'));
+  const prev = estadoPanel[id];
+  Object.keys(summaryVisibleVars).forEach(k => delete summaryVisibleVars[k]);
+  if (prev) {
+    showAlerts = prev.showAlerts; showCalidad = prev.showCalidad; expandedCats = prev.expandedCats;
+    Object.assign(summaryVisibleVars, prev.vars);
+  } else {
+    showAlerts = false; showCalidad = false;
+    // Un harnero solo: categorías abiertas; un grupo: cerradas (son muchos sensores)
+    expandedCats = {};
+    Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !eq.grupo; });
+  }
   currentData = [];
   piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
   piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
@@ -867,29 +887,29 @@ function computeSensorStats() {
     if (!rows.length) return { ...s, avg: null, st: 'ok', hasData: false };
 
     const avgs = rows.map(r => r.promedio).filter(v => v != null);
-    const maxs = rows.map(r => r.maximo).filter(v => v != null);
-    const mins = rows.map(r => r.minimo).filter(v => v != null);
-    const finals = rows.map(r => r.final).filter(v => v != null);
 
     const avg = avgs.length ? avgs.reduce((a,b)=>a+b,0)/avgs.length : null;
-    const maxVal = maxs.length ? Math.max(...maxs) : null;
-    const minVal = mins.length ? Math.min(...mins) : null;
 
     // Evaluar el peor estado entre máximo (altas) y mínimo (bajas).
-    // En harneros, las alarmas bajas solo cuentan si el harnero estuvo andando todo el tramo.
-    // Las temperaturas suben justo después de una detención (lubricación por chapoteo):
-    // con el harnero detenido solo se avisa el HH, no el H.
-    let minEval = minVal;
-    let andando = true;
-    const corrTag = corrienteHarnero(s.tag);
-    if (corrTag && corrTag !== s.tag) {
-      const corr = currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase() && horasRecientes.includes(r.hora));
-      andando = corr.length > 0 && corr.every(r => r.minimo != null && r.minimo > 5);
-      if (!andando) minEval = null;
+    // Las alarmas solo cuentan en las horas con el motor del equipo funcionando (corriente
+    // sobre 5 % toda la hora): detenido el equipo puede estar intervenido, y las cajas de
+    // los harneros se calientan justo después de parar (lubricación por chapoteo).
+    // Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
+    let evalRows = rows;
+    const corrTag = corrienteEquipo(s.tag);
+    const esDigital = !!(UMBRALES[s.tag] && UMBRALES[s.tag].activacion);
+    if (corrTag && corrTag !== s.tag && !esDigital) {
+      const horasOn = new Set(currentData
+        .filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase() && r.minimo != null && r.minimo > UMBRAL_MOTOR_ON)
+        .map(r => r.hora));
+      evalRows = rows.filter(r => horasOn.has(r.hora));
     }
-    const esTemp = s.tag.toUpperCase().includes(':TIT');
-    const statuses = [maxVal, minEval, avg].filter(v => v != null).map(v => getStatus(s.tag, v))
-      .map(x => (!andando && esTemp && x === 'warn') ? 'ok' : x);
+    const vMax = evalRows.map(r => r.maximo).filter(v => v != null);
+    const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
+    const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
+    const statuses = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
+                      vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
+      .filter(v => v != null).map(v => getStatus(s.tag, v));
     let st = 'ok';
     if (statuses.includes('crit')) st = 'crit';
     else if (statuses.includes('warn')) st = 'warn';
