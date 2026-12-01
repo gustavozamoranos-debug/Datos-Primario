@@ -541,6 +541,10 @@ function getFieldsForTag(tag) {
         ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'],
         ['n','Cantidad de datos']];
     }
+    if (/^S220[A-Z0-9]+:TORQ_/.test(t)) {   // torques de Spreader, Puente y Tripper: negativos normales
+      return [['promedio','Promedio'], ['max_positivo','Máximo positivo'], ['min_positivo','Mínimo positivo'],
+        ['max_negativo','Máximo negativo'], ['min_negativo','Mínimo negativo'], ['final','Final tramo']];
+    }
     if (t === 'S220RC001:SE2524_V_GPS') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['sobre_alarma','Conteo sobre 70']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
@@ -1804,8 +1808,10 @@ function agregarCampo(campo, rows) {
       : ordenadas.find(r => r[campo] && r[campo] !== 0);
     return { valor: item ? Number(item[campo]).toFixed(1).replace('.',',') : '0,0', horaStr: '-', raw: item ? Number(item[campo]) : null };
   }
-  if (campo === 'maximo' || campo === 'minimo' || campo === 'maximo_partida' || campo === 'maximo_sin_partida') {
-    const esMax = campo !== 'minimo';
+  if (campo === 'maximo' || campo === 'minimo' || campo === 'maximo_partida' || campo === 'maximo_sin_partida'
+      || /^(max|min)_(positivo|negativo)$/.test(campo)) {
+    // max_negativo es el más negativo y min_negativo el más cercano a 0
+    const esMax = ['maximo', 'maximo_partida', 'maximo_sin_partida', 'max_positivo', 'min_negativo'].includes(campo);
     const item = vals.reduce((a, x) => (esMax ? Number(x.v) > Number(a.v) : Number(x.v) < Number(a.v)) ? x : a, vals[0]);
     const horaStr = item.ts ? formatTs(item.ts) : String(item.hora).padStart(2,'0') + ':00';
     return { valor: Number(item.v).toFixed(1).replace('.',','), horaStr, raw: Number(item.v) };

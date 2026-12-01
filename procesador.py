@@ -61,6 +61,22 @@ def conteo_sobre(points: list, limite: float) -> dict:
     return out
 
 
+# Torques de orugas / giro de Spreader (ME002), Puente (ME001) y Tripper (TB001): los negativos
+# son normales (sentido de giro), así que se separan máximo y mínimo de positivos y negativos.
+_RE_TORQUE_RIPIOS = re.compile(r"^S220[A-Z0-9]+:TORQ_")
+
+
+def extremos_signo(vals: list) -> dict:
+    pos = [v for v in vals if v is not None and v > 0]
+    neg = [v for v in vals if v is not None and v < 0]
+    return {
+        "max_positivo": round(max(pos), 2) if pos else None,
+        "min_positivo": round(min(pos), 2) if pos else None,
+        "max_negativo": round(min(neg), 2) if neg else None,   # el más negativo (mayor magnitud)
+        "min_negativo": round(max(neg), 2) if neg else None,   # el más cercano a 0
+    }
+
+
 def es_corriente_ripios(tag: str) -> bool:
     return bool(_RE_CORRIENTE_RIPIOS.match(tag.upper()))
 
@@ -411,6 +427,8 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
 
         if eventos_ripios is not None:
             hora_data.update(eventos_ripios.get((fecha, h), {}))
+        if _RE_TORQUE_RIPIOS.match(tag):
+            hora_data.update(extremos_signo(vals))
         if sobre_alarma is not None:
             hora_data["sobre_alarma"] = sobre_alarma.get((fecha, h), 0)
 
