@@ -492,7 +492,7 @@ function getFieldsForTag(tag) {
   const t = tag.toUpperCase();
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
-    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
+    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (sen.startsWith('TIT')) return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('VIT')) return [['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('LIT')) return [['final','Final tramo'], ['maximo','Máximo'], ['minimo','Mínimo']];
@@ -996,7 +996,11 @@ async function cargar() {
     }
 
     if (eqAlCargar !== equipoId) return;   // se cambió de equipo mientras cargaba
-    allResults.forEach(r => { r.tag = canonTag(r.tag); });
+    allResults.forEach(r => {
+      r.tag = canonTag(r.tag);
+      // Rango de corriente (máximo − mínimo de la hora), para los harneros
+      if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
+    });
     currentData = allResults;
     const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
     status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
