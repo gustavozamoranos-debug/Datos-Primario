@@ -266,8 +266,24 @@ window.mostrarTimestamp = function(ts, label) {
 const turnoSelect = document.getElementById('turno');
 const fechaInput = document.getElementById('fecha');
 document.getElementById('btn').addEventListener('click', cargar);
-turnoSelect.addEventListener('change', cargar);
-fechaInput.addEventListener('change', cargar);
+// Turno en curso: TA 07–19 del día; TB 19–07 (de 00:00 a 06:59 sigue siendo el TB del día anterior)
+function turnoActual() {
+  const d = new Date(), h = d.getHours();
+  if (h < 7) d.setDate(d.getDate() - 1);
+  const fecha = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return { fecha, turno: h >= 7 && h < 19 ? 'TA' : 'TB' };
+}
+// Mientras el usuario no elija otra fecha/turno, la página sigue al turno en curso (también al cambiar de turno)
+let seguirTurno = true;
+function irATurnoActual() {
+  const { fecha, turno } = turnoActual();
+  if (![...fechaInput.options].some(o => o.value === fecha)) return false;
+  const cambio = fechaInput.value !== fecha || turnoSelect.value !== turno;
+  fechaInput.value = fecha; turnoSelect.value = turno;
+  return cambio;
+}
+turnoSelect.addEventListener('change', () => { seguirTurno = false; cargar(); });
+fechaInput.addEventListener('change', () => { seguirTurno = false; cargar(); });
 
 
 function debounce(fn, ms) {
@@ -1210,7 +1226,10 @@ setInterval(actualizarHora, 1000);
 actualizarHora();
 
 // Actualización continua de datos cada 60 segundos
-setInterval(() => { if (fechaInput.value) cargar(); }, 60000);
+setInterval(() => {
+  if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
+  if (fechaInput.value) cargar();
+}, 60000);
 
 let lastHour = new Date().getHours();
 setInterval(() => {
@@ -2216,7 +2235,11 @@ async function cargarFechas() {
       opt.value = f; opt.textContent = f;
       select.appendChild(opt);
     });
-    if (data.fechas?.length) { select.value = data.fechas[0]; cargar(); }
+    if (data.fechas?.length) {
+      seguirTurno = true;
+      if (!irATurnoActual()) select.value = select.value || data.fechas[0];
+      cargar();
+    }
   } catch(e) {}
 }
 document.getElementById('btnFechas').addEventListener('click', cargarFechas);
