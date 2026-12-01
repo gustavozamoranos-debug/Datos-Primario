@@ -68,17 +68,32 @@ def _num(x):
 UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
 
 
+_RE_HARNERO = re.compile(r"^(S14[05]SN)(\d+)(.*)$")
+
+
+def _partes_harnero(tag: str):
+    """('S145SN5', 'TIT150A') para un tag de harnero. En PI los nombres varían en separadores
+    y ceros (S145SN005:LIT206, S145_SN005:LIT206, S140:SN003_AI): se comparan sin ellos."""
+    m = _RE_HARNERO.match(re.sub(r"[^A-Z0-9]", "", tag.upper()))
+    return (f"{m.group(1)}{int(m.group(2))}", m.group(3)) if m else None
+
+
 def _sensor(tag: str) -> str:
+    ph = _partes_harnero(tag)
+    if ph:
+        return ph[1]
     return tag.split(":", 1)[1].upper() if ":" in tag else tag.upper()
 
 
 def _equipo(tag: str) -> str:
-    """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el prefijo normalizado
-    del harnero (S145SN005 y S145SN05 quedan iguales)."""
+    """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el harnero normalizado."""
+    ph = _partes_harnero(tag)
+    if ph:
+        return ph[0]
     pref = tag.split(":", 1)[0].upper()
     if pref.startswith("S110CR") or pref.startswith("C120"):
         return "PRIMARIO"
-    return re.sub(r"\d+", lambda m: str(int(m.group())), pref)
+    return pref
 
 
 def _es_corriente(tag: str) -> bool:
@@ -94,7 +109,8 @@ def _defecto_por_tipo(tag: str) -> dict:
     if sen.startswith("TIT"):
         return dict(_TEMP)
     if sen.startswith("VIT"):
-        return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+        # Detenido, el sensor marca -0,1 a -0,2: no es falla
+        return dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=60, detectar_picos=False)
     if sen.startswith("LIT"):
         return dict(_PCT)
@@ -155,6 +171,14 @@ def _detenido_fn(corriente: Optional[List[list]]):
     return f
 
 
+def _solo_operando(puntos: List[list], corriente: Optional[List[list]]) -> List[list]:
+    """Quita los puntos tomados con el equipo detenido (corriente <= UMBRAL_DETENIDO)."""
+    if not corriente or not puntos:
+        return puntos
+    detenido = _detenido_fn(corriente)
+    return [p for p in puntos if not detenido(p[0])]
+
+
 def _valor_en(puntos: List[list], t: float):
     """Último valor válido a la fecha t."""
     v = None
@@ -170,6 +194,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                 ref_fin: float, umbral: float = UMBRAL_OPERANDO) -> List[dict]:
     """Devuelve la lista de problemas de una señal. `ref_fin`: instante más reciente entre todas las señales."""
     probs: List[dict] = []
+    # Con el equipo detenido (motor sin corriente) los problemas de señal no son relevantes:
+    # el equipo puede estar intervenido o desconectado. Se evalúan solo los puntos en operación.
+    puntos = _solo_operando(puntos, corriente)
     if not puntos:
         return probs
     validos = [(t, v) for t, v in puntos if v is not None]
@@ -371,7 +398,9 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                     pass
             par = lim.get("par")
             if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
-                p = evaluar_par(tag, puntos, par, por_tag[par.upper()].get("puntos") or [], float(lim.get("tol_par") or 5))
+                p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
+                                _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),
+                                float(lim.get("tol_par") or 5))
                 if p:
                     probs.append(p)
         activos = [p for p in probs if p["activo"]]

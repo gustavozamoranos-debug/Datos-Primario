@@ -727,12 +727,37 @@ const HARNEROS = {
   'S145SN010': [["AI", "Corriente motor"], ["TIT400A", "Temperatura caja B lado izquierdo"], ["TIT400B", "Temperatura caja B lado derecho"], ["TIT400C", "Temperatura caja A lado izquierdo"], ["TIT400D", "Temperatura caja A lado derecho"], ["TIT400E", "Temperatura motor"], ["VIT400A", "Vibracion caja B lado izquierdo"], ["VIT400B", "Vibracion caja B lado derecho"], ["VIT400C", "Vibracion caja A lado izquierdo"], ["VIT400D", "Vibracion caja A lado derecho"], ["VIT400E", "Vibracion motor"], ["LIT211", "Nivel mineral"]]
 };
 
+// Alarmas de harneros (valores entregados por Gustavo, 01-12-2026)
+//  - Temperaturas (cajas y motor): H 70 °C, HH 90 °C
+//  - Vibraciones (cajas y motor): H 10 gE3, HH 30 gE3; LL 1,2 gE3 solo en secundarios
+//    (el LL se evalúa solo con el harnero andando, para no alarmar en cada detención)
+//  - Corriente motor: H 99 %
+Object.entries(HARNEROS).forEach(([eq, sens]) => {
+  const secundario = eq.startsWith('S140');
+  sens.forEach(([sen]) => {
+    const tag = `${eq}:${sen}`;
+    if (sen.startsWith('TIT')) UMBRALES[tag] = { alarma_alta: 70, alarma_alta_alta: 90 };
+    else if (sen.startsWith('VIT')) UMBRALES[tag] = secundario
+      ? { alarma_alta: 10, alarma_alta_alta: 30, alarma_bajo_bajo: 1.2 }
+      : { alarma_alta: 10, alarma_alta_alta: 30 };
+    else if (sen === 'II' || sen === 'AI') UMBRALES[tag] = { alarma_alta: 99 };
+  });
+});
+
+// Corriente del harnero al que pertenece un tag (para saber si estaba andando)
+function corrienteHarnero(tag) {
+  const eq = (tag || '').split(':')[0];
+  if (!HARNEROS[eq]) return null;
+  const c = HARNEROS[eq].find(([sen]) => sen === 'II' || sen === 'AI');
+  return c ? `${eq}:${c[0]}` : null;
+}
+
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
-  { id: 'secundarios', label: 'Secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140SN', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
-  ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140SN', harnero: e })),
-  { id: 'terciarios', label: 'Terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145SN', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
-  ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145SN', harnero: e })),
+  { id: 'secundarios', label: 'Secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
+  ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140', harnero: e })),
+  { id: 'terciarios', label: 'Terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
+  ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145', harnero: e })),
 ];
 let equipoId = localStorage.getItem('equipo') || 'primario';
 if (!EQUIPOS.find(e => e.id === equipoId)) equipoId = 'primario';
@@ -747,7 +772,7 @@ const CAT_HARNERO = {
 function sensoresHarnero(eq, conEquipo) {
   return HARNEROS[eq].map(([sen, desc]) => ({
     tag: `${eq}:${sen}`, short: conEquipo ? `${eq.slice(1)} ${sen}` : sen,
-    desc: desc + (sen === 'II' || sen === 'AI' ? ' [A]' : ''), params: 1, vars: sen.startsWith('VIT') ? 2 : 3, sen
+    desc: desc + (sen === 'II' || sen === 'AI' ? ' [%]' : sen.startsWith('TIT') ? ' [°C]' : sen.startsWith('VIT') ? ' [gE3]' : sen.startsWith('LIT') ? ' [%]' : ''), params: 1, vars: sen.startsWith('VIT') ? 2 : 3, sen
   }));
 }
 function construirStructure(eqDef) {
@@ -767,10 +792,11 @@ function construirStructure(eqDef) {
   return STRUCTURE_PRIMARIO;
 }
 
-// Los nombres en PI pueden variar en ceros o separadores (S145SN005 / S145SN05): se normalizan
+// Los nombres en PI varían en ceros y separadores (S145SN005:LIT206 / S145_SN005:LIT206,
+// S140SN003:AI / S140:SN003_AI): se comparan sin separadores ni ceros a la izquierda
 // para que cada dato calce con su sensor de la página.
 function normTag(t) {
-  return (t || '').toUpperCase().replace(/[^A-Z0-9:]/g, '').replace(/\d+/g, d => String(parseInt(d, 10)));
+  return (t || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/\d+/g, d => String(parseInt(d, 10)));
 }
 const TAG_CANON = {};
 [STRUCTURE_PRIMARIO, ...Object.keys(HARNEROS).map(eq => ({ x: { sensors: sensoresHarnero(eq, false) } }))]
@@ -849,8 +875,21 @@ function computeSensorStats() {
     const maxVal = maxs.length ? Math.max(...maxs) : null;
     const minVal = mins.length ? Math.min(...mins) : null;
 
-    // Evaluar el peor estado entre máximo (altas) y mínimo (bajas)
-    const statuses = [maxVal, minVal, avg].filter(v => v != null).map(v => getStatus(s.tag, v));
+    // Evaluar el peor estado entre máximo (altas) y mínimo (bajas).
+    // En harneros, las alarmas bajas solo cuentan si el harnero estuvo andando todo el tramo.
+    // Las temperaturas suben justo después de una detención (lubricación por chapoteo):
+    // con el harnero detenido solo se avisa el HH, no el H.
+    let minEval = minVal;
+    let andando = true;
+    const corrTag = corrienteHarnero(s.tag);
+    if (corrTag && corrTag !== s.tag) {
+      const corr = currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase() && horasRecientes.includes(r.hora));
+      andando = corr.length > 0 && corr.every(r => r.minimo != null && r.minimo > 5);
+      if (!andando) minEval = null;
+    }
+    const esTemp = s.tag.toUpperCase().includes(':TIT');
+    const statuses = [maxVal, minEval, avg].filter(v => v != null).map(v => getStatus(s.tag, v))
+      .map(x => (!andando && esTemp && x === 'warn') ? 'ok' : x);
     let st = 'ok';
     if (statuses.includes('crit')) st = 'crit';
     else if (statuses.includes('warn')) st = 'warn';
