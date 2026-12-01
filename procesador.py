@@ -221,10 +221,15 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
             if vals_sin:
                 hora_data["promedio_sin_carga"] = round(sum(vals_sin) / len(vals_sin), 2)
             
+            peaks = []
             for i, p in enumerate(pts):
                 v = p.get("value")
                 if v is None:
                     continue
+                if v >= 100:
+                    # Lista de peaks con hora exacta, para el resumen del turno
+                    peaks.append({"ts": p["time"].strftime("%Y-%m-%dT%H:%M:%S"), "v": round(v, 2),
+                                  "carga": "sin" if es_sobre_sin_carga(i, pts, 100 if v < 150 else (150 if v < 180 else 180)) else "con"})
                 if 100 <= v <= 149:
                     if es_sobre_sin_carga(i, pts, 100):
                         hora_data["sobre_100_sin"] += 1
@@ -241,6 +246,8 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                     else:
                         hora_data["sobre_180_con"] += 1
 
+        if is_corriente and len(pts) >= 2:
+            hora_data["peaks"] = peaks
         if is_corriente:
             t = tiempos.get((fecha, h), {})
             hora_data["tiempo_con_carga"] = round(t.get("tiempo_con_carga", 0.0), 1)

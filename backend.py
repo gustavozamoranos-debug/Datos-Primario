@@ -152,6 +152,7 @@ def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
             "tiempo_sobre_180": datos.get("tiempo_sobre_180", 0),
             "maximo_ts": datos.get("maximo_ts"),
             "minimo_ts": datos.get("minimo_ts"),
+            "peaks": datos.get("peaks"),   # lista de peaks >= 100 con hora exacta (solo corriente)
         })
 
 
