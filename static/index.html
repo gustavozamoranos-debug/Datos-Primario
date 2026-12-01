@@ -129,6 +129,9 @@
 .empty-filter { font-size: 0.8rem; color: var(--muted); padding: 10px 4px; text-align: center; }
 .view-banner { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
 button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+button.con-alarmas { background: #dc2626 !important; }
+.card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
+.panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
 /* ===== Tendencia estilo PI ProcessBook ===== */
 .pi-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 16px; }
 .pi-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.82rem; margin-bottom: 8px; }
@@ -147,6 +150,20 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .pi-tag:disabled { opacity: 0.45; cursor: not-allowed; }
 .pi-tag .sw { width: 14px; height: 4px; background: transparent; border: 1px solid #9ca3af; }
 .pi-tag .val { color: #374151; font-weight: 600; }
+.pi-x { background: none; border: none; color: #6b7280; font-size: 14px; line-height: 1; padding: 0 0 0 2px; cursor: pointer; }
+.pi-x:hover { color: #b91c1c; }
+.pi-sel { position: relative; display: inline-block; }
+.pi-lista { display: none; position: absolute; z-index: 50; top: 100%; left: 0; margin-top: 3px; width: 420px; max-height: 360px;
+  background: #fff; border: 1px solid #9ca3af; border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 6px; }
+.pi-lista.open { display: flex; flex-direction: column; }
+.pi-lista-buscar { width: 100%; box-sizing: border-box; padding: 4px 6px; margin-bottom: 4px; border: 1px solid #d1d5db; border-radius: 3px; font-size: 0.82rem; }
+.pi-lista-items { overflow-y: auto; }
+.pi-lista-g { font-weight: 700; font-size: 0.78rem; color: #374151; margin: 6px 2px 2px; }
+.pi-lista-i { display: flex; align-items: center; gap: 6px; padding: 2px 4px; font: 12px Tahoma, Verdana, sans-serif; cursor: pointer; border-radius: 3px; }
+.pi-lista-i:hover { background: #f3f4f6; }
+.pi-lista-i .sw { width: 14px; height: 4px; border: 1px solid #9ca3af; flex: none; }
+.pi-lista-i .d { color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-lista-i.sin-datos { opacity: 0.5; }
 .pi-note { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
 
 .hours-table.resumen-auto { width: auto; min-width: 360px; table-layout: auto; }
@@ -202,6 +219,7 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
     <button id="btn">Actualizar</button>
     <button id="btnFechas" type="button">Listar fechas</button>
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
+    <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
   </div>
   <div class="info">Último: <span id="ultimo">-</span> · Ahora: <span id="horaActual">-</span></div>
 </header>
@@ -316,8 +334,9 @@ function setView(mode) {
   viewMode = mode;
   summaryMode = mode === 'resumen';
   document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
+  document.getElementById('btnAlarmas').classList.toggle('view-active', mode === 'alarmas');
   const pt = document.getElementById('piTrend');
-  if (pt) pt.style.display = mode === 'resumen' ? 'none' : '';
+  if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
   renderSensorList();
   renderCurrentView();
 }
@@ -350,6 +369,7 @@ function setMainHTML(html) {
 
 function renderCurrentView() {
   if (viewMode === 'resumen') renderResumenTurno();
+  else if (viewMode === 'alarmas') renderPanelAlarmas();
   else renderMultiDetail();
 }
 
@@ -436,6 +456,7 @@ function setVentana(val) {
   ventanaHoras = parseInt(val);
   localStorage.setItem('ventanaHoras', ventanaHoras);
   renderSensorList();
+  cargarAlarmasGlobal();
 }
 
 
@@ -453,31 +474,44 @@ function requestNotifPermission() {
   });
 }
 
+// Avisos emergentes de alarmas nuevas en todas las áreas (vienen del panel general).
+// Al hacer clic se abre el equipo y la tabla del sensor; si llegan muchas juntas se avisa una vez
+// y el clic abre el panel de alarmas.
+function textoAlarma(s) {
+  const a = s.alarma || {};
+  const m = (s.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+  const desc = (m ? m[1] : s.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+  const uni = m && m[2] ? ' ' + m[2] : '';
+  const fmt = v => Number(v).toFixed(1).replace('.', ',');
+  const valor = a.valor != null
+    ? `${fmt(a.valor)}${uni}`
+    : '';
+  const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
+  const hora = a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '';
+  return { desc: desc || s.short, valor, limite, hora, uni };
+}
 function checkAndNotify(alerts) {
   if (notifPermission !== 'granted') return;
-  const now = Date.now();
-  alerts.forEach(s => {
-    const key = s.tag + '-' + s.st;
-    if (!lastNotified.has(key)) {
-      // Equipo, sensor y valor: "HH · Ripios · 220-CV-001" / "Temperatura reductor 1 (TE2505_02)" / "Valor 112,3 °C (HH 110) a las 08:00"
-      const a = s.alarma || {};
-      const m = (s.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
-      const desc = (m ? m[1] : s.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
-      const uni = m ? ' ' + m[2] : '';
-      const fmt = v => Number(v).toFixed(1).replace('.', ',');
-      const valor = a.valor != null
-        ? `Valor ${fmt(a.valor)}${uni}` + (a.limite != null ? ` (${a.nivel} ${fmt(a.limite)})` : a.nivel ? ` (${a.nivel})` : '')
-          + (a.hora != null ? ` a las ${String(a.hora).padStart(2, '0')}:00` : '')
-        : '';
-      new Notification(`${a.nivel ? a.nivel + ' · ' : ''}${nombreEquipoDeTag(s.tag)}`, {
-        body: `${desc || s.short} (${s.short})\n${valor}`,
-        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>'
-      });
-      lastNotified.add(key);
-    }
+  const nuevas = alerts.filter(s => !lastNotified.has(s.tag + '-' + s.st));
+  nuevas.forEach(s => lastNotified.add(s.tag + '-' + s.st));
+  if (!nuevas.length) return;
+  const icon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>';
+  const aviso = (titulo, body, alClic) => {
+    const n = new Notification(titulo, { body, icon });
+    n.onclick = () => { window.focus(); alClic(); n.close(); };
+  };
+  if (nuevas.length > 4) {
+    aviso(`${nuevas.length} alarmas nuevas`, nuevas.slice(0, 4).map(s => `${nombreEquipoDeTag(s.tag)} · ${s.short}`).join('\n') + '\n… clic para ver el panel de alarmas',
+      () => setView('alarmas'));
+    return;
+  }
+  nuevas.forEach(s => {
+    // Equipo, sensor y valor: "HH · Ripios · 220-CV-001" / "Temperatura reductor 1 (TE2505_02)" / "Valor 112,3 °C (HH 110,0) a las 09:00"
+    const t = textoAlarma(s);
+    const valor = t.valor ? `Valor ${t.valor}` + (t.limite ? ` (${t.limite})` : '') + (t.hora ? ` a las ${t.hora}` : '') : '';
+    aviso(`${s.alarma && s.alarma.nivel ? s.alarma.nivel + ' · ' : ''}${nombreEquipoDeTag(s.tag)}`,
+      `${t.desc} (${s.short})\n${valor}\nClic para ver el sensor`, () => irASensor(s.tag));
   });
-  // Limpiar notificaciones antiguas cada cierto tiempo
-  if (lastNotified.size > 50) lastNotified.clear();
 }
 
 let showAlerts = false;
@@ -1283,6 +1317,34 @@ function getSensorInfo(tag) {
   return null;
 }
 
+// Estado de alarma de un sensor a partir de sus filas horarias.
+// Las alarmas solo cuentan en las horas con el motor del equipo funcionando (corriente sobre 5 %
+// toda la hora, filasCorr = filas de esa corriente): detenido el equipo puede estar intervenido,
+// y las cajas de los harneros se calientan justo después de parar (lubricación por chapoteo).
+// Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
+function evaluarAlarmaFilas(tag, rows, filasCorr) {
+  let evalRows = rows;
+  const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
+  if (filasCorr && !esDigital) {
+    const on = new Set(filasCorr.filter(r => r.minimo != null && r.minimo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
+    evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora));
+  }
+  const vMax = evalRows.map(r => r.maximo).filter(v => v != null);
+  const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
+  const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
+  const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
+                      vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
+    .filter(v => v != null).map(v => ({ v, ...detalleAlarma(tag, v) }));
+  // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
+  const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
+  if (!peor) return { st: 'ok', alarma: null };
+  // La hora más reciente en que se dio ese valor
+  const recientes = r => [...r].sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')));
+  // (si el valor es un promedio de varias horas, la hora más reciente evaluada)
+  const fila = recientes(evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v))[0] || recientes(evalRows)[0];
+  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, fecha: fila ? fila.fecha : null } };
+}
+
 function computeSensorStats() {
   const allSensors = [];
   Object.values(STRUCTURE).forEach(cat => {
@@ -1308,31 +1370,10 @@ function computeSensorStats() {
     // sobre 5 % toda la hora): detenido el equipo puede estar intervenido, y las cajas de
     // los harneros se calientan justo después de parar (lubricación por chapoteo).
     // Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
-    let evalRows = rows;
     const corrTag = corrienteEquipo(s.tag);
-    const esDigital = !!(UMBRALES[s.tag] && UMBRALES[s.tag].activacion);
-    if (corrTag && corrTag !== s.tag && !esDigital) {
-      const horasOn = new Set(currentData
-        .filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase() && r.minimo != null && r.minimo > UMBRAL_MOTOR_ON)
-        .map(r => r.hora));
-      evalRows = rows.filter(r => horasOn.has(r.hora));
-    }
-    const vMax = evalRows.map(r => r.maximo).filter(v => v != null);
-    const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
-    const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
-    const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
-                        vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
-      .filter(v => v != null).map(v => ({ v, ...detalleAlarma(s.tag, v) }));
-    // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
-    const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
-    const st = peor ? peor.st : 'ok';
-    let alarma = null;
-    if (peor) {
-      // La hora más reciente en que se dio ese valor
-      const fila = evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v)
-        .sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')))[0];
-      alarma = { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null };
-    }
+    const filasCorr = corrTag && corrTag.toUpperCase() !== s.tag.toUpperCase()
+      ? currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase()) : null;
+    const { st, alarma } = evaluarAlarmaFilas(s.tag, rows, filasCorr);
 
     return { ...s, avg, st, alarma, hasData: true };
   });
@@ -1437,7 +1478,6 @@ function renderSensorList() {
   const stats = computeSensorStats();
   const alerts = stats.filter(s => s.st !== 'ok');
   const alertCount = alerts.length;
-  checkAndNotify(alerts);
 
   let html = '';
 
@@ -1685,7 +1725,7 @@ function renderMultiDetail() {
     });
 
     html += `
-      <div class="card">
+      <div class="card" id="card-${normTag(tag)}">
         <h2>${info ? info.short : tag} <span style="font-weight:normal;font-size:0.9rem;color:var(--muted);">· ${info ? info.desc : ''}</span></h2>
         <table class="hours-table">
           <thead><tr><th style="text-align:left;">Variable ${filterMenu}</th>${headers}</tr></thead>
@@ -1695,6 +1735,7 @@ function renderMultiDetail() {
   });
 
   setMainHTML(html);
+  enfocarSensorPendiente();
 }
 
 function toggleExcelFilter(e, tag) {
@@ -2126,6 +2167,33 @@ function piToggleTraza(tag) {
   }
   piGuardar(); dibujarPI();
 }
+// Lista desplegable de señales del gráfico
+let piListaAbierta = false, piListaFiltro = '';
+function piToggleLista(e) {
+  if (e) e.stopPropagation();
+  piListaAbierta = !piListaAbierta;
+  const l = document.querySelector('#piLegend .pi-lista');
+  if (l) l.classList.toggle('open', piListaAbierta);
+  if (piListaAbierta) { const b = document.querySelector('#piLegend .pi-lista-buscar'); if (b) b.focus(); }
+}
+function piFiltrarLista(txt) {
+  piListaFiltro = txt;
+  const q = normalizar(txt);
+  document.querySelectorAll('#piLegend .pi-lista-i').forEach(el => { el.style.display = !q || el.dataset.txt.includes(q) ? '' : 'none'; });
+  // Oculta los títulos de grupo sin señales visibles
+  document.querySelectorAll('#piLegend .pi-lista-g').forEach(g => {
+    let n = g.nextElementSibling, alguna = false;
+    while (n && n.classList.contains('pi-lista-i')) { if (n.style.display !== 'none') alguna = true; n = n.nextElementSibling; }
+    g.style.display = alguna ? '' : 'none';
+  });
+}
+document.addEventListener('click', () => {
+  if (!piListaAbierta) return;
+  piListaAbierta = false;
+  const l = document.querySelector('#piLegend .pi-lista');
+  if (l) l.classList.remove('open');
+});
+
 function piUsarSeleccion() {
   piTrazas = [...selectedTags].slice(0, PI_MAX_TRAZAS);
   piGuardar(); dibujarPI();
@@ -2180,16 +2248,39 @@ function dibujarPI() {
 
   // ----- Leyenda / selector de trazas -----
   const leg = document.getElementById('piLegend');
-  leg.innerHTML = senales.map(s => {
-    const on = piTrazas.includes(s.tag);
-    const sinDatos = !porTag[s.tag].length;
+  // Trazas activas como etiquetas (color, valor actual, × para quitar) y una lista desplegable
+  // con todas las señales para marcar las que se quieren ver
+  const chips = trazas.map(tr => {
+    const ult = tr.pts.filter(p => p.v != null && p.t <= piHasta).slice(-1)[0];
+    return `<span class="pi-tag on" title="${tr.s.tag} · ${tr.s.desc}">
+      <span class="sw" style="background:${tr.color};border-color:#333"></span>${tr.s.short}
+      ${ult ? `<span class="val" data-tag="${tr.s.tag}">${ult.v.toFixed(1).replace('.', ',')}</span>` : ''}
+      <button type="button" class="pi-x" title="Quitar del gráfico" onclick="piToggleTraza('${tr.s.tag}')">×</button></span>`;
+  }).join('');
+  const grupos = {};
+  senales.forEach(s => {
+    const g = (STRUCTURE[s.cat] && STRUCTURE[s.cat].label) || (s.tag === PESOMETRO_CV005 ? 'Pesómetro CV-005' : 'Otras');
+    (grupos[g] = grupos[g] || []).push(s);
+  });
+  const lista = Object.entries(grupos).map(([g, arr]) => `<div class="pi-lista-g">${g}</div>` + arr.map(s => {
+    const on = piTrazas.includes(s.tag), sinDatos = !porTag[s.tag].length && !piCrudos[s.tag.toUpperCase()];
     const tr = trazas.find(t => t.s.tag === s.tag);
-    const ult = tr && tr.pts.filter(p => p.v != null && p.t <= piHasta).slice(-1)[0];
-    return `<button type="button" class="pi-tag ${on ? 'on' : ''}" ${sinDatos && !on ? 'disabled title="Sin datos en el rango"' : `title="${s.tag} · ${s.desc}"`} onclick="piToggleTraza('${s.tag}')">
-      <span class="sw" style="${on ? `background:${tr ? tr.color : '#999'};border-color:#333` : ''}"></span>${s.short}
-      ${on && ult ? `<span class="val" data-tag="${s.tag}">${ult.v.toFixed(1).replace('.', ',')}</span>` : ''}</button>`;
-  }).join('') + ` <button class="pi-btn" onclick="piUsarSeleccion()" title="Graficar las señales marcadas en el panel izquierdo">Usar selección del panel</button>
+    return `<label class="pi-lista-i ${sinDatos ? 'sin-datos' : ''}" data-txt="${normalizar(s.short + ' ' + s.tag + ' ' + s.desc)}" title="${s.tag} · ${s.desc}${sinDatos ? ' (sin datos en el rango)' : ''}">
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="piToggleTraza('${s.tag}')">
+      <span class="sw" style="${tr ? `background:${tr.color};border-color:#333` : ''}"></span>
+      <b>${s.short}</b> <span class="d">${s.desc}</span></label>`;
+  }).join('')).join('');
+  leg.innerHTML = `<div class="pi-sel">
+      <button type="button" class="pi-btn" onclick="piToggleLista(event)">Señales (${trazas.length}/${PI_MAX_TRAZAS}) ▼</button>
+      <div class="pi-lista ${piListaAbierta ? 'open' : ''}" onclick="event.stopPropagation()">
+        <input type="search" class="pi-lista-buscar" placeholder="Buscar señal…" value="${piListaFiltro.replace(/"/g, '&quot;')}" oninput="piFiltrarLista(this.value)">
+        <div class="pi-lista-items">${lista}</div>
+      </div>
+    </div>
+    ${chips || '<span style="color:#6b7280;font-size:0.82rem;">Ninguna señal en el gráfico</span>'}
+    <button class="pi-btn" onclick="piUsarSeleccion()" title="Graficar las señales marcadas en el panel izquierdo">Usar selección del panel</button>
     <button class="pi-btn" onclick="piQuitarTodas()">Quitar todas</button>`;
+  if (piListaFiltro) piFiltrarLista(piListaFiltro);
 
   // ----- Geometría -----
   const W = 1400, H = 470, top = 24, bot = 26, left = 2, right = 2;
@@ -2394,6 +2485,138 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
   filtroCalidad = e.target.checked; localStorage.setItem('filtroCalidad', filtroCalidad ? '1' : '0');
   renderSensorList(); renderCurrentView();
 });
+// ===== Panel general de alarmas (todas las áreas) =====
+let alarmasGlobal = [], alarmasGlobalEn = null, alarmasGlobalError = '';
+
+// Equipo de la página al que pertenece un tag
+function equipoIdDeTag(tag) {
+  const t = canonTag(tag || '').toUpperCase();
+  const rip = RIPIOS_INFO[t];
+  if (rip) return rip[3];
+  const h = t.match(/^(S14[05]SN\d+)/);
+  if (h && EQUIPOS.find(e => e.id === h[1])) return h[1];
+  if (t.startsWith('S110') || t.startsWith('C120')) return 'primario';
+  return null;
+}
+// Nombre corto y descripción de un sensor de cualquier equipo
+function infoSensorGlobal(tag) {
+  const t = canonTag(tag).toUpperCase();
+  const eqId = equipoIdDeTag(tag);
+  const eq = EQUIPOS.find(e => e.id === eqId);
+  const st = eq ? construirStructure(eq) : STRUCTURE_PRIMARIO;
+  for (const cat of Object.values(st)) {
+    const x = cat.sensors.find(y => y.tag.toUpperCase() === t);
+    if (x) return x;
+  }
+  return { tag, short: tag, desc: '' };
+}
+
+function fechaLocalStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+async function cargarAlarmasGlobal() {
+  try {
+    const desde = new Date(Date.now() - (ventanaHoras - 1) * 3600e3);
+    const res = await fetch(`/api/alarmas_base?desde_fecha=${fechaLocalStr(desde)}&desde_hora=${desde.getHours()}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    const filas = data.resultados || [];
+    filas.forEach(r => { r.tag = canonTag(r.tag); });
+    agregarDiferenciales(filas);
+    const porTag = {};
+    filas.forEach(r => { (porTag[r.tag.toUpperCase()] = porTag[r.tag.toUpperCase()] || []).push(r); });
+    const out = [];
+    Object.keys(UMBRALES).forEach(tag => {
+      const rows = porTag[tag.toUpperCase()];
+      if (!rows || !rows.length) return;
+      const corrTag = corrienteEquipo(tag);
+      const filasCorr = corrTag && corrTag.toUpperCase() !== tag.toUpperCase() ? (porTag[corrTag.toUpperCase()] || []) : null;
+      const { st, alarma } = evaluarAlarmaFilas(tag, rows, filasCorr);
+      if (st === 'ok') return;
+      const info = infoSensorGlobal(tag);
+      const eqId = equipoIdDeTag(tag);
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      out.push({ tag, st, alarma, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    });
+    alarmasGlobal = out;
+    alarmasGlobalEn = new Date();
+    alarmasGlobalError = '';
+    checkAndNotify(out);
+  } catch (e) {
+    alarmasGlobalError = e.message;
+  }
+  const b = document.getElementById('btnAlarmas');
+  if (b) {
+    b.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+    b.classList.toggle('con-alarmas', alarmasGlobal.some(a => a.st === 'crit'));
+  }
+  if (viewMode === 'alarmas') renderPanelAlarmas();
+}
+
+function renderPanelAlarmas() {
+  const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
+  let html = `<div class="card"><h2>Panel general de alarmas</h2>
+    <p style="color:var(--muted);margin:0 0 10px;">Alarmas presentes en todas las áreas en ${ventanaHoras === 1 ? 'la última hora' : `las últimas ${ventanaHoras} horas`}
+    (con el motor del equipo funcionando). Actualizado a las ${fmtH(alarmasGlobalEn)}. Haz clic en una fila para ir a la tabla del sensor.</p>`;
+  if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
+  if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
+  else if (!alarmasGlobal.length) html += `<p style="color:#15803d;font-weight:600;">✓ Sin alarmas presentes</p>`;
+  const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
+  AREAS.forEach(area => {
+    const lista = alarmasGlobal.filter(a => a.area === area.id);
+    if (!lista.length) return;
+    html += `<h3 style="margin:16px 0 6px;">${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${lista.length} alarma${lista.length === 1 ? '' : 's'}</span></h3>`;
+    const eqs = [...new Set(lista.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
+    eqs.forEach(eqId => {
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      const items = lista.filter(a => a.eqId === eqId)
+        .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1) || x.short.localeCompare(y.short));
+      const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
+      html += `<div style="font-weight:600;margin:10px 0 4px;">${nombreEq}</div>
+        <table class="hours-table panel-alarmas"><thead><tr><th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th>
+        <th style="text-align:left;">Descripción</th><th>Valor</th><th>Límite</th><th>Hora</th></tr></thead><tbody>`;
+      items.forEach(a => {
+        const t = textoAlarma(a);
+        const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+        html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla de ${a.tag}">
+          <td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
+          <td style="text-align:left;font-weight:600;">${a.short}</td>
+          <td style="text-align:left;">${t.desc}</td>
+          <td style="${color}font-weight:600;">${t.valor}</td><td>${t.limite}</td><td>${t.hora}</td></tr>`;
+      });
+      html += `</tbody></table>`;
+    });
+  });
+  setMainHTML(html + `</div>`);
+}
+
+// Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
+let enfocarTag = null;
+function irASensor(tag) {
+  const eqId = equipoIdDeTag(tag);
+  if (eqId && eqId !== equipoId) setEquipo(eqId);
+  const real = Object.values(STRUCTURE).flatMap(c => c.sensors).find(x => x.tag.toUpperCase() === canonTag(tag).toUpperCase());
+  const t = real ? real.tag : tag;
+  selectedTags.add(t);
+  saveSelection();
+  const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
+  if (cat) expandedCats[cat] = true;
+  enfocarTag = t;
+  setView('tabla');
+}
+function enfocarSensorPendiente() {
+  if (!enfocarTag) return;
+  const el = document.getElementById('card-' + normTag(enfocarTag));
+  if (!el) return;
+  el.scrollIntoView({ block: 'start' });
+  el.classList.add('card-enfocada');
+  setTimeout(() => el.classList.remove('card-enfocada'), 2500);
+  if (currentData.length) enfocarTag = null;   // con datos ya cargados no se vuelve a mover
+}
+
+document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
+setInterval(cargarAlarmasGlobal, 60000);
+
 initEquipos();
 depurarSeleccion();
 renderSensorList();
@@ -2401,6 +2624,7 @@ cargarCalidad();
 setInterval(cargarCalidad, 60000);
 initPiTrend();
 cargarFechas();
+cargarAlarmasGlobal();
 </script>
 </body>
 </html>
