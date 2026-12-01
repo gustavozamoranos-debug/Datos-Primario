@@ -542,7 +542,8 @@ function getFieldsForTag(tag) {
         ['n','Cantidad de datos']];
     }
     if (/^S220[A-Z0-9]+:TORQ_/.test(t)) {   // torques de Spreader, Puente y Tripper: negativos normales
-      return [['promedio','Promedio'], ['max_positivo','Máximo positivo'], ['max_negativo','Máximo negativo'], ['final','Final tramo']];
+      return [['promedio','Promedio'], ['max_positivo','Máximo positivo'], ['max_negativo','Máximo negativo'],
+        ['sobre_100_con','Peaks ≥ +100'], ['sobre_100_sin','Peaks ≤ −100'], ['final','Final tramo']];
     }
     if (t === 'S220RC001:SE2524_V_GPS') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['sobre_alarma','Conteo sobre 70']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
@@ -1100,6 +1101,8 @@ RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
 });
 Object.keys(DIF_RIPIOS).forEach(tag => { UMBRALES[tag] = { alarma_alta: 10 }; });
 UMBRALES['S220RC001:SE2524_V_GPS'] = { alarma_alta: 70 };   // velocidad orugas rotopala
+// Torques de Spreader, Puente y Tripper: alarma en ±100 % (los negativos son normales bajo -100)
+RIPIOS_SENSORES.forEach(([tag]) => { if (/^S220[A-Z0-9]+:TORQ_/.test(tag)) UMBRALES[tag] = { alarma_alta: 100, alarma_baja: -100 }; });
 UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
 UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
 

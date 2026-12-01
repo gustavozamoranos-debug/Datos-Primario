@@ -66,6 +66,20 @@ def conteo_sobre(points: list, limite: float) -> dict:
 _RE_TORQUE_RIPIOS = re.compile(r"^S220[A-Z0-9]+:TORQ_")
 
 
+def peaks_torque(points: list, limite: float = 100.0) -> dict:
+    """Por hora: peaks >= +limite y <= -limite (una racha de puntos seguidos cuenta una vez).
+    Se guardan en sobre_100_con (positivos) y sobre_100_sin (negativos)."""
+    out = defaultdict(lambda: {"sobre_100_con": 0, "sobre_100_sin": 0})
+    signo_racha = 0
+    for p in points:
+        v = p.get("value")
+        s = 0 if (p.get("is_bad") or v is None) else (1 if v >= limite else (-1 if v <= -limite else 0))
+        if s and s != signo_racha:
+            out[(p["time"].date().isoformat(), p["time"].hour)]["sobre_100_con" if s > 0 else "sobre_100_sin"] += 1
+        signo_racha = s
+    return out
+
+
 def extremos_signo(vals: list) -> dict:
     pos = [v for v in vals if v is not None and v > 0]
     neg = [v for v in vals if v is not None and v < 0]
@@ -326,6 +340,10 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
 
     eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
     sobre_alarma = conteo_sobre(points, CONTEO_SOBRE[tag]) if tag in CONTEO_SOBRE else None
+    peaks_torq = peaks_torque(points) if _RE_TORQUE_RIPIOS.match(tag) else None
+    if peaks_torq:
+        for key in peaks_torq:
+            by_date_hour.setdefault(key, [])
     if eventos_ripios:
         for key in eventos_ripios:
             by_date_hour.setdefault(key, [])
@@ -427,6 +445,7 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
             hora_data.update(eventos_ripios.get((fecha, h), {}))
         if _RE_TORQUE_RIPIOS.match(tag):
             hora_data.update(extremos_signo(vals))
+            hora_data.update(peaks_torq.get((fecha, h), {}))
         if sobre_alarma is not None:
             hora_data["sobre_alarma"] = sobre_alarma.get((fecha, h), 0)
 
