@@ -459,8 +459,18 @@ function checkAndNotify(alerts) {
   alerts.forEach(s => {
     const key = s.tag + '-' + s.st;
     if (!lastNotified.has(key)) {
-      new Notification('Alarma Chancado', {
-        body: `${s.short} - ${s.desc}\nEstado: ${s.st === 'crit' ? 'Crítico' : 'Advertencia'}`,
+      // Equipo, sensor y valor: "HH · Ripios · 220-CV-001" / "Temperatura reductor 1 (TE2505_02)" / "Valor 112,3 °C (HH 110) a las 08:00"
+      const a = s.alarma || {};
+      const m = (s.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+      const desc = (m ? m[1] : s.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+      const uni = m ? ' ' + m[2] : '';
+      const fmt = v => Number(v).toFixed(1).replace('.', ',');
+      const valor = a.valor != null
+        ? `Valor ${fmt(a.valor)}${uni}` + (a.limite != null ? ` (${a.nivel} ${fmt(a.limite)})` : a.nivel ? ` (${a.nivel})` : '')
+          + (a.hora != null ? ` a las ${String(a.hora).padStart(2, '0')}:00` : '')
+        : '';
+      new Notification(`${a.nivel ? a.nivel + ' · ' : ''}${nombreEquipoDeTag(s.tag)}`, {
+        body: `${desc || s.short} (${s.short})\n${valor}`,
         icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>'
       });
       lastNotified.add(key);
@@ -691,6 +701,30 @@ const UMBRALES = {
   "S110CR001041:RUN_BBA": { activacion: 1 },
   "S110CR001:LAL016": { activacion: 1 }
 };
+
+// Nivel y límite de alarma que cumple un valor (para describir la alarma en el aviso)
+function detalleAlarma(tag, valor) {
+  const u = UMBRALES[tag];
+  if (!u || valor == null) return { st: 'ok' };
+  if (u.activacion && valor >= u.activacion) return { st: 'crit', nivel: 'Activada', limite: null };
+  if (u.trip && valor >= u.trip) return { st: 'crit', nivel: 'Trip', limite: u.trip };
+  if (u.alarma_alta_alta && valor >= u.alarma_alta_alta) return { st: 'crit', nivel: 'HH', limite: u.alarma_alta_alta };
+  if (u.alarma_bajo_bajo && valor <= u.alarma_bajo_bajo) return { st: 'crit', nivel: 'LL', limite: u.alarma_bajo_bajo };
+  if (u.alarma_alta && valor >= u.alarma_alta) return { st: 'warn', nivel: 'H', limite: u.alarma_alta };
+  if (u.alarma_baja && valor <= u.alarma_baja) return { st: 'warn', nivel: 'L', limite: u.alarma_baja };
+  return { st: 'ok' };
+}
+
+// Nombre del equipo al que pertenece un tag
+function nombreEquipoDeTag(tag) {
+  const t = (tag || '').toUpperCase();
+  const rip = RIPIOS_INFO[t];
+  if (rip) return 'Ripios · ' + (RIPIOS_NOMBRES[rip[3]] || rip[3]);
+  const h = t.match(/^S(14[05])SN0*(\d+)/);
+  if (h) return `Harnero ${h[1] === '140' ? 'secundario' : 'terciario'} ${h[1]}-SN-${h[2].padStart(3, '0')}`;
+  if (t.startsWith('S110') || t.startsWith('C120')) return 'Chancador primario';
+  return equipoActual().label;
+}
 
 function getStatus(tag, valor, tipo = "promedio") {
   const u = UMBRALES[tag];
@@ -1280,14 +1314,21 @@ function computeSensorStats() {
     const vMax = evalRows.map(r => r.maximo).filter(v => v != null);
     const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
     const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
-    const statuses = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
-                      vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
-      .filter(v => v != null).map(v => getStatus(s.tag, v));
-    let st = 'ok';
-    if (statuses.includes('crit')) st = 'crit';
-    else if (statuses.includes('warn')) st = 'warn';
+    const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
+                        vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
+      .filter(v => v != null).map(v => ({ v, ...detalleAlarma(s.tag, v) }));
+    // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
+    const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
+    const st = peor ? peor.st : 'ok';
+    let alarma = null;
+    if (peor) {
+      // La hora más reciente en que se dio ese valor
+      const fila = evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v)
+        .sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')))[0];
+      alarma = { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null };
+    }
 
-    return { ...s, avg, st, hasData: true };
+    return { ...s, avg, st, alarma, hasData: true };
   });
 }
 
