@@ -190,6 +190,7 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
     <div class="info">Réplica del Excel · Datos horarios por turno</div>
   </div>
   <div class="controls">
+    <label>Sección: <select id="area" onchange="setArea(this.value)"></select></label>
     <label>Equipo: <select id="equipo" onchange="setEquipo(this.value)"></select></label>
     <label>Fecha: <select id="fecha"><option value="">-- Selecciona --</option></select></label>
     <label>Turno: 
@@ -499,6 +500,15 @@ let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
 function getFieldsForTag(tag) {
   const t = tag.toUpperCase();
+  const rip = RIPIOS_INFO[t];
+  if (rip) {
+    const cat = rip[4];
+    if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+    if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
+  }
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
     if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
@@ -759,6 +769,11 @@ const UMBRAL_MOTOR_ON = 5;   // % de corriente: bajo esto el motor está detenid
 function corrienteEquipo(tag) {
   const t = (tag || '').toUpperCase();
   if (t.startsWith('S110CR')) return 'S110CR001:II';
+  const r = RIPIOS_INFO[t];
+  if (r) {   // Ripios: la primera corriente (:II) del mismo equipo
+    const c = RIPIOS_SENSORES.find(x => x[3] === r[3] && /:II$/i.test(x[0]));
+    return c ? c[0] : null;
+  }
   return corrienteHarnero(tag);
 }
 function corrienteHarnero(tag) {
@@ -768,12 +783,241 @@ function corrienteHarnero(tag) {
   return c ? `${eq}:${c[0]}` : null;
 }
 
+// ============================================================
+// Ripios (área 220): rotopala, correas y equipos móviles. Lista sacada de los gráficos de PI
+// con la macro ListarSensores (01-12-2026): [tag, descripción, unidad, equipo, categoría]
+// ============================================================
+const RIPIOS_SENSORES = [
+  ["S220CV001_M1:II", "220: % de carga motor 1 correa 220-CV-001", "%", "220CV001", "corriente"],
+  ["S220CV001_M1:RUN", "220: Funcionando motor 1 correa 220-CV-001", "", "220CV001", "estado"],
+  ["S220CV001_M2:II", "220: % de carga motor 2 correa 220-CV-001", "%", "220CV001", "corriente"],
+  ["S220CV001_M2:RUN", "220: Funcionando motor 2 correa 220-CV-001", "", "220CV001", "estado"],
+  ["S220TE2505_02", "220 - Monitoreo Temp Reductor 1 - CV001", "°C", "220CV001", "temperaturas"],
+  ["S220TE2505_03", "220 - Monitoreo Temp Reductor 2 - CV001", "°C", "220CV001", "temperaturas"],
+  ["S220CV001_M1:II_PROMM", "220: Promedio movil carga motor 1 correa 220-CV-001", "", "220CV001", "corriente"],
+  ["S220CV002_M1:II", "220: % de carga motor 1 correa 220-CV-002", "%", "220CV002", "corriente"],
+  ["S220CV002_M2:II", "220: % de carga motor 2 correa 220-CV-002", "%", "220CV002", "corriente"],
+  ["S220CV002_M1:RUN", "220: Funcionando motor 1 correa 220-CV-002", "", "220CV002", "estado"],
+  ["S220CV002_M2:RUN", "220: Funcionando motor 2 correa 220-CV-002", "", "220CV002", "estado"],
+  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "", "220CV002", "vibraciones"],
+  ["S220CV002_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
+  ["S220CV002_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
+  ["S220CV003_M1:II", "220: % de carga motor 1 correa 220-CV-003", "%", "220CV003", "corriente"],
+  ["S220CV003_M1:RUN", "220: Funcionando motor 1 correa 220-CV-003", "", "220CV003", "estado"],
+  ["S220CV003_M2:II", "220: % de carga motor 2 correa 220-CV-003", "%", "220CV003", "corriente"],
+  ["S220CV003_M2:RUN", "220: Funcionando motor 2 correa 220-CV-003", "", "220CV003", "estado"],
+  ["S220CV003_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-003", "ºC", "220CV003", "temperaturas"],
+  ["S220CV003_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-003", "ºC", "220CV003", "temperaturas"],
+  ["S220CV003_NE2122_01:M1", "200: Vibracion Motor 1 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
+  ["S220CV003_NE2122_02:M2", "200: Vibracion Motor 2 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
+  ["S220CV003_NE2122_03:M1", "200: Vibracion Reductor M1 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
+  ["S220CV003_NE2122_04:M2", "200: Vibracion Reductor M2 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
+  ["S220CV003:TENSION", "220: Valor tensión de correa 220-CV-003", "", "220CV003", "otros"],
+  ["S220ME002:TORQ_ORUGA1", "TORQUE ME002, VDF ORUGA 1", "%", "ME002", "otros"],
+  ["S220ME002:TORQ_ORUGA2", "TORQUE ME002, VDF ORUGA 2", "%", "ME002", "otros"],
+  ["S220ME002:TORQ_ORUGA3", "TORQUE ME002, VDF ORUGA 3", "%", "ME002", "otros"],
+  ["S220ME002:TORQ_GIROPLUMA", "TORQUE ME002, VDF GIRO PLUMA", "%", "ME002", "otros"],
+  ["S220CV005_M1:II", "220: % de carga motor 1 correa 220-CV-005", "%", "220CV005", "corriente"],
+  ["S220CV005_M1:RUN", "220: Funcionando motor 1 correa 220-CV-005", "", "220CV005", "estado"],
+  ["S220CV005_M2:II", "220: % de carga motor 2 correa 220-CV-005", "%", "220CV005", "corriente"],
+  ["S220CV005_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-005", "ºC", "220CV005", "temperaturas"],
+  ["S220CV005_NE2622_01:M1", "220:Vibracion Motor correa 220-CV-005", "mm/s", "220CV005", "vibraciones"],
+  ["S220CV005_NE2622_01:R1", "220:Vibracion Reductor - correa 220-CV-005", "mm/s", "220CV005", "vibraciones"],
+  ["S220CV005_TE2601_01:M1", "220:Temperatura 1 Fase A - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005_TE2601_02:M1", "220:Temperatura 2 Fase A - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005_TE2601_03:M1", "220:Temperatura 1 Fase B - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005_TE2601_04:M1", "220:Temperatura 2 Fase B - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005_TE2601_05:M1", "220:Temperatura 1 Fase C - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005_TE2601_06:M1", "220:Temperatura 2 Fase C - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
+  ["S220CV005:TENSION", "220: Valor tensión de correa 220-CV-005", "", "220CV005", "otros"],
+  ["S220CV005:WIT", "220: Tonelaje instantaneo correa 220-CV-005", "t/h", "220CV005", "otros"],
+  ["S220CV006_M1:II", "220: % de carga motor 1 correa 220-CV-006", "%", "220CV006", "corriente"],
+  ["S220CV006_M2:II", "220: % de carga motor 2 correa 220-CV-006", "%", "220CV006", "corriente"],
+  ["S220CV006_M3:II", "220: % de carga motor 3 correa 220-CV-006", "%", "220CV006", "corriente"],
+  ["S220CV006_M4:II", "220: % de carga motor 4 correa 220-CV-006", "%", "220CV006", "corriente"],
+  ["S220CV006_M1:RUN", "220: Funcionando motor 1 correa 220-CV-006", "", "220CV006", "estado"],
+  ["S220CV006_M2:RUN", "220: Funcionando motor 2 correa 220-CV-006", "", "220CV006", "estado"],
+  ["S220CV006_M3:RUN", "220: Funcionando motor 3 correa 220-CV-006", "", "220CV006", "estado"],
+  ["S220CV006_M4:RUN", "220: Funcionando motor 4 correa 220-CV-006", "", "220CV006", "estado"],
+  ["S220CV006:TE2702_01", "Temperatura Descanso 1 Motor 1 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2702_03", "220-TE-2702-03 Temperatura Descanso  Motor 2", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2811_01", "220-TE-2811-01 Temperatura Polea Descarga 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2811_02", "220-TE-2811-02 Temperatura Polea Descarga 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2811_03", "220-TE-2811-03 Temperatura Polea Tensión 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2811_04", "220-TE-2811-04 Temperatura Polea Tensión 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2705_01", "Temperatura Reductor M1 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2705_02", "Temperatura Reductor M2 220-CV-006", "°C", "220CV006", "temperaturas"],
+  ["S220CV006:TE2805_01", "220-TE-2805-01 Temperatura Reductor 220CV006-M3", "°C", "220CV006", "temperaturas"],
+  ["S220CV006:TE2805_02", "220-TE-2805-02 Temperatura Reductor 220CV006-M4", "°C", "220CV006", "temperaturas"],
+  ["S220CV006:TE2702_02", "Temperatura Descanso 2 Motor 1 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2702_04", "220-TE-2702-04 Temperatura Descanso  Motor 2", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2802_01", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2802_02", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2802_03", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:TE2802_04", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
+  ["S220CV006:NE2819_01", "Alarma Vibración Reductor 1", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_02", "Alarma Vibración Reductor 2", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_03", "Alarma Vibración Reductor 3", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_04", "Alarma Vibración Reductor 4", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2723_01", "Alarma Vibración Motor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2723_02", "Alarma Vibración Motor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2723_03", "Alarma Vibración Reductor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2723_04", "Alarma Vibración Reductor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:TENSION", "220: Valor tensión de correa 220-CV-006", "", "220CV006", "otros"],
+  ["S220CV007_M1:II", "220: % de carga motor 1 correa 220-CV-007", "%", "220CV007", "corriente"],
+  ["S220CV007_M1:RUN", "220: Funcionando motor 1 correa 220-CV-007", "", "220CV007", "estado"],
+  ["S220CV007_M2:II", "220: % de carga motor 2 correa 220-CV-007", "%", "220CV007", "corriente"],
+  ["S220CV007_M2:RUN", "220: Funcionando motor 2 correa 220-CV-007", "", "220CV007", "estado"],
+  ["S220CV007_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-007", "ºC", "220CV007", "temperaturas"],
+  ["S220CV007_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-007", "ºC", "220CV007", "temperaturas"],
+  ["S220CV002:TORQ_ORUGA1", "TORQUE ME001, VDF ORUGA 1", "%", "ME001", "otros"],
+  ["S220CV002:TORQ_ORUGA2", "TORQUE ME001, VDF ORUGA 2", "%", "ME001", "otros"],
+  ["S220CV002:TORQ_ORUGA3", "TORQUE ME001, VDF ORUGA 3", "%", "ME001", "otros"],
+  ["S220CV002:TORQ_ORUGA4", "TORQUE ME001, VDF ORUGA 4", "%", "ME001", "otros"],
+  ["S220CV002:TORQ_ORUGA5", "TORQUE ME001, VDF ORUGA 5", "%", "ME001", "otros"],
+  ["S220CV002:TORQ_ORUGA6", "TORQUE ME001, VDF ORUGA 6", "%", "ME001", "otros"],
+  ["S220TB001:TORQ_ORUGA1", "TORQUE TB001, VDF ORUGA 1", "%", "TB001", "otros"],
+  ["S220TB001:TORQ_ORUGA2", "TORQUE TB001, VDF ORUGA 2", "%", "TB001", "otros"],
+  ["S220TB001:TORQ_ORUGA3", "TORQUE TB001, VDF ORUGA 3", "%", "TB001", "otros"],
+  ["S220TB001:TORQ_ORUGA4", "TORQUE TB001, VDF ORUGA 4", "%", "TB001", "otros"],
+  ["RC05_220WE2510_01_03", "Sensor torque Cadetech", "kNm", "RC001", "otros"],
+  ["220RC01_220WE2510_01_01", "220:Fuerza Lateral Rotopala lado cola", "", "RC001", "otros"],
+  ["220RC01_220WE2510_01_02", "220:Fuerza Lateral Rotopala lado cabeza", "", "RC001", "otros"],
+  ["RC05_220ZE2527_01", "INCLINACION VERTICAL DE LA PLUMA", "Grados", "RC001", "otros"],
+  ["RC05_220ZE2527_02", "INCLINACION HORIZONTAL DE LA PLUMA", "Grados", "RC001", "otros"],
+  ["RC05_220ZE2528_01", "INCLINACION VERTICAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
+  ["RC05_220ZE2528_02", "INCLINACION HORIZONTAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
+  ["RC05_220NE2511_01", "Vibracion #1 Rodamiento Motor Disco", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_02", "Vibracion # 2 Rodamiento Motor Disco", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_03", "VIBRACION RADIAL REDUCTOR", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_04", "VIBRACION RADIAL LADO DISCO", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_05", "VIBRACION LADO DISCO AXIAL", "", "RC001", "vibraciones"],
+  ["RC05_220NE2511_06", "VIBRACION REDUCTOR AXIAL", "", "RC001", "vibraciones"],
+  ["S220RC001:II", "220: % de carga motor rueda de capachos", "%", "RC001", "corriente"],
+  ["S220ROT:GPSY", "220: GPS Cabina Rotopala coordenada Y", "", "RC001", "otros"],
+  ["S220RC001:SE2524_V_GPS", "220: Velocidad Orugas Rotopala", "%", "RC001", "otros"],
+  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220TE2511_03", "TEMPERATURA RADIAL REDUCTOR", "", "RC001", "temperaturas"],
+  ["RC05_220TE2511_04", "TEMPERATURA LADO DISCO RADIAL", "", "RC001", "temperaturas"],
+  ["RC05_220TE2511_05", "TEMPERATURA LADO DISCO AXIAL", "", "RC001", "temperaturas"],
+  ["RC05_220TE2511_06", "TEMPERATURA LADO REDUCTOR AXIAL", "", "RC001", "temperaturas"],
+  ["S220ROT:RED_TDA", "S220 : Reductor Temperatura Descanso A", "", "RC001", "temperaturas"],
+  ["S220ROT:RED_TDB", "S220 : Reductor Temperatura Descanso B", "", "RC001", "temperaturas"],
+  ["S220ROT:RED_TDC", "S220 : Reductor Temperatura Descanso C", "", "RC001", "temperaturas"],
+  ["S220ROT:RED_TA", "S220 : Reductor Temperatura de aceite", "", "RC001", "temperaturas"],
+  ["S220RC001:220TE2519_01_V", "Sist. Hidráulico - Bombas UPH 220RC001 Cilindro Direccional - Temperatura TK UPH 220RC001, trip en 60 °C", "°C", "RC001", "temperaturas"],
+  ["RC05_220TE2561_01", "Temperatura Sala Electrica", "", "RC001", "temperaturas"],
+  ["RC05_220TE2519_02", "Temperatura Estanque Aceite Auxiliares", "", "RC001", "temperaturas"],
+  ["RC05_220TE2501_07", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
+  ["RC05_220TE2501_08", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2535_01_V", "S220:Reductor 1 Alarma Temperatura Descanso A", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2535_02_V", "S220:Reductor 1 Alarma Temperatura Descanso B", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2535_03_V", "S220:Reductor 1 Alarma Temperatura Descanso C", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2502_01_V", "S220:Motor 1 Temperatura descanso lado carga_01", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2502_02_V", "S220:Motor 1 Temperatura descanso lado carga_02", "", "RC001", "temperaturas"],
+  ["S220CV008_M1:II", "220: % de carga motor 1 correa 220-CV-008", "%", "220CV008", "corriente"],
+  ["S220CV008_M1:RUN", "220: Funcionando motor 1 correa 220-CV-008", "", "220CV008", "estado"],
+  ["S220CV008_M2:II", "220: % de carga motor 2 correa 220-CV-008", "%", "220CV008", "corriente"],
+  ["S220CV008_M2:RUN", "220: Funcionando motor 2 correa 220-CV-008", "", "220CV008", "estado"],
+  ["S220CV008_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-008", "ºC", "220CV008", "temperaturas"],
+  ["S220CV008_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-008", "ºC", "220CV008", "temperaturas"],
+  ["S220ME002:220LAL2931_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 - Alarma bajo nivel de aceite UPH 220ME002", "", "ME002", "estado"],
+  ["S220ME002:220LALL2931_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 -Trip bajo nivel de aceite UPH 220ME002", "", "ME002", "estado"],
+  ["S220ME002:220PSH2932_00_V", "Sist. Hidráulico - Bombas UPH 220ME002- Alarma Filtro Saturado Bomba", "", "ME002", "estado"],
+  ["S220ME002:220TSH2930_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 - Trip  Temperatura de Aceite TK Alta Unidad Hidráulica 220ME002", "", "ME002", "estado"],
+  ["S220ME002:M1_UMC_CURR_AMP", "Sist. Hidráulico - Bombas UPH 220ME002 - Corriente  Bomba", "AMP", "ME002", "corriente"],
+  ["S220ME002:M1_UMC_CURR_%", "% Corriente Bomba UPH 220ME002 Cilindro Levante Bomba 1", "%", "ME002", "corriente"],
+  ["S220CV003_TE2101_01:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_02:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_03:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_04:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_05:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_06:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_07:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_08:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_09:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_10:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_11:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220CV003_TE2101_12:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
+  ["S220:RC05_220TE2501_01_V", "220: Motor 1 Temperatura Bobina_01", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2501_02_V", "220: Motor 1 Temperatura Bobina_02", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2501_03_V", "220: Motor 1 Temperatura Bobina_03", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2501_04_V", "S220:Motor 1 Temperatura Bobina_04", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2501_05_V", "S220:Motor 1 Temperatura Bobina_05", "", "RC001", "temperaturas"],
+  ["S220:RC05_220TE2501_06_V", "S220:Motor 1 Temperatura Bobina_06", "", "RC001", "temperaturas"],
+  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["S220CV005A:RUN", "Funcionando correa 220-CV-005A", "", "220CV005A", "estado"],
+  ["S220CV005A:TE2655_01", "Temperatura Reductor M1 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
+  ["S220CV005A:TE2655_02", "Temperatura Reductor M2 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
+  ["S220CV005A:TE2655_03", "Temperatura Reductor M3 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
+  ["S220CV005A:TE2655_04", "Temperatura Reductor M4 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
+  ["S220CV005A:TENSION", "220: Valor tensión de correa 220-CV-005A", "kN", "220CV005A", "otros"],
+  ["S220CV005A_M1:II", "220: % de carga motor 1 correa 220-CV-005A", "%", "220CV005A", "corriente"],
+  ["S220CV005A_M2:II", "220: % de carga motor 2 correa 220-CV-005A", "%", "220CV005A", "corriente"],
+  ["S220CV005A_M3:II", "220: % de carga motor 3 correa 220-CV-005A", "%", "220CV005A", "corriente"],
+  ["S220CV005A_M4:II", "220: % de carga motor 4 correa 220-CV-005A", "%", "220CV005A", "corriente"]
+];
+const RIPIOS_INFO = {};
+RIPIOS_SENSORES.forEach(r => { RIPIOS_INFO[r[0].toUpperCase()] = r; });
+const RIPIOS_NOMBRES = {
+  RC001: 'Rotopala RC001',
+  '220CV001': '220-CV-001', '220CV002': '220-CV-002', '220CV003': '220-CV-003', '220CV005': '220-CV-005',
+  '220CV005A': '220-CV-005A', '220CV006': '220-CV-006', '220CV007': '220-CV-007', '220CV008': '220-CV-008',
+  ME001: 'Puente ME001', ME002: 'Spreader ME002', TB001: 'Tripper TB001',
+};
+const RIPIOS_CORREAS = ['220CV001', '220CV002', '220CV003', '220CV005', '220CV005A', '220CV006', '220CV007', '220CV008'];
+const PREF_RIPIOS = 'S220,RC05,220RC01';
+const CAT_RIPIOS = {
+  corriente: { label: 'Corriente / carga', color: '#f97316' },
+  temperaturas: { label: 'Temperaturas', color: '#ef4444' },
+  vibraciones: { label: 'Vibraciones', color: '#8b5cf6' },
+  estado: { label: 'Estado (funcionando / alarmas)', color: '#64748b' },
+  otros: { label: 'Otros', color: '#0ea5e9' },
+};
+function sensoresRipios(eq) {
+  return RIPIOS_SENSORES.filter(r => r[3] === eq).map(([tag, desc, uni, , cat]) => ({
+    tag, short: tag.replace(/^S220:?/i, ''), desc: desc + (uni ? ` [${uni}]` : ''), params: 1, vars: 3, cat
+  }));
+}
+
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
   { id: 'secundarios', label: 'Secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
   ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140', harnero: e })),
   { id: 'terciarios', label: 'Terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
   ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145', harnero: e })),
+  { id: 'RC001', area: 'ripios', label: RIPIOS_NOMBRES.RC001, titulo: 'Ripios · Rotopala RC001', prefijos: PREF_RIPIOS, ripios: 'RC001' },
+  { id: 'correas', area: 'ripios', label: 'Correas (todas)', titulo: 'Ripios · Correas', prefijos: PREF_RIPIOS, grupoRipios: RIPIOS_CORREAS },
+  ...RIPIOS_CORREAS.map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · Correa ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
+  ...['ME001', 'ME002', 'TB001'].map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
+];
+EQUIPOS.forEach(e => { if (!e.area) e.area = 'chancado'; });
+// Secciones del selector y sus subcategorías
+const AREAS = [
+  { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']], ['Secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
+    ['Terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']]] },
+  { id: 'ripios', label: 'Ripios', grupos: [['', ['RC001']], ['Correas', ['correas', ...RIPIOS_CORREAS]], ['Otros equipos', ['ME001', 'ME002', 'TB001']]] },
 ];
 let equipoId = localStorage.getItem('equipo') || 'primario';
 if (!EQUIPOS.find(e => e.id === equipoId)) equipoId = 'primario';
@@ -792,6 +1036,19 @@ function sensoresHarnero(eq, conEquipo) {
   }));
 }
 function construirStructure(eqDef) {
+  if (eqDef.ripios) {
+    const sens = sensoresRipios(eqDef.ripios), out = {};
+    Object.entries(CAT_RIPIOS).forEach(([id, c]) => {
+      const lista = sens.filter(x => x.cat === id);
+      if (lista.length) out[id] = { label: c.label, color: c.color, sensors: lista };
+    });
+    return out;
+  }
+  if (eqDef.grupoRipios) {
+    const out = {};
+    eqDef.grupoRipios.forEach(eq => { out[eq] = { label: RIPIOS_NOMBRES[eq], color: '#0ea5e9', sensors: sensoresRipios(eq) }; });
+    return out;
+  }
   if (eqDef.harnero) {
     const sens = sensoresHarnero(eqDef.harnero, false), out = {};
     Object.entries(CAT_HARNERO).forEach(([id, c]) => {
@@ -817,6 +1074,7 @@ function normTag(t) {
 const TAG_CANON = {};
 [STRUCTURE_PRIMARIO, ...Object.keys(HARNEROS).map(eq => ({ x: { sensors: sensoresHarnero(eq, false) } }))]
   .forEach(st => Object.values(st).forEach(c => c.sensors.forEach(x => { TAG_CANON[normTag(x.tag)] = x.tag; })));
+RIPIOS_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
 function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
@@ -838,8 +1096,9 @@ function setEquipo(id) {
   localStorage.setItem('equipo', id);
   STRUCTURE = construirStructure(equipoActual());
   const eq = equipoActual();
+  localStorage.setItem('equipo_' + eq.area, id);
+  llenarSelectorEquipos();
   document.getElementById('titulo').textContent = eq.titulo;
-  document.getElementById('equipo').value = id;
   selectedTags = new Set(JSON.parse(localStorage.getItem(claveSeleccion(id)) || '[]'));
   depurarSeleccion();
   const prev = estadoPanel[id];
@@ -861,15 +1120,26 @@ function setEquipo(id) {
   piCargar();
 }
 
-function initEquipos() {
-  const sel = document.getElementById('equipo');
-  const grupos = [['', ['primario']], ['Secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
-                  ['Terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']]];
-  sel.innerHTML = grupos.map(([g, ids]) => {
+// Selector en dos niveles: sección (Chancado / Ripios) y, dentro, equipos agrupados por subcategoría
+function llenarSelectorEquipos() {
+  const area = AREAS.find(a => a.id === equipoActual().area);
+  document.getElementById('area').value = area.id;
+  document.getElementById('equipo').innerHTML = area.grupos.map(([g, ids]) => {
     const ops = ids.map(id => `<option value="${id}">${EQUIPOS.find(e => e.id === id).label}</option>`).join('');
     return g ? `<optgroup label="${g}">${ops}</optgroup>` : ops;
   }).join('');
-  sel.value = equipoId;
+  document.getElementById('equipo').value = equipoId;
+}
+function setArea(areaId) {
+  const area = AREAS.find(a => a.id === areaId);
+  if (!area || area.id === equipoActual().area) return;
+  // vuelve al último equipo visto en esa sección, o al primero
+  const ult = localStorage.getItem('equipo_' + areaId);
+  setEquipo(EQUIPOS.find(e => e.id === ult && e.area === areaId) ? ult : area.grupos[0][1][0]);
+}
+function initEquipos() {
+  document.getElementById('area').innerHTML = AREAS.map(a => `<option value="${a.id}">${a.label}</option>`).join('');
+  llenarSelectorEquipos();
   document.getElementById('titulo').textContent = equipoActual().titulo;
 }
 
@@ -1797,7 +2067,7 @@ function dibujarPI() {
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia" font-family="Tahoma, Verdana, sans-serif">`;
   svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#808080"/>`;
-  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
+  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos

@@ -15,6 +15,7 @@ Option Explicit
 '      desde su último envío (con 10 min de solape). El servidor lo une con lo que ya
 '      tiene. Cada tag manda sus 12 h completas una vez por hora como respaldo
 '      (repartidas en la hora para que no coincidan todos en el mismo ciclo).
+'   8. Lee los gráficos de todos los displays abiertos (Chancado + Ripios) con una sola macro
 ' ============================================================
 
 Private Const URL_SERVIDOR As String = "https://datos-primario.onrender.com/api/upload"
@@ -55,12 +56,13 @@ Private Function TagsFijos() As Variant
         "S110CR001041:RUN_BBA", "S110CR001:LAL016", "S110CR01:FIT020", "S110CR01:FIT019")
 End Function
 
-' Lista completa: tags fijos + todos los tags de todos los gráficos (Trend) del display.
-' Así, para agregar un harnero basta con poner sus gráficos en este display: no hay que
-' escribir cada sensor en la macro. Se arma una sola vez y se reutiliza en cada ciclo;
-' para volver a leer los gráficos (si agregas o quitas uno) ejecuta RecargarTags.
+' Lista completa: tags fijos + todos los tags de todos los gráficos (Trend) de TODOS los
+' displays abiertos en ProcessBook (ej. Chancado y Ripios), incluidos los gráficos dentro de
+' grupos. Para agregar equipos basta con abrir su display: no hay que escribir cada sensor.
+' Se arma una sola vez y se reutiliza en cada ciclo; si abres otro display o cambias un
+' gráfico, ejecuta RecargarTags.
 Private Function ObtenerListaTags() As Variant
-    Dim d As Object, t As Variant, sym As Object, k As Long, n As Long, nombre As String
+    Dim d As Object, t As Variant, disp As Object, sym As Object, nDisp As Long
     If Not IsEmpty(listaTags) Then ObtenerListaTags = listaTags: Exit Function
 
     Set d = CreateObject("Scripting.Dictionary")
@@ -70,24 +72,47 @@ Private Function ObtenerListaTags() As Variant
     Next t
 
     On Error Resume Next
-    For Each sym In ThisDisplay.Symbols
-        ' Solo los gráficos tienen trazas: en cualquier otro símbolo TraceCount da error y n queda en 0
-        n = 0
-        n = sym.TraceCount
-        For k = 1 To n
-            nombre = ""
-            nombre = LimpiarTag(sym.GetTagName(k))
-            If Len(nombre) > 0 Then
-                If Not d.Exists(nombre) Then d.Add nombre, True
-            End If
-        Next k
-    Next sym
+    For Each disp In Application.Displays
+        nDisp = nDisp + 1
+        For Each sym In disp.Symbols
+            AgregarTagsSimbolo sym, d
+        Next sym
+    Next disp
     On Error GoTo 0
+    ' Si no se pudo recorrer Application.Displays, al menos el display de esta macro
+    If nDisp = 0 Then
+        For Each sym In ThisDisplay.Symbols
+            AgregarTagsSimbolo sym, d
+        Next sym
+    End If
 
     listaTags = d.Keys
-    Debug.Print "Tags a exportar (" & d.Count & "): " & Join(d.Keys, ", ")
+    Debug.Print "Displays: " & nDisp & " · tags a exportar (" & d.Count & "): " & Join(d.Keys, ", ")
     ObtenerListaTags = listaTags
 End Function
+
+' Gráfico: agrega sus trazas. Grupo: entra a los símbolos que contiene.
+Private Sub AgregarTagsSimbolo(sym As Object, d As Object)
+    Dim n As Long, k As Long, nombre As String, hijos As Object, hijo As Object
+    On Error Resume Next
+    ' Solo los gráficos tienen trazas: en cualquier otro símbolo TraceCount da error y n queda en 0
+    n = 0
+    n = sym.TraceCount
+    For k = 1 To n
+        nombre = ""
+        nombre = LimpiarTag(sym.GetTagName(k))
+        If Len(nombre) > 0 Then
+            If Not d.Exists(nombre) Then d.Add nombre, True
+        End If
+    Next k
+    Set hijos = Nothing
+    Set hijos = sym.GroupedSymbols
+    If Not hijos Is Nothing Then
+        For Each hijo In hijos
+            AgregarTagsSimbolo hijo, d
+        Next hijo
+    End If
+End Sub
 
 ' "\\SERVIDOR\S145SN005:TIT150A" -> "S145SN005:TIT150A"
 Private Function LimpiarTag(ByVal s As String) As String
@@ -241,7 +266,7 @@ Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByVal inicio A
     contenido = Join(lineas, vbCrLf) & vbCrLf
     ' Clave para saber si cambió: el último punto (hora y valor)
     If total > 0 Then
-        clave = lineas(total + 3)
+        clave = Replace(lineas(total + 3), vbTab, " ")   ' sin tabs: claves() usa tab como separador
         tsFin = vals(total).TimeStamp.LocalDate
     Else
         clave = "0"

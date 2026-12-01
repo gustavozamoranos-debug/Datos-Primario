@@ -85,11 +85,36 @@ def _sensor(tag: str) -> str:
     return tag.split(":", 1)[1].upper() if ":" in tag else tag.upper()
 
 
+_RE_CORREA = re.compile(r"^S220(CV00\d+A?)")
+
+
+def _equipo_ripios(tag: str):
+    """Equipo de Ripios (área 220): la correa (220CV00x), ME001/ME002/TB001 o la rotopala RC001."""
+    t = tag.upper()
+    if not t.startswith(("S220", "RC05", "220RC01")):
+        return None
+    if t.startswith("S220CV002:TORQ"):
+        return "ME001"
+    m = _RE_CORREA.match(t)
+    if m:
+        return "220" + m.group(1)
+    if t.startswith("S220TE2505") or re.match(r"^RC05_220(NE2508|TE2502)_", t):
+        return "220CV001"
+    if t.startswith("S220ME002"):
+        return "ME002"
+    if t.startswith("S220TB001"):
+        return "TB001"
+    return "RC001"
+
+
 def _equipo(tag: str) -> str:
     """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el harnero normalizado."""
     ph = _partes_harnero(tag)
     if ph:
         return ph[0]
+    er = _equipo_ripios(tag)
+    if er:
+        return er
     pref = tag.split(":", 1)[0].upper()
     if pref.startswith("S110CR") or pref.startswith("C120"):
         return "PRIMARIO"
@@ -103,6 +128,12 @@ def _es_corriente(tag: str) -> bool:
 def _defecto_por_tipo(tag: str) -> dict:
     """Límites por defecto para tags sin configuración (ej. harneros), según el tipo de sensor."""
     sen = _sensor(tag)
+    if _equipo_ripios(tag):
+        # Ripios: digitales (funcionando / alarmas) y analógicas sin límites aún definidos
+        if re.search(r"RUN|LAL|PSH|TSH", tag.upper()):
+            return dict(tipo="digital")
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=120, detectar_picos=False)
     if sen in ("II", "AI"):
         return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=30, detectar_picos=False)
