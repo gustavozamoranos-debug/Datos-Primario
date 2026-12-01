@@ -241,7 +241,7 @@ Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByVal inicio A
     contenido = Join(lineas, vbCrLf) & vbCrLf
     ' Clave para saber si cambió: el último punto (hora y valor)
     If total > 0 Then
-        clave = lineas(total + 3)
+        clave = Replace(lineas(total + 3), vbTab, " ")   ' sin tabs: claves() usa tab como separador
         tsFin = vals(total).TimeStamp.LocalDate
     Else
         clave = "0"
