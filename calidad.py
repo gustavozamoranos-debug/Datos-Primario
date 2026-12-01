@@ -171,6 +171,14 @@ def _detenido_fn(corriente: Optional[List[list]]):
     return f
 
 
+def _solo_operando(puntos: List[list], corriente: Optional[List[list]]) -> List[list]:
+    """Quita los puntos tomados con el equipo detenido (corriente <= UMBRAL_DETENIDO)."""
+    if not corriente or not puntos:
+        return puntos
+    detenido = _detenido_fn(corriente)
+    return [p for p in puntos if not detenido(p[0])]
+
+
 def _valor_en(puntos: List[list], t: float):
     """Último valor válido a la fecha t."""
     v = None
@@ -186,6 +194,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                 ref_fin: float, umbral: float = UMBRAL_OPERANDO) -> List[dict]:
     """Devuelve la lista de problemas de una señal. `ref_fin`: instante más reciente entre todas las señales."""
     probs: List[dict] = []
+    # Con el equipo detenido (motor sin corriente) los problemas de señal no son relevantes:
+    # el equipo puede estar intervenido o desconectado. Se evalúan solo los puntos en operación.
+    puntos = _solo_operando(puntos, corriente)
     if not puntos:
         return probs
     validos = [(t, v) for t, v in puntos if v is not None]
@@ -387,7 +398,9 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                     pass
             par = lim.get("par")
             if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
-                p = evaluar_par(tag, puntos, par, por_tag[par.upper()].get("puntos") or [], float(lim.get("tol_par") or 5))
+                p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
+                                _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),
+                                float(lim.get("tol_par") or 5))
                 if p:
                     probs.append(p)
         activos = [p for p in probs if p["activo"]]
