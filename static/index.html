@@ -484,7 +484,7 @@ function badgeCalidad(tag) {
   return `<span class="q-badge q-${q.estado}" title="Problemas de señal (• activo última hora, ◦ en las últimas 12 h):\n${lista}">${txt}</span>`;
 }
 function toggleCalidad() { showCalidad = !showCalidad; renderSensorList(); }
-let expandedCats = { corriente: true, temperaturas: true, presiones: true, otros: true };
+let expandedCats = {};   // todas las categorías parten cerradas
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
@@ -840,9 +840,7 @@ function setEquipo(id) {
     Object.assign(summaryVisibleVars, prev.vars);
   } else {
     showAlerts = false; showCalidad = false;
-    // Un harnero solo: categorías abiertas; un grupo: cerradas (son muchos sensores)
-    expandedCats = {};
-    Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !eq.grupo; });
+    expandedCats = {};   // todas las categorías parten cerradas
   }
   currentData = [];
   piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
@@ -1932,7 +1930,6 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
 });
 initEquipos();
 depurarSeleccion();
-if (equipoActual().harnero || equipoActual().grupo) { expandedCats = {}; Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !equipoActual().grupo; }); }
 renderSensorList();
 cargarCalidad();
 setInterval(cargarCalidad, 60000);
