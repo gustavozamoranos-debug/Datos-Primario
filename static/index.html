@@ -514,12 +514,23 @@ let expandedCats = {};   // todas las categorías parten cerradas
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
+function esConteo(campo) {
+  return campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_') || campo.startsWith('detenciones_');
+}
+
 function getFieldsForTag(tag) {
   const t = tag.toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) {
     const cat = rip[4];
     if (DIF_RIPIOS[t]) return [['promedio','Diferencia de promedios |M1 − M2|']];
+    if (/^S220[A-Z0-9]+?(_M\d+)?:II$/.test(t)) {   // corriente de motores de rotopala y correas
+      return [['promedio','Promedio'], ['maximo','Máximo'],
+        ...(t === 'S220RC001:II' ? [['maximo_sin_partida','Máximo sin partida'], ['maximo_partida','Máximo de partida']] : []),
+        ['minimo','Mínimo'], ['sobre_100_con','Eventos sobre 100 % con carga'], ['sobre_100_sin','Eventos sobre 100 % en partida'],
+        ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'],
+        ['n','Cantidad de datos']];
+    }
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
@@ -1602,13 +1613,13 @@ function renderMultiDetail() {
           const m = Math.floor(v / 60);
           const s = Math.floor(v % 60);
           display = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
-        } else if (campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) {
+        } else if (esConteo(campo)) {
           display = Math.round(v);
         } else {
           display = Number(v).toFixed(1).replace('.',',');
         }
 
-        const isValueField = !campo.startsWith('tiempo_') && campo !== 'n' && campo !== 'arranques' && !campo.startsWith('sobre_');
+        const isValueField = !campo.startsWith('tiempo_') && !esConteo(campo);
         const st = isValueField ? getStatus(tag, Number(v)) : 'ok';
         let style = '';
         if (st === 'crit') {
@@ -1742,7 +1753,7 @@ function agregarCampo(campo, rows) {
   const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora, fecha: r.fecha }))
     .filter(x => x.v != null && x.v !== 0 && x.v !== '');
   if (!vals.length) return { valor: '0,0', horaStr: '-', raw: null };
-  if (campo.startsWith('tiempo_') || campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_')) {
+  if (campo.startsWith('tiempo_') || esConteo(campo)) {
     const total = vals.reduce((a, x) => a + Number(x.v), 0);
     return { valor: campo.startsWith('tiempo_') ? formatDuracion(total) : String(Math.round(total)), horaStr: '', raw: total, suma: true };
   }
@@ -1753,8 +1764,8 @@ function agregarCampo(campo, rows) {
       : ordenadas.find(r => r[campo] && r[campo] !== 0);
     return { valor: item ? Number(item[campo]).toFixed(1).replace('.',',') : '0,0', horaStr: '-', raw: item ? Number(item[campo]) : null };
   }
-  if (campo === 'maximo' || campo === 'minimo') {
-    const esMax = campo === 'maximo';
+  if (campo === 'maximo' || campo === 'minimo' || campo === 'maximo_partida' || campo === 'maximo_sin_partida') {
+    const esMax = campo !== 'minimo';
     const item = vals.reduce((a, x) => (esMax ? Number(x.v) > Number(a.v) : Number(x.v) < Number(a.v)) ? x : a, vals[0]);
     const horaStr = item.ts ? formatTs(item.ts) : String(item.hora).padStart(2,'0') + ':00';
     return { valor: Number(item.v).toFixed(1).replace('.',','), horaStr, raw: Number(item.v) };
