@@ -38,6 +38,7 @@ UMBRALES_CARGA_RIPIOS = {
     "S220CV008": _correa(34.0),
 }
 UMBRAL_CARGA_RIPIOS_DEFECTO = (32.0, 40.0)
+VENTANA_PARTIDA = 60   # s que dura la partida tras arrancar o salir de vacío
 MOTOR_DETENIDO = 1.0   # % de corriente: bajo esto (o sin dato / Bad) el motor está detenido
 _RE_CORRIENTE_RIPIOS = re.compile(r"^(S220[A-Z0-9]+?)(?:_M\d+)?:II$")
 
@@ -84,7 +85,11 @@ def eventos_corriente_ripios(points: list, tag: str) -> dict:
     - Evento sobre 100 %: una racha de puntos seguidos >= 100 cuenta una vez, en la hora en que
       empieza. Se revisan los datos anteriores a la racha (como en el chancador primario): si
       el motor venía detenido o en vacío es de partida; si venía con carga, es con carga.
-    - Máximo de partida: el mayor valor de las rachas de partida; máximo sin partida: el
+    - Partida: empieza en el primer punto andando tras una detención (0 %) o al subir desde
+      vacío (<= umbral de vacío) y dura VENTANA_PARTIDA segundos (más, si sigue >= 100 %).
+      La corriente de la rotopala viene cada 10 s con mucho ruido: una ventana de tiempo es
+      más estable que esperar a que la corriente deje de subir.
+      Máximo de partida: el mayor valor alcanzado en las partidas; máximo sin partida: el
       mayor del resto de los puntos con el motor andando."""
     vacio, carga = umbrales_carga_ripios(tag)
     out = defaultdict(lambda: {"arranques": 0, "detenciones_con_carga": 0, "detenciones_vacio": 0,
@@ -112,7 +117,7 @@ def eventos_corriente_ripios(points: list, tag: str) -> dict:
                 return "vacio"
         return "det" if i == 0 else "vacio"
 
-    en_racha, racha_partida = False, False
+    en_racha, racha_partida, en_partida, inicio_partida = False, False, False, None
     for i, p in enumerate(points):
         d = out[clave(p)]
         det = _detenido(p)
@@ -126,18 +131,25 @@ def eventos_corriente_ripios(points: list, tag: str) -> dict:
                 else:
                     d["detenciones_vacio"] += 1
         if det:
-            en_racha = False
+            en_racha = en_partida = False
             continue
         v = p["value"]
+        ant = points[i - 1] if i > 0 else None
+        if ant is not None:
+            if _detenido(ant) or (ant["value"] <= vacio < v):
+                en_partida, inicio_partida = True, p["time"]   # arranca o sale de vacío
+            elif en_partida and v < 100 and (p["time"] - inicio_partida).total_seconds() > VENTANA_PARTIDA:
+                en_partida = False                             # terminó la partida
         if v >= 100:
             if not en_racha:
-                racha_partida = estado_antes(i, True) != "carga"
+                racha_partida = en_partida or estado_antes(i, True) != "carga"
                 d["sobre_100_sin" if racha_partida else "sobre_100_con"] += 1
                 en_racha = True
-            mayor(d, "maximo_partida" if racha_partida else "maximo_sin_partida", v)
+            if racha_partida and not en_partida:
+                en_partida, inicio_partida = True, p["time"]
         else:
             en_racha = False
-            mayor(d, "maximo_sin_partida", v)
+        mayor(d, "maximo_partida" if en_partida else "maximo_sin_partida", v)
     return out
 
 
