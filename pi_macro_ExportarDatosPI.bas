@@ -11,6 +11,10 @@ Option Explicit
 '   4. Timeouts en la conexión (antes podía quedar colgado si Render estaba dormido)
 '   5. La espera de 60 s ya no usa 100% de CPU
 '   6. Ventana fija de 12 h, sin depender del rango del Trend1
+'   7. SUBIDA INCREMENTAL: después de la primera vez, cada tag manda solo lo nuevo
+'      desde su último envío (con 10 min de solape). El servidor lo une con lo que ya
+'      tiene. Cada tag manda sus 12 h completas una vez por hora como respaldo
+'      (repartidas en la hora para que no coincidan todos en el mismo ciclo).
 ' ============================================================
 
 Private Const URL_SERVIDOR As String = "https://datos-primario.onrender.com/api/upload"
@@ -21,6 +25,8 @@ Private Const MAX_PARALELO As Long = 3              ' envíos simultáneos
 Private Const ARCHIVOS_POR_ENVIO As Long = 12       ' archivos (tags) por envío
 Private Const MAX_INTENTOS As Long = 3
 Private Const REENVIO_SIN_CAMBIOS_MIN As Long = 10  ' reenviar igual cada 10 min (detector "sin datos" avisa a los 30)
+Private Const SOLAPE_MIN As Long = 10                ' minutos que se repiten en cada envío incremental
+Private Const COMPLETO_CADA_MIN As Long = 60         ' cada cuánto se mandan las 12 h completas de un tag
 
 #If VBA7 Then
     Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
@@ -34,6 +40,8 @@ Public bModoContinuo As Boolean
 ' Último dato y hora de subida por tag, para no reenviar lo que no cambió
 Private ultimoDato As Object     ' Scripting.Dictionary: tag -> "fecha|valor|n" del último punto
 Private ultimaSubida As Object   ' Scripting.Dictionary: tag -> Date
+Private ultimoTs As Object       ' Scripting.Dictionary: tag -> hora PI del último punto enviado
+Private ultimoCompleto As Object ' Scripting.Dictionary: tag -> Date del último envío de 12 h
 Private listaTags As Variant     ' tags a exportar (se arma una vez)
 
 ' Tags fijos del chancador primario (se suben aunque no estén en un gráfico)
@@ -134,13 +142,16 @@ Public Sub ExportarDatosPI()
     Dim srv As PISDK.Server
     Dim tags As Variant, i As Long
     Dim nombres() As String, contenidos() As String, claves() As String
-    Dim n As Long, omitidos As Long
+    Dim n As Long, omitidos As Long, ok As Boolean
     Dim t0 As Double, contenido As String, clave As String, nombre As String
+    Dim tag As String, completo As Boolean, tsFin As Date, nCompletos As Long
 
     t0 = Timer
     If ultimoDato Is Nothing Then
         Set ultimoDato = CreateObject("Scripting.Dictionary")
         Set ultimaSubida = CreateObject("Scripting.Dictionary")
+        Set ultimoTs = CreateObject("Scripting.Dictionary")
+        Set ultimoCompleto = CreateObject("Scripting.Dictionary")
     End If
 
     Set srv = PISDK.Servers.DefaultServer
@@ -148,11 +159,34 @@ Public Sub ExportarDatosPI()
     ReDim nombres(0 To UBound(tags)): ReDim contenidos(0 To UBound(tags)): ReDim claves(0 To UBound(tags))
 
     For i = LBound(tags) To UBound(tags)
-        If ArmarArchivo(srv, CStr(tags(i)), contenido, clave) Then
-            If DebeSubir(CStr(tags(i)), clave) Then
-                nombre = NombreArchivo(CStr(tags(i)))
-                nombres(n) = nombre: contenidos(n) = contenido: claves(n) = CStr(tags(i)) & vbTab & clave
-                n = n + 1
+        tag = CStr(tags(i))
+        ' 12 h completas la primera vez y luego una vez por hora; el resto, solo lo nuevo
+        completo = True
+        If ultimoTs.Exists(tag) And ultimoCompleto.Exists(tag) Then
+            completo = DateDiff("n", ultimoCompleto(tag), Now) >= COMPLETO_CADA_MIN
+        End If
+        If completo Then
+            ok = ArmarArchivo(srv, tag, VENTANA_INICIO, contenido, clave, tsFin)
+        Else
+            ok = ArmarArchivo(srv, tag, DateAdd("n", -SOLAPE_MIN, ultimoTs(tag)), contenido, clave, tsFin)
+        End If
+        If ok Then
+            If DebeSubir(tag, clave) Then
+                ' Sin datos nuevos pero toca el aviso de los 10 min: se manda el tag completo
+                ' (un tag que no cambia tiene pocos puntos, así que pesa poco)
+                If Not completo And ultimoDato.Exists(tag) Then
+                    If ultimoDato(tag) = clave Then
+                        completo = True
+                        ok = ArmarArchivo(srv, tag, VENTANA_INICIO, contenido, clave, tsFin)
+                    End If
+                End If
+                If ok Then
+                    nombre = NombreArchivo(tag)
+                    nombres(n) = nombre: contenidos(n) = contenido
+                    claves(n) = tag & vbTab & clave & vbTab & CStr(CDbl(tsFin)) & vbTab & IIf(completo, "1", "0")
+                    If completo Then nCompletos = nCompletos + 1
+                    n = n + 1
+                End If
             Else
                 omitidos = omitidos + 1
             End If
@@ -162,8 +196,8 @@ Public Sub ExportarDatosPI()
 
     If n > 0 Then SubirEnParalelo nombres, contenidos, claves, n
 
-    Debug.Print Format(Now, "dd-mm-yyyy hh:nn:ss") & "  ciclo: " & n & " subidos, " & omitidos & _
-                " sin cambios, " & Format(Timer - t0, "0.0") & " s"
+    Debug.Print Format(Now, "dd-mm-yyyy hh:nn:ss") & "  ciclo: " & n & " subidos (" & nCompletos & " completos), " & _
+                omitidos & " sin cambios, " & Format(Timer - t0, "0.0") & " s"
     Exit Sub
 
 ControlError:
@@ -175,11 +209,14 @@ ControlError:
 End Sub
 
 ' Lee los valores del tag y arma el TXT en formato PI. Devuelve False si el tag no existe.
-Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByRef contenido As String, _
-                              ByRef clave As String) As Boolean
+' inicio: "*-12h" (completo) o la hora (Date) desde donde leer (incremental).
+' tsFin: hora del último punto leído.
+Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByVal inicio As Variant, ByRef contenido As String, _
+                              ByRef clave As String, ByRef tsFin As Date) As Boolean
     Dim pt As PISDK.PIPoint, vals As PISDK.PIValues, v As PISDK.PIValue
     Dim lineas() As String, total As Long, i As Long
 
+    tsFin = 0
     On Error Resume Next
     Set pt = srv.PIPoints(tag)
     If Err.Number <> 0 Then
@@ -188,7 +225,7 @@ Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByRef contenid
     End If
     On Error GoTo 0
 
-    Set vals = pt.Data.RecordedValues(VENTANA_INICIO, VENTANA_FIN, btInside)
+    Set vals = pt.Data.RecordedValues(inicio, VENTANA_FIN, btInside)
     total = vals.Count
 
     ReDim lineas(0 To total + 3)
@@ -202,8 +239,13 @@ Private Function ArmarArchivo(srv As PISDK.Server, tag As String, ByRef contenid
     Next i
 
     contenido = Join(lineas, vbCrLf) & vbCrLf
-    ' Clave para saber si cambió: cantidad de puntos + último punto
-    If total > 0 Then clave = total & "|" & lineas(total + 3) Else clave = "0"
+    ' Clave para saber si cambió: el último punto (hora y valor)
+    If total > 0 Then
+        clave = lineas(total + 3)
+        tsFin = vals(total).TimeStamp.LocalDate
+    Else
+        clave = "0"
+    End If
     ArmarArchivo = True
 End Function
 
@@ -266,6 +308,15 @@ Private Sub SubirEnParalelo(nombres() As String, contenidos() As String, claves(
                         partes = Split(claves(idx), vbTab)
                         ultimoDato(partes(0)) = partes(1)
                         ultimaSubida(partes(0)) = Now
+                        If CDbl(partes(2)) > 0 Then ultimoTs(partes(0)) = CDate(CDbl(partes(2)))
+                        If partes(3) = "1" Then
+                            If ultimoCompleto.Exists(partes(0)) Then
+                                ultimoCompleto(partes(0)) = Now
+                            Else
+                                ' Primera vez: se reparte el próximo envío completo dentro de la hora
+                                ultimoCompleto(partes(0)) = DateAdd("n", -Int(Rnd * COMPLETO_CADA_MIN), Now)
+                            End If
+                        End If
                     Next idx
                 Else
                     Debug.Print "Intento " & intento & " fallido (HTTP " & estado & ") en un envío de " & _
