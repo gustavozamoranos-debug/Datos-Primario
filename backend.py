@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 import shutil
 from datetime import datetime, date, timedelta
+from typing import List, Optional
 
 from procesador import procesar_tag_completo, parse_pi_txt
 import calidad
@@ -37,62 +38,88 @@ async def root():
 
 
 @app.post("/api/upload")
-async def upload_file(file: UploadFile = File(...)):
-    """Recibe TXT, procesa, guarda en Supabase y elimina el archivo"""
-    if not file.filename or not file.filename.endswith(".txt"):
-        raise HTTPException(status_code=400, detail="Solo se aceptan archivos .txt")
-    
-    dest = UPLOAD_DIR / file.filename
-    try:
-        # Guardar temporalmente
-        with dest.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        
-        # Procesar
-        data = parse_pi_txt(dest)
-        if not data.get("points"):
-            return {"status": "ok", "archivo": file.filename, "tag": data.get("tag"), "mensaje": "Sin puntos de datos"}
-        
-        resultado = procesar_tag_completo(data)
-        
-        # Guardar en Supabase (si está configurado)
-        if supabase:
-            guardar_en_supabase(resultado)
-            # Datos crudos (solo el último archivo, últimas 12 h) para la tendencia.
-            # Si falla no debe afectar el histórico horario.
-            try:
-                guardar_crudos(data, file.filename)
-            except Exception as e:
-                print(f"WARN crudos {file.filename}: {type(e).__name__}: {e}")
-        
-        return {
-            "status": "ok",
-            "archivo": file.filename,
-            "tag": resultado.get("tag"),
-            "registros": len(resultado.get("registros", [])),
-            "eliminado": True
-        }
-    except Exception as e:
-        import traceback
-        error_detail = f"{type(e).__name__}: {str(e)}"
-        print(f"ERROR upload {file.filename}: {error_detail}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=error_detail)
-    finally:
-        # Siempre eliminar el archivo TXT después de procesarlo
-        if dest.exists():
-            dest.unlink()
+async def upload_file(file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
+    """Recibe uno ('file') o varios ('files') TXT, los procesa y guarda todo en Supabase en lote.
+
+    Mandar varios archivos por envío reduce mucho el tiempo: el costo está en las idas y
+    vueltas a Supabase, no en el procesamiento.
+    """
+    archivos = [f for f in ([file] if file else []) + list(files or []) if f is not None]
+    if not archivos:
+        raise HTTPException(status_code=400, detail="No se recibió ningún archivo")
+
+    resultados, crudos, errores = [], [], []
+    for f in archivos:
+        if not f.filename or not f.filename.endswith(".txt"):
+            errores.append({"archivo": f.filename, "error": "Solo se aceptan archivos .txt"})
+            continue
+        dest = UPLOAD_DIR / Path(f.filename).name
+        try:
+            with dest.open("wb") as buffer:
+                shutil.copyfileobj(f.file, buffer)
+            data = parse_pi_txt(dest)
+            if not data.get("points"):
+                continue
+            resultados.append(procesar_tag_completo(data))
+            fila = fila_crudos(data, f.filename)
+            if fila:
+                crudos.append(fila)
+        except Exception as e:
+            errores.append({"archivo": f.filename, "error": f"{type(e).__name__}: {e}"})
+            print(f"ERROR procesando {f.filename}: {type(e).__name__}: {e}")
+        finally:
+            if dest.exists():
+                dest.unlink()
+
+    if supabase and resultados:
+        try:
+            guardar_en_supabase(resultados)
+        except Exception as e:
+            import traceback
+            print(f"ERROR guardando resúmenes: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+            raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
+        # Datos crudos (último archivo, últimas 12 h) para la tendencia: si fallan no afectan el histórico
+        try:
+            guardar_crudos(crudos)
+        except Exception as e:
+            print(f"WARN crudos: {type(e).__name__}: {e}")
+
+    if len(archivos) == 1 and errores:
+        raise HTTPException(status_code=400 if "txt" in errores[0]["error"] else 500, detail=errores[0]["error"])
+    return {
+        "status": "ok",
+        "archivos": len(archivos),
+        "procesados": len(resultados),
+        "tags": [r.get("tag") for r in resultados],
+        "registros": sum(len(r.get("registros", [])) for r in resultados),
+        "errores": errores,
+    }
 
 
-def guardar_en_supabase(resultado: dict):
-    """Guarda el resumen horario en la tabla 'resumenes' usando insert batch"""
+def guardar_en_supabase(resultados):
+    """Guarda el resumen horario de uno o varios tags en la tabla 'resumenes' en lote."""
     if not supabase:
         return
-    tag = resultado.get("tag", "")
-    archivo = resultado.get("archivo", "")
+    if isinstance(resultados, dict):
+        resultados = [resultados]
     ahora = datetime.utcnow().isoformat()
-    
     filas = []
     parciales = []
+    for resultado in resultados:
+        _filas_resultado(resultado, ahora, filas, parciales)
+
+    for i in range(0, len(filas), 500):
+        supabase.table("resumenes").upsert(filas[i:i + 500], on_conflict="tag,fecha,hora").execute()
+    # Primera hora de cada archivo (incompleta): solo se inserta si esa hora aún no existe,
+    # para no pisar la versión completa que dejó un archivo anterior.
+    for i in range(0, len(parciales), 500):
+        supabase.table("resumenes").upsert(parciales[i:i + 500], on_conflict="tag,fecha,hora",
+                                           ignore_duplicates=True).execute()
+
+
+def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
+    tag = resultado.get("tag", "")
+    archivo = resultado.get("archivo", "")
     for datos in resultado.get("registros", []):
         if not datos:
             continue
@@ -126,16 +153,15 @@ def guardar_en_supabase(resultado: dict):
             "maximo_ts": datos.get("maximo_ts"),
             "minimo_ts": datos.get("minimo_ts"),
         })
-    
-    if filas:
-        # Insertar en lotes de 100 para evitar timeouts
-        for i in range(0, len(filas), 100):
-            lote = filas[i:i+100]
-            supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora").execute()
-    if parciales:
-        # Primera hora del archivo (incompleta): solo se inserta si esa hora aún no existe,
-        # para no pisar la versión completa que dejó un archivo anterior.
-        supabase.table("resumenes").upsert(parciales, on_conflict="tag,fecha,hora", ignore_duplicates=True).execute()
+
+
+def _filtro_prefijos(query, prefijos: str = None):
+    """Filtra por prefijo de tag, ej. prefijos=S145SN,S140SN (un equipo o grupo de la página)."""
+    lista = [p.strip() for p in (prefijos or "").split(",") if p.strip()]
+    lista = [p for p in lista if p.replace("_", "").isalnum()]
+    if not lista:
+        return query
+    return query.or_(",".join(f"tag.ilike.{p}*" for p in lista))
 
 
 PAGE_SIZE = 1000  # Supabase/PostgREST entrega como máximo 1000 filas por consulta
@@ -170,8 +196,17 @@ CRUDOS_HORAS = 12
 _EPOCH = datetime(1970, 1, 1)
 
 
-def guardar_crudos(data: dict, archivo: str):
-    """Reemplaza los datos crudos de la señal con las últimas 12 h del archivo subido.
+def guardar_crudos(filas: list):
+    """Reemplaza los datos crudos de cada señal (una fila por tag) en lotes."""
+    # Si llega dos veces el mismo tag en un envío, se queda el último
+    por_tag = {f["tag"].upper(): f for f in filas if f}
+    filas = list(por_tag.values())
+    for i in range(0, len(filas), 20):
+        supabase.table("crudos_ultimo").upsert(filas[i:i + 20], on_conflict="tag").execute()
+
+
+def fila_crudos(data: dict, archivo: str):
+    """Fila de crudos_ultimo con las últimas 12 h del archivo subido.
 
     Los tiempos de PI vienen en hora local sin zona; se guardan como segundos
     desde 1970 tratando esa hora local como si fuera UTC (el navegador la
@@ -180,7 +215,7 @@ def guardar_crudos(data: dict, archivo: str):
     tag = (data.get("tag") or "").strip()
     pts = [p for p in data.get("points", []) if p.get("time") is not None]
     if not tag or not pts:
-        return
+        return None
     pts.sort(key=lambda p: p["time"])
     hasta = pts[-1]["time"]
     desde = hasta - timedelta(hours=CRUDOS_HORAS)
@@ -191,7 +226,7 @@ def guardar_crudos(data: dict, archivo: str):
         v = p.get("value")
         puntos.append([int((p["time"] - _EPOCH).total_seconds()),
                        None if (p.get("is_bad") or v is None) else round(float(v), 3)])
-    supabase.table("crudos_ultimo").upsert({
+    return {
         "tag": tag,
         "archivo": archivo,
         "subido_en": datetime.utcnow().isoformat(),
@@ -199,16 +234,16 @@ def guardar_crudos(data: dict, archivo: str):
         "hasta": hasta.isoformat(),
         "n": len(puntos),
         "puntos": puntos,
-    }, on_conflict="tag").execute()
+    }
 
 
 @app.get("/api/crudos")
-async def crudos(tags: str = None):
+async def crudos(tags: str = None, prefijos: str = None):
     """Datos crudos del último archivo subido por señal (últimas 12 h)."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     lista = [t.strip() for t in (tags or "").split(",") if t.strip()]
-    q = supabase.table("crudos_ultimo").select("tag,archivo,subido_en,desde,hasta,n,puntos")
+    q = _filtro_prefijos(supabase.table("crudos_ultimo").select("tag,archivo,subido_en,desde,hasta,n,puntos"), prefijos)
     if lista:
         q = q.in_("tag", lista)
     resp = q.execute()
@@ -247,13 +282,13 @@ async def api_calidad():
 
 
 @app.get("/api/resumen")
-async def resumen(fecha: str = None):
-    """Devuelve resúmenes desde Supabase filtrados por fecha (opcional)"""
+async def resumen(fecha: str = None, prefijos: str = None):
+    """Devuelve resúmenes desde Supabase filtrados por fecha y equipo (opcionales)"""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
 
     def q():
-        query = supabase.table("resumenes").select("*")
+        query = _filtro_prefijos(supabase.table("resumenes").select("*"), prefijos)
         if fecha:
             query = query.eq("fecha", fecha)
         return query.order("fecha_proceso", desc=True).order("id", desc=True)
@@ -273,7 +308,7 @@ HISTORICO_COLUMNAS = (
 
 
 @app.get("/api/historico")
-async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = None):
+async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = None, prefijos: str = None):
     """Histórico horario entre dos fechas (por defecto, los últimos 7 días).
 
     - desde / hasta: fechas YYYY-MM-DD (ambas inclusive).
@@ -296,7 +331,7 @@ async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: s
     lista_tags = [t.strip() for t in (tags or "").split(",") if t.strip()]
 
     def q():
-        query = supabase.table("resumenes").select(HISTORICO_COLUMNAS) \
+        query = _filtro_prefijos(supabase.table("resumenes").select(HISTORICO_COLUMNAS), prefijos) \
             .gte("fecha", f_desde.isoformat()).lte("fecha", f_hasta.isoformat())
         if lista_tags:
             query = query.in_("tag", lista_tags)
@@ -318,6 +353,13 @@ async def listar_fechas():
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     
     try:
+        # Vista con las fechas distintas (liviana); si no existe, se recorre la tabla
+        try:
+            filas = supabase.table("fechas_disponibles").select("fecha").execute().data or []
+            if filas:
+                return JSONResponse(content={"fechas": sorted({r["fecha"] for r in filas if r.get("fecha")}, reverse=True)})
+        except Exception as e:
+            print(f"WARN fechas_disponibles: {type(e).__name__}: {e}")
         filas = _fetch_all(lambda: supabase.table("resumenes")
                            .select("fecha")
                            .not_.is_("fecha", "null")
