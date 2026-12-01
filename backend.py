@@ -49,6 +49,7 @@ async def upload_file(file: Optional[UploadFile] = File(None), files: Optional[L
         raise HTTPException(status_code=400, detail="No se recibió ningún archivo")
 
     resultados, crudos, errores = [], [], []
+    datos = []
     for f in archivos:
         if not f.filename or not f.filename.endswith(".txt"):
             errores.append({"archivo": f.filename, "error": "Solo se aceptan archivos .txt"})
@@ -58,18 +59,33 @@ async def upload_file(file: Optional[UploadFile] = File(None), files: Optional[L
             with dest.open("wb") as buffer:
                 shutil.copyfileobj(f.file, buffer)
             data = parse_pi_txt(dest)
-            if not data.get("points"):
-                continue
-            resultados.append(procesar_tag_completo(data))
-            fila = fila_crudos(data, f.filename)
-            if fila:
-                crudos.append(fila)
+            if data.get("points"):
+                datos.append((f.filename, data))
         except Exception as e:
             errores.append({"archivo": f.filename, "error": f"{type(e).__name__}: {e}"})
             print(f"ERROR procesando {f.filename}: {type(e).__name__}: {e}")
         finally:
             if dest.exists():
                 dest.unlink()
+
+    # Subida incremental: la macro puede mandar solo los minutos nuevos de cada señal.
+    # Se unen con los crudos guardados (últimas 12 h) y se recalculan solo las horas tocadas.
+    # Un archivo de 12 h completo funciona igual que antes (recalcula todas sus horas).
+    try:
+        previos = _crudos_previos([d.get("tag") for _, d in datos])
+    except Exception as e:
+        print(f"WARN leyendo crudos previos: {type(e).__name__}: {e}")
+        previos = {}
+    for nombre, data in datos:
+        try:
+            unido, primero = unir_con_previos(data, previos.get((data.get("tag") or "").upper()))
+            resultados.append(procesar_desde(unido, primero))
+            fila = fila_crudos(unido, nombre)
+            if fila:
+                crudos.append(fila)
+        except Exception as e:
+            errores.append({"archivo": nombre, "error": f"{type(e).__name__}: {e}"})
+            print(f"ERROR procesando {nombre}: {type(e).__name__}: {e}")
 
     if supabase and resultados:
         try:
@@ -195,6 +211,49 @@ def _dedup_latest(filas):
 
 CRUDOS_HORAS = 12
 _EPOCH = datetime(1970, 1, 1)
+
+
+def _crudos_previos(tags) -> dict:
+    """Crudos guardados (últimas 12 h) de las señales del envío: TAG -> [[seg, valor], ...]."""
+    tags = sorted({t for t in tags if t})
+    if not supabase or not tags:
+        return {}
+    resp = supabase.table("crudos_ultimo").select("tag,puntos").in_("tag", tags).execute()
+    return {(r.get("tag") or "").upper(): r.get("puntos") or [] for r in (resp.data or [])}
+
+
+def unir_con_previos(data: dict, previos):
+    """Une los puntos nuevos del archivo con los crudos guardados de la señal.
+
+    Los puntos nuevos reemplazan a los guardados en su tramo (la macro manda unos minutos
+    de solape); se conserva lo guardado antes y después de ese tramo.
+    Devuelve (data unida, hora del primer punto nuevo).
+    """
+    nuevos = sorted((p for p in data.get("points", []) if p.get("time") is not None), key=lambda p: p["time"])
+    if not nuevos:
+        return data, None
+    primero, ultimo = nuevos[0]["time"], nuevos[-1]["time"]
+    viejos = []
+    for t, v in (previos or []):
+        dt = _EPOCH + timedelta(seconds=t)
+        if dt < primero or dt > ultimo:
+            viejos.append({"time": dt, "value": v, "is_bad": v is None})
+    # (el recorte a 12 h lo hace fila_crudos al guardar)
+    return {**data, "points": sorted(viejos + nuevos, key=lambda p: p["time"])}, primero
+
+
+def procesar_desde(data: dict, primero):
+    """Resumen horario solo de las horas desde la del primer punto nuevo. Se procesan además
+    10 min previos como contexto (arranques, peaks sin carga), pero esa hora no se guarda."""
+    if primero is None:
+        return procesar_tag_completo(data)
+    hora0 = primero.replace(minute=0, second=0, microsecond=0)
+    ctx = hora0 - timedelta(minutes=10)
+    sub = {**data, "points": [p for p in data["points"] if p["time"] >= ctx]}
+    res = procesar_tag_completo(sub)
+    desde = (hora0.date().isoformat(), hora0.hour)
+    res["registros"] = [r for r in res.get("registros", []) if (r.get("fecha"), r.get("hora")) >= desde]
+    return res
 
 
 def guardar_crudos(filas: list):
