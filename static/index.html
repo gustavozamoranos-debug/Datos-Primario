@@ -812,6 +812,13 @@ function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
 
+// Deja en la selección solo sensores del equipo actual (la selección antigua era compartida).
+function depurarSeleccion() {
+  const propios = new Set(Object.values(STRUCTURE).flatMap(c => c.sensors.map(x => x.tag)));
+  const antes = selectedTags.size;
+  selectedTags = new Set([...selectedTags].filter(t => propios.has(t)));
+  if (selectedTags.size !== antes) saveSelection();
+}
 // Estado del panel izquierdo por equipo: cada equipo conserva su propia selección,
 // columnas de la tabla y listas de alarmas/problemas abiertas o cerradas.
 const estadoPanel = {};
@@ -825,6 +832,7 @@ function setEquipo(id) {
   document.getElementById('titulo').textContent = eq.titulo;
   document.getElementById('equipo').value = id;
   selectedTags = new Set(JSON.parse(localStorage.getItem(claveSeleccion(id)) || '[]'));
+  depurarSeleccion();
   const prev = estadoPanel[id];
   Object.keys(summaryVisibleVars).forEach(k => delete summaryVisibleVars[k]);
   if (prev) {
@@ -1923,6 +1931,7 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
   renderSensorList(); renderCurrentView();
 });
 initEquipos();
+depurarSeleccion();
 if (equipoActual().harnero || equipoActual().grupo) { expandedCats = {}; Object.keys(STRUCTURE).forEach(k => { expandedCats[k] = !equipoActual().grupo; }); }
 renderSensorList();
 cargarCalidad();
