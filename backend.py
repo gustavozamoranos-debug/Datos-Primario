@@ -168,6 +168,11 @@ def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
             "tiempo_sobre_180": datos.get("tiempo_sobre_180", 0),
             "maximo_ts": datos.get("maximo_ts"),
             "minimo_ts": datos.get("minimo_ts"),
+            # Ripios (corriente de rotopala y correas)
+            "detenciones_con_carga": datos.get("detenciones_con_carga", 0),
+            "detenciones_vacio": datos.get("detenciones_vacio", 0),
+            "maximo_partida": datos.get("maximo_partida"),
+            "maximo_sin_partida": datos.get("maximo_sin_partida"),
             "peaks": datos.get("peaks"),   # lista de peaks >= 100 con hora exacta (solo corriente)
         })
 
@@ -249,7 +254,13 @@ def procesar_desde(data: dict, primero):
         return procesar_tag_completo(data)
     hora0 = primero.replace(minute=0, second=0, microsecond=0)
     ctx = hora0 - timedelta(minutes=10)
-    sub = {**data, "points": [p for p in data["points"] if p["time"] >= ctx]}
+    # Contexto: los 10 min previos y, además, al menos los 5 últimos puntos antes de la hora
+    # (PI guarda por excepción: un motor detenido largo rato puede no tener puntos en 10 min)
+    antes = [p for p in data["points"] if p["time"] < hora0]
+    previos = [p for p in antes if p["time"] >= ctx]
+    if len(previos) < 5:
+        previos = antes[-5:]
+    sub = {**data, "points": previos + [p for p in data["points"] if p["time"] >= hora0]}
     res = procesar_tag_completo(sub)
     desde = (hora0.date().isoformat(), hora0.hour)
     res["registros"] = [r for r in res.get("registros", []) if (r.get("fecha"), r.get("hora")) >= desde]
@@ -363,7 +374,7 @@ HISTORICO_COLUMNAS = (
     "id,tag,fecha,hora,fecha_proceso,n,promedio,promedio_sin_carga,maximo,minimo,final,inicio,"
     "arranques,sobre_100_sin,sobre_100_con,sobre_150_sin,sobre_150_con,sobre_180_sin,sobre_180_con,"
     "tiempo_con_carga,tiempo_sin_carga,tiempo_detenido,tiempo_sobre_100,tiempo_sobre_150,tiempo_sobre_180,"
-    "maximo_ts,minimo_ts"
+    "maximo_ts,minimo_ts,detenciones_con_carga,detenciones_vacio,maximo_partida,maximo_sin_partida"
 )
 
 

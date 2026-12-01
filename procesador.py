@@ -23,6 +23,97 @@ def es_ripios(tag: str) -> bool:
     return tag.upper().startswith(PREFIJOS_RIPIOS)
 
 
+# Corriente de motores de Ripios (rotopala y correas, en %): eventos sobre 100 %, arranques,
+# detenciones y máximos con / sin partida. Umbrales de vacío y carga por equipo:
+# rotopala vacío <= 32 %, con carga >= 40 % (Gustavo, 01-12-2026).
+# Correas: aún sin umbrales propios, se usan los de la rotopala (provisorio).
+UMBRALES_CARGA_RIPIOS = {"S220RC001": (32.0, 40.0)}
+UMBRAL_CARGA_RIPIOS_DEFECTO = (32.0, 40.0)
+MOTOR_DETENIDO = 1.0   # % de corriente: bajo esto (o sin dato / Bad) el motor está detenido
+_RE_CORRIENTE_RIPIOS = re.compile(r"^(S220[A-Z0-9]+?)(?:_M\d+)?:II$")
+
+
+def es_corriente_ripios(tag: str) -> bool:
+    return bool(_RE_CORRIENTE_RIPIOS.match(tag.upper()))
+
+
+def umbrales_carga_ripios(tag: str):
+    m = _RE_CORRIENTE_RIPIOS.match(tag.upper())
+    return UMBRALES_CARGA_RIPIOS.get(m.group(1) if m else "", UMBRAL_CARGA_RIPIOS_DEFECTO)
+
+
+def _detenido(p) -> bool:
+    v = p.get("value")
+    return p.get("is_bad") or v is None or v < MOTOR_DETENIDO
+
+
+def eventos_corriente_ripios(points: list, tag: str) -> dict:
+    """Por hora (fecha, hora): arranques, detenciones con carga / en vacío, eventos sobre 100 %
+    de partida / con carga, y máximo de los puntos en partida / fuera de partida.
+    - Arranque: de detenido a funcionando (cuenta en la hora del primer punto andando).
+    - Detención: de funcionando a detenido; es con carga si el último valor antes de parar
+      estaba en carga (>= umbral de carga), en vacío si estaba <= umbral de vacío. Entre ambos
+      umbrales se mira hacia atrás (hasta 5 puntos) el último valor que sí defina el estado.
+    - Evento sobre 100 %: una racha de puntos seguidos >= 100 cuenta una vez, en la hora en que
+      empieza. Se revisan los datos anteriores a la racha (como en el chancador primario): si
+      el motor venía detenido o en vacío es de partida; si venía con carga, es con carga.
+    - Máximo de partida: el mayor valor de las rachas de partida; máximo sin partida: el
+      mayor del resto de los puntos con el motor andando."""
+    vacio, carga = umbrales_carga_ripios(tag)
+    out = defaultdict(lambda: {"arranques": 0, "detenciones_con_carga": 0, "detenciones_vacio": 0,
+                               "sobre_100_sin": 0, "sobre_100_con": 0,
+                               "maximo_partida": None, "maximo_sin_partida": None})
+
+    def clave(p):
+        return (p["time"].date().isoformat(), p["time"].hour)
+
+    def mayor(d, campo, v):
+        if d[campo] is None or v > d[campo]:
+            d[campo] = round(v, 2)
+
+    def estado_antes(i, saltar_sobre_100):
+        """Estado del motor antes del punto i: 'det', 'vacio' o 'carga'."""
+        for q in reversed(points[max(0, i - 5):i]):
+            if _detenido(q):
+                return "det"
+            v = q["value"]
+            if saltar_sobre_100 and v >= 100:
+                continue
+            if v >= carga:
+                return "carga"
+            if v <= vacio:
+                return "vacio"
+        return "det" if i == 0 else "vacio"
+
+    en_racha, racha_partida = False, False
+    for i, p in enumerate(points):
+        d = out[clave(p)]
+        det = _detenido(p)
+        if i > 0:
+            ant = points[i - 1]
+            if _detenido(ant) and not det:
+                d["arranques"] += 1
+            elif det and not _detenido(ant):
+                if estado_antes(i, False) == "carga":
+                    d["detenciones_con_carga"] += 1
+                else:
+                    d["detenciones_vacio"] += 1
+        if det:
+            en_racha = False
+            continue
+        v = p["value"]
+        if v >= 100:
+            if not en_racha:
+                racha_partida = estado_antes(i, True) != "carga"
+                d["sobre_100_sin" if racha_partida else "sobre_100_con"] += 1
+                en_racha = True
+            mayor(d, "maximo_partida" if racha_partida else "maximo_sin_partida", v)
+        else:
+            en_racha = False
+            mayor(d, "maximo_sin_partida", v)
+    return out
+
+
 def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
     text = file_path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
@@ -180,6 +271,11 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
             if is_det and not is_det_next:
                 tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
 
+    eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
+    if eventos_ripios:
+        for key in eventos_ripios:
+            by_date_hour.setdefault(key, [])
+
     # Horas sin puntos pero cubiertas por un intervalo (valor estable) también llevan sus tiempos
     for key in tiempos:
         by_date_hour.setdefault(key, [])
@@ -272,6 +368,9 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
             hora_data["tiempo_sobre_150"] = round(t.get("tiempo_sobre_150", 0.0), 1)
             hora_data["tiempo_sobre_180"] = round(t.get("tiempo_sobre_180", 0.0), 1)
             hora_data["arranques"] = int(t.get("arranques", 0))
+
+        if eventos_ripios is not None:
+            hora_data.update(eventos_ripios.get((fecha, h), {}))
 
         if (fecha, h) == clave_parcial:
             hora_data["parcial_inicio"] = True
