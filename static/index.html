@@ -2053,8 +2053,16 @@ async function piCargar() {
 function piTodasLasSenales() {
   const out = [];
   Object.entries(STRUCTURE).forEach(([catId, cat]) => cat.sensors.forEach(s => out.push({ ...s, cat: catId })));
+  // Solo en el gráfico: el pesómetro de la correa 5 (S220CV005:WIT) también en la rotopala y las correas
+  const eq = equipoActual();
+  const conPesometro = eq.grupoRipios || eq.ripios === 'RC001' || RIPIOS_CORREAS.includes(eq.ripios);
+  if (conPesometro && !out.some(x => x.tag === PESOMETRO_CV005)) {
+    const s = sensoresRipios('220CV005').find(x => x.tag === PESOMETRO_CV005);
+    if (s) out.push({ ...s, short: 'CV005 WIT' });
+  }
   return out;
 }
+const PESOMETRO_CV005 = 'S220CV005:WIT';
 
 function piToggleTraza(tag) {
   if (!piTrazas) piTrazas = [];
