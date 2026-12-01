@@ -26,7 +26,7 @@ def es_ripios(tag: str) -> bool:
 # Corriente de motores de Ripios (rotopala y correas, en %): eventos sobre 100 %, arranques,
 # detenciones y máximos con / sin partida. Umbrales de vacío y carga por equipo:
 # rotopala vacío <= 32 %, con carga >= 40 %; correas: vacío hasta el valor indicado y con
-# carga sobre él (Gustavo, 01-12-2026). La 005A aún sin umbral propio: usa los de la rotopala.
+# carga sobre él (Gustavo, 01-12-2026).
 def _correa(vacio):
     return (vacio, vacio + 0.01)
 
@@ -34,7 +34,7 @@ def _correa(vacio):
 UMBRALES_CARGA_RIPIOS = {
     "S220RC001": (32.0, 40.0),
     "S220CV001": _correa(47.0), "S220CV002": _correa(21.0), "S220CV003": _correa(21.0),
-    "S220CV005": _correa(22.0), "S220CV006": _correa(18.0), "S220CV007": _correa(26.0),
+    "S220CV005": _correa(22.0), "S220CV005A": _correa(11.0), "S220CV006": _correa(18.0), "S220CV007": _correa(26.0),
     "S220CV008": _correa(34.0),
 }
 UMBRAL_CARGA_RIPIOS_DEFECTO = (32.0, 40.0)
