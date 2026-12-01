@@ -527,7 +527,7 @@ function getFieldsForTag(tag) {
     if (/^S220[A-Z0-9]+?(_M\d+)?:II$/.test(t)) {   // corriente de motores de rotopala y correas
       return [['promedio','Promedio'], ['maximo','Máximo'],
         ...(t === 'S220RC001:II' ? [['maximo_sin_partida','Máximo sin partida'], ['maximo_partida','Máximo de partida']] : []),
-        ['minimo','Mínimo'], ['sobre_100_con','Eventos sobre 100 % con carga'], ['sobre_100_sin','Eventos sobre 100 % en partida'],
+        ['minimo','Mínimo'], ['sobre_100_con','Sobre 100 con carga'], ['sobre_100_sin','Sobre 100 sin carga'],
         ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'],
         ['n','Cantidad de datos']];
     }
