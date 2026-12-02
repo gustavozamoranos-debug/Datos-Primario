@@ -2191,6 +2191,7 @@ function ajustarPorFeedback(s) {
 
 // Actualización continua de datos cada 60 segundos
 setInterval(() => {
+  if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
   if (fechaInput.value) cargar();
 }, 60000);
@@ -2840,7 +2841,7 @@ function initPiTrend() {
   window.addEventListener('mouseup', piDragFin);
   piSetRango(Date.now() - piDuracion, Date.now(), true);
   // Refresco en vivo cada minuto (si se está viendo un tramo elegido con el mouse, se mantiene)
-  setInterval(() => { if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 60000);
+  setInterval(() => { if (document.hidden) return; if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 60000);
 }
 
 function piPintarBotonLimites() {
@@ -3811,13 +3812,21 @@ function enfocarSensorPendiente() {
 
 document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
 document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
-setInterval(cargarAlarmasGlobal, 60000);
+setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
 
 initEquipos();
 depurarSeleccion();
 renderSensorList();
 cargarCalidad();
-setInterval(cargarCalidad, 60000);
+setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
+// Al volver a la pestaña se actualiza todo de inmediato
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  cargarCalidad();
+  cargarAlarmasGlobal();
+  if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
+  if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
+});
 cargarFeedback();
 initPiTrend();
 cargarFechas();
