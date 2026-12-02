@@ -215,9 +215,12 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-btns button.fb-real:hover { background: #bbf7d0; }
 .fb-btns button.fb-falso { background: #fee2e2; border: 1px solid #ef4444; }
 .fb-btns button.fb-falso:hover { background: #fecaca; }
+.fb-btns button.fb-senal { background: #fef3c7; border: 1px solid #f59e0b; }
+.fb-btns button.fb-senal:hover { background: #fde68a; }
 .fb-ok { font-size: 0.8rem; color: #15803d; font-weight: 700; margin-left: 6px; white-space: nowrap; }
+.pa-eq table.hours-table.senal td, .pa-eq table.hours-table.senal th { padding: 4px 4px; }
 .fb-celda { white-space: nowrap; padding-left: 4px !important; padding-right: 4px !important; }
-.fb-celda .fb-btns { margin-left: 0; gap: 3px; }
+.fb-celda .fb-btns { margin-left: 0; gap: 3px; flex-direction: column; align-items: center; }
 .fb-celda .fb-btns button { padding: 1px 3px; font-size: 0.8rem; }
 .fb-celda .fb-ok { margin-left: 0; }
 .fb-lista { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; }
@@ -571,7 +574,8 @@ let showCalidad = false;
 let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
   fija: 'Señal fija', bad: 'Bad Input', rango: 'Fuera de rango', saturacion: 'Saturada',
-  cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos'
+  cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos',
+  manual: 'Marcado por el usuario'
 };
 async function cargarCalidad() {
   try {
@@ -579,7 +583,12 @@ async function cargarCalidad() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error');
     const out = {};
-    (data.senales || []).forEach(x => { out[canonTag(x.tag || '').toUpperCase()] = x; });
+    (data.senales || []).forEach(x => {
+      const k = canonTag(x.tag || '').toUpperCase();
+      // Un sensor enviado desde el panel de alarmas puede venir escrito distinto: se juntan sus problemas
+      out[k] = out[k] ? { ...out[k], problemas: [...(x.problemas || []), ...(out[k].problemas || [])],
+                          estado: [x.estado, out[k].estado].includes('crit') ? 'crit' : [x.estado, out[k].estado].includes('warn') ? 'warn' : out[k].estado } : x;
+    });
     calidadData = out;
     calidadGenerado = data.generado;
     calidadError = '';
@@ -3509,7 +3518,7 @@ function renderPanelAlarmas() {
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th><th title="Retroalimentación: 👍 real · 👎 no real">¿Real?</th>`;
+    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th><th title="👍 real · 👎 no real · 🔧 es un problema de señal">¿Real?</th>`;
   html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
     const t = textoAlarma(a);
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
@@ -3568,18 +3577,23 @@ function renderPanelSenal() {
   if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Estado</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th style="text-align:left;min-width:160px;">Problema</th><th>Valor actual</th>`;
+    <th style="text-align:left;min-width:100px;">Problema</th><th>Valor actual</th><th title="👍 real · 👎 no real">¿Real?</th>`;
   html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
     const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
-    const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0))
-      .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}${botonesFeedback(a, p)}</div>`).join('');
-    return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
-      <td style="text-align:left;font-weight:600;">${a.short}</td>
-      <td style="text-align:left;">${desc || a.short}</td>
-      <td style="text-align:left;white-space:normal;">${probs}</td>
-      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>`;
+    // Una fila por problema, con sus botones en la columna «¿Real?»; el resto de celdas abarca todas
+    const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0));
+    const rs = probs.length > 1 ? ` rowspan="${probs.length}"` : '';
+    const celdaProb = p => `<td style="text-align:left;white-space:normal;"><div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div></td>
+      <td class="fb-celda">${botonesFeedback(a, p)}</td>`;
+    const tr = `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">`;
+    return `<td${rs} style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
+      <td${rs} style="text-align:left;font-weight:600;">${a.short}</td>
+      <td${rs} style="text-align:left;">${desc || a.short}</td>
+      <td style="text-align:left;white-space:normal;"><div class="calidad-prob ${probs[0].activo ? '' : 'hist'}">${probs[0].activo ? '•' : '◦'} ${textoProblema(probs[0])}</div></td>
+      <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
+      <td class="fb-celda">${botonesFeedback(a, probs[0])}</td>` + probs.slice(1).map(p => `</tr>${tr}${celdaProb(p)}`).join('');
   }, !!calidadGenerado);
   setMainHTML(html + htmlListaNoReales() + `</div>`);
 }
@@ -3594,7 +3608,7 @@ function botonesFeedback(a, p) {
   const tag = escHtml(jsStr(a.tagOrig || a.tag)), regla = escHtml(jsStr(p.regla));
   const det = escHtml(jsStr(textoProblema(p)));
   const no = `<button type="button" class="fb-falso" title="No es un problema real: deja de mostrarse en esta señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${p.nivel || ''}', '${det}', this)">👎</button>`;
-  if (p.confirmado) return `<span class="fb-ok" title="Confirmado como problema real">👍 Real</span><span class="fb-btns">${no}</span>`;
+  if (p.confirmado) return `<span class="fb-btns"><span class="fb-ok" title="${p.regla === 'manual' ? 'Enviado desde el panel de alarmas; 👎 lo devuelve' : 'Confirmado como problema real'}">👍</span>${no}</span>`;
   return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}</span>`;
 }
 // Alarmas: misma retroalimentación (regla «alarma_H», «alarma_HH», …). «No real» oculta esa alarma
@@ -3609,7 +3623,9 @@ function alarmaNoRealHasta(f) {
   const d = f && f.veredicto === 'falso' ? fechaUTC(f.creado_en) : null;
   return d ? new Date(d.getTime() + FB_ALARMA_HORAS * 3600e3) : null;
 }
+function enviadaASenal(tag) { const f = fbVigente(tag, 'manual'); return !!f && f.veredicto === 'real'; }
 function alarmaDescartada(a) {
+  if (enviadaASenal(a.tag)) return true;   // ahora está en el panel de problemas de señal
   const hasta = alarmaNoRealHasta(fbVigente(a.tag, reglaAlarma(a)));
   return !!hasta && hasta > new Date();
 }
@@ -3620,8 +3636,9 @@ function botonesFeedbackAlarma(a) {
   const det = escHtml(jsStr(`${t.desc}: ${t.valor} (${t.limite}) ${t.hora}`));
   const nivel = escHtml(jsStr((a.alarma && a.alarma.nivel) || ''));
   const no = `<button type="button" class="fb-falso" title="No real: oculta esta alarma de este sensor por ${FB_ALARMA_HORAS} h" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${nivel}', '${det}', this)">👎</button>`;
-  if (f && f.veredicto === 'real') return `<span class="fb-ok" title="Confirmada como alarma real">👍</span><span class="fb-btns">${no}</span>`;
-  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}</span>`;
+  const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', 'warn', '${det}', this)">🔧</button>`;
+  if (f && f.veredicto === 'real') return `<span class="fb-btns"><span class="fb-ok" title="Confirmada como alarma real">👍</span>${no}${senal}</span>`;
+  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}</span>`;
 }
 async function fbMarcar(tag, regla, veredicto, nivel, detalle, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
@@ -3649,21 +3666,23 @@ async function cargarFeedback() {
 }
 function htmlListaNoReales(deAlarmas) {
   const esAlarma = f => String(f.regla || '').startsWith('alarma_');
-  const delPanel = feedbackLista.filter(f => esAlarma(f) === !!deAlarmas);
+  const delPanel = feedbackLista.filter(f => f.regla !== 'manual' && esAlarma(f) === !!deAlarmas);
   const noReales = delPanel.filter(f => f.veredicto === 'falso' && (!deAlarmas || alarmaNoRealHasta(f) > new Date()));
+  // En el panel de alarmas también se listan las enviadas a problemas de señal (se pueden devolver)
+  const enviadas = deAlarmas ? feedbackLista.filter(f => f.regla === 'manual' && f.veredicto === 'real') : [];
   const reales = delPanel.filter(f => f.veredicto === 'real').length;
-  if (!noReales.length && !reales) return '';
-  const filas = noReales.map(f => {
+  if (!noReales.length && !reales && !enviadas.length) return '';
+  const filas = [...noReales, ...enviadas].map(f => {
     const fecha = fechaUTC(f.creado_en);
-    const hasta = deAlarmas ? alarmaNoRealHasta(f) : null;
-    const problema = deAlarmas ? 'Alarma ' + String(f.regla).slice(7) : (REGLA_LABEL[f.regla] || f.regla);
+    const hasta = deAlarmas && f.regla !== 'manual' ? alarmaNoRealHasta(f) : null;
+    const problema = f.regla === 'manual' ? '🔧 Enviada a problemas de señal' : deAlarmas ? 'Alarma ' + String(f.regla).slice(7) : (REGLA_LABEL[f.regla] || f.regla);
     return `<tr><td style="text-align:left;font-weight:600;">${escHtml(f.tag)}</td><td style="text-align:left;">${escHtml(problema)}</td>
       <td style="text-align:left;white-space:normal;">${escHtml(f.detalle)}</td><td>${fecha ? horaActualizado(fecha) : ''}${hasta ? `<div class="pa-sub">oculta hasta ${horaActualizado(hasta)}</div>` : ''}</td>
-      <td><button type="button" onclick="fbMarcar('${escHtml(jsStr(f.tag))}', '${escHtml(jsStr(f.regla))}', 'reactivar', '', '', this)" title="Volver a mostrar">Reactivar</button></td></tr>`;
+      <td><button type="button" onclick="fbMarcar('${escHtml(jsStr(f.tag))}', '${escHtml(jsStr(f.regla))}', 'reactivar', '', '', this)" title="Volver a mostrar">${f.regla === 'manual' ? 'Devolver a alarmas' : 'Reactivar'}</button></td></tr>`;
   }).join('');
   return `<details class="fb-lista" ${fbAbierta ? 'open' : ''} ontoggle="fbAbierta = this.open">
-    <summary>👎 Marcadas como «No real» (${noReales.length}) · 👍 confirmadas como reales: ${reales}</summary>
-    ${noReales.length ? `<table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">${deAlarmas ? 'Alarma' : 'Problema'}</th><th style="text-align:left;">Detalle al marcarlo</th><th>Marcado</th><th></th></tr></thead><tbody>${filas}</tbody></table>`
+    <summary>👎 Marcadas como «No real» (${noReales.length}) · 👍 confirmadas como reales: ${reales}${deAlarmas ? ` · 🔧 enviadas a problemas de señal: ${enviadas.length}` : ''}</summary>
+    ${filas ? `<table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">${deAlarmas ? 'Alarma' : 'Problema'}</th><th style="text-align:left;">Detalle al marcarlo</th><th>Marcado</th><th></th></tr></thead><tbody>${filas}</tbody></table>`
       : '<p style="color:var(--muted);margin:6px 0;">Ninguno.</p>'}
   </details>`;
 }
