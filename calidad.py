@@ -14,7 +14,7 @@ Reglas:
 
 Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_ultimo).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import re
 from bisect import bisect_right
 from statistics import median
@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 _TEMP = dict(tipo="analogica", rango_min=0, rango_max=150, max_cambio_min=3, tol_fija=0.05, fija_min=60, detectar_picos=True)
 _PRES = dict(tipo="analogica", rango_min=0, rango_max=500, max_cambio_min=None, tol_fija=0.05, fija_min=60, detectar_picos=True)
 _PCT = dict(tipo="analogica", rango_min=-0.5, rango_max=100.5, max_cambio_min=None, tol_fija=0.05, fija_min=120, detectar_picos=True)
+_BOMBA = dict(_PRES, rango_min=-250, rango_max=250)
 LIMITES_DEFECTO: Dict[str, dict] = {
     "S110CR001:II": dict(tipo="analogica", rango_min=0, rango_max=400, max_cambio_min=None, tol_fija=0.05, fija_min=30, detectar_picos=False),
     "S110CR01:TIT028A": dict(_TEMP, par="S110CR01:TIT028B", tol_par=5),
@@ -35,10 +36,11 @@ LIMITES_DEFECTO: Dict[str, dict] = {
     "S110CR01:PIT017": dict(_PRES),
     "S110CR01:PIT019": dict(_PRES, rango_max=150),
     "S110CR01:PIT020": dict(_PRES, rango_max=150),
-    "S110CR001:DPI023": dict(_PRES, rango_max=250, respaldo=True),   # respaldo de DPI024
-    "S110CR001:DPI024": dict(_PRES, rango_max=250),
-    "S110CR001:DPI025": dict(_PRES, rango_max=250, respaldo=True),   # respaldo de DPI026
-    "S110CR001:DPI026": dict(_PRES, rango_max=250),
+    # Bombas 21-24: los valores negativos son normales
+    "S110CR001:DPI023": dict(_BOMBA, respaldo=True),   # BBA 23, respaldo de DPI024
+    "S110CR001:DPI024": dict(_BOMBA),                  # BBA 24
+    "S110CR001:DPI025": dict(_BOMBA, respaldo=True),   # BBA 21, respaldo de DPI026
+    "S110CR001:DPI026": dict(_BOMBA),                  # BBA 22
     "S110CR01:FIT019": dict(_PRES, rango_max=300),
     "S110CR01:FIT020": dict(_PRES, rango_max=300),
     "S110CR01:VIT014A": dict(_PRES, rango_min=3.8, rango_max=20.5, par="S110CR01:VIT014B", tol_par=3, detectar_picos=False),
@@ -133,6 +135,11 @@ def _defecto_por_tipo(tag: str) -> dict:
         # Ripios: digitales (funcionando / alarmas) y analógicas sin límites aún definidos
         if re.search(r"RUN|LAL|PSH|TSH", tag.upper()):
             return dict(tipo="digital")
+        if re.search(r":TORQ_", tag.upper()):
+            # Torques de Spreader, Puente y Tripper: los negativos son normales y con el equipo
+            # detenido el torque queda fijo en 0, así que no se marca señal fija
+            return dict(tipo="analogica", rango_min=-200, rango_max=200, max_cambio_min=None, tol_fija=0.05,
+                        fija_min=120, detectar_picos=False, detectar_fija=False)
         return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=120, detectar_picos=False)
     if sen in ("II", "AI"):
@@ -294,11 +301,15 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                 en_tope[0][0], en_tope[-1][0])
 
     # 1. Señal fija (con el equipo operando)
+    if lim.get("detectar_fija") is False:
+        validos_fija = []
+    else:
+        validos_fija = validos
     tol = float(lim.get("tol_fija") or 0.05)
     fija_seg = float(lim.get("fija_min") or 60) * 60
-    ancla_t, ancla_v = validos[0]
     tramos = []
-    for t, v in validos[1:] + [(ref_fin, None)]:
+    ancla_t, ancla_v = validos_fija[0] if validos_fija else (ref_fin, None)
+    for t, v in (validos_fija[1:] + [(ref_fin, None)] if validos_fija else []):
         if v is None or abs(v - ancla_v) > tol:
             fin = t
             if fin - ancla_t >= fija_seg:
@@ -309,12 +320,18 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if rmax is not None and v >= rmax - 0.005 * span:
             continue   # ya informado como saturación
         es_corr = _es_corriente(tag)
-        frac = _operando_fraccion(corriente, a, b, umbral) if (corriente and not es_corr) else None
+        # También en la corriente: los puntos en 0 (detenido) se quitaron antes, así que un valor
+        # antes y otro después de una detención parecerían una señal fija durante la detención
+        frac = _operando_fraccion(corriente, a, b, umbral) if corriente else None
         if es_corr and v <= umbral:
             continue   # corriente en 0 = equipo detenido, no es falla
-        if frac is not None and frac < 0.5:
-            continue   # equipo detenido la mayor parte del tramo: es normal que no cambie
-        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min", a, b)
+        # Solo cuenta el tiempo con el equipo operando: si estuvo detenido parte del tramo,
+        # la señal debe seguir fija al menos `fija_min` minutos con el equipo en marcha
+        op_seg = (b - a) * frac if frac is not None else (b - a)
+        if op_seg < fija_seg:
+            continue   # detenido la mayor parte del tramo: es normal que no cambie
+        extra = f" ({op_seg/60:.0f} min con el equipo operando)" if frac is not None and frac < 0.95 else ""
+        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b)
 
     # 5. Picos: cambio imposible por minuto y/o Hampel
     max_cambio = _num(lim.get("max_cambio_min"))
@@ -440,7 +457,8 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 except ValueError:
                     pass
             par = lim.get("par")
-            if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
+            propia = any(p["regla"] in REGLAS_PROPIAS for p in probs)   # su propia falla ya explica la diferencia
+            if par and not propia and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
                 p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
                                 _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),
                                 float(lim.get("tol_par") or 5))
@@ -449,5 +467,11 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
         activos = [p for p in probs if p["activo"]]
         # crit/warn: problema en la última hora; hist: hubo problemas en las 12 h pero no ahora
         estado = "crit" if any(p["nivel"] == "crit" for p in activos) else ("warn" if activos else ("hist" if probs else "ok"))
-        salida.append(dict(tag=tag, estado=estado, problemas=probs))
+        # Último valor conocido de la señal (hora de planta, igual que los problemas)
+        ultimo = None
+        for t_, v_ in reversed((fila or {}).get("puntos") or []):
+            if v_ is not None:
+                ultimo = dict(t=(datetime(1970, 1, 1) + timedelta(seconds=t_)).isoformat(), v=v_)
+                break
+        salida.append(dict(tag=tag, estado=estado, problemas=probs, subido_en=(fila or {}).get("subido_en"), ultimo=ultimo))
     return dict(generado=ahora_utc.isoformat(), senales=salida)

@@ -295,12 +295,17 @@ def fila_crudos(data: dict, archivo: str):
     hasta = pts[-1]["time"]
     desde = hasta - timedelta(hours=CRUDOS_HORAS)
     puntos = []
+    es_corr = calidad._es_corriente(tag)
     for p in pts:
         if p["time"] < desde:
             continue
         v = p.get("value")
+        if p.get("detenido") and es_corr:
+            v = 0.0   # corriente en estado DETENIDO = motor detenido (0 %), no es falla de señal
+        elif p.get("is_bad"):
+            v = None
         puntos.append([int((p["time"] - _EPOCH).total_seconds()),
-                       None if (p.get("is_bad") or v is None) else round(float(v), 3)])
+                       None if v is None else round(float(v), 3)])
     return {
         "tag": tag,
         "archivo": archivo,
@@ -420,6 +425,28 @@ async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: s
         "hasta": f_hasta.isoformat(),
         "resultados": filas,
     })
+
+
+@app.get("/api/alarmas_base")
+async def alarmas_base(desde_fecha: str, desde_hora: int = 0):
+    """Resumen horario liviano de todas las áreas desde una fecha y hora (hora local de planta),
+    para el panel general de alarmas y los avisos emergentes."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    try:
+        f0 = date.fromisoformat(desde_fecha)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fecha inválida, usa YYYY-MM-DD")
+    if f0 < datetime.utcnow().date() - timedelta(days=3):
+        raise HTTPException(status_code=400, detail="Solo para los últimos días")
+
+    def q():
+        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida") \
+            .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
+
+    filas = [r for r in _dedup_latest(_fetch_all(q))
+             if (r.get("fecha") or "") > f0.isoformat() or (r.get("hora") or 0) >= desde_hora]
+    return JSONResponse(content={"resultados": filas})
 
 
 @app.get("/api/fechas")

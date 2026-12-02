@@ -103,6 +103,7 @@
   .excel-dropdown-sep { border-top: 1px solid var(--border); margin: 4px 0; }
   .spark { height: 40px; display: flex; align-items: end; gap: 2px; margin-top: 8px; }
   .spark div { flex: 1; background: var(--primary); border-radius: 2px 2px 0 0; opacity: 0.7; }
+  #status:empty { display: none; }
   #status { padding: 8px 20px; background: #fffbeb; color: #92400e; font-size: 0.85rem; text-align: center; }
 
 .resumen-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -129,6 +130,31 @@
 .empty-filter { font-size: 0.8rem; color: var(--muted); padding: 10px 4px; text-align: center; }
 .view-banner { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
 button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+button.con-alarmas { background: #dc2626 !important; }
+button.con-problemas { background: #4f46e5 !important; }
+.card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
+.panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
+.pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.pa-area { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.pa-area h3 { margin: 2px 0 8px; }
+.pa-eq { border-top: 1px solid var(--border); padding: 6px 0; }
+.pa-eq-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; flex-wrap: wrap; }
+.pa-eq-head .pa-cnt { font-weight: normal; color: var(--muted); font-size: 0.82rem; }
+.pa-eq-head .pa-crit { background: #FFC7CE; color: #9C0006; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-eq-head .pa-warn { background: #FFEB9C; color: #9C5700; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-eq-head button { margin-left: auto; font-size: 0.75rem; padding: 3px 8px; }
+.pa-eq table.hours-table { margin-top: 6px; font-size: 0.8rem; table-layout: auto; }
+.pa-eq table.hours-table th:first-child, .pa-eq table.hours-table td:first-child { width: 1%; white-space: nowrap; padding: 4px 8px; }
+.pa-eq table.hours-table td, .pa-eq table.hours-table th { padding: 4px 6px; }
+.pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
+.pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
+.panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
+.pa-hist { background: #e2e8f0; color: #475569; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-bar button.pa-volver { background: #1e293b; color: white; border-color: #1e293b; }
+.pa-sub { font-size: 0.72rem; color: var(--muted); font-weight: normal; }
+.pa-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.85rem; }
+.pa-bar select { padding: 4px 6px; border: 1px solid #9ca3af; border-radius: 4px; font-family: inherit; }
+.pa-bar button { font-size: 0.78rem; padding: 4px 10px; background: white; color: var(--text); border: 1px solid var(--border); }
 /* ===== Tendencia estilo PI ProcessBook ===== */
 .pi-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 16px; }
 .pi-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.82rem; margin-bottom: 8px; }
@@ -147,6 +173,20 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .pi-tag:disabled { opacity: 0.45; cursor: not-allowed; }
 .pi-tag .sw { width: 14px; height: 4px; background: transparent; border: 1px solid #9ca3af; }
 .pi-tag .val { color: #374151; font-weight: 600; }
+.pi-x { background: none; border: none; color: #6b7280; font-size: 14px; line-height: 1; padding: 0 0 0 2px; cursor: pointer; }
+.pi-x:hover { color: #b91c1c; }
+.pi-sel { position: relative; display: inline-block; }
+.pi-lista { display: none; position: absolute; z-index: 50; top: 100%; left: 0; margin-top: 3px; width: 420px; max-height: 360px;
+  background: #fff; border: 1px solid #9ca3af; border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 6px; }
+.pi-lista.open { display: flex; flex-direction: column; }
+.pi-lista-buscar { width: 100%; box-sizing: border-box; padding: 4px 6px; margin-bottom: 4px; border: 1px solid #d1d5db; border-radius: 3px; font-size: 0.82rem; }
+.pi-lista-items { overflow-y: auto; }
+.pi-lista-g { font-weight: 700; font-size: 0.78rem; color: #374151; margin: 6px 2px 2px; }
+.pi-lista-i { display: flex; align-items: center; gap: 6px; padding: 2px 4px; font: 12px Tahoma, Verdana, sans-serif; cursor: pointer; border-radius: 3px; }
+.pi-lista-i:hover { background: #f3f4f6; }
+.pi-lista-i .sw { width: 14px; height: 4px; border: 1px solid #9ca3af; flex: none; }
+.pi-lista-i .d { color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-lista-i.sin-datos { opacity: 0.5; }
 .pi-note { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
 
 .hours-table.resumen-auto { width: auto; min-width: 360px; table-layout: auto; }
@@ -187,7 +227,6 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 <header>
   <div>
     <h1 id="titulo">Monitoreo Chancado Primario</h1>
-    <div class="info">Réplica del Excel · Datos horarios por turno</div>
   </div>
   <div class="controls">
     <label>Sección: <select id="area" onchange="setArea(this.value)"></select></label>
@@ -202,8 +241,10 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
     <button id="btn">Actualizar</button>
     <button id="btnFechas" type="button">Listar fechas</button>
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
+    <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
+    <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
+    <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
-  <div class="info">Último: <span id="ultimo">-</span> · Ahora: <span id="horaActual">-</span></div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
 <div class="layout">
@@ -316,8 +357,10 @@ function setView(mode) {
   viewMode = mode;
   summaryMode = mode === 'resumen';
   document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
+  document.getElementById('btnAlarmas').classList.toggle('view-active', mode === 'alarmas');
+  document.getElementById('btnSenal').classList.toggle('view-active', mode === 'senal');
   const pt = document.getElementById('piTrend');
-  if (pt) pt.style.display = mode === 'resumen' ? 'none' : '';
+  if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
   renderSensorList();
   renderCurrentView();
 }
@@ -350,6 +393,8 @@ function setMainHTML(html) {
 
 function renderCurrentView() {
   if (viewMode === 'resumen') renderResumenTurno();
+  else if (viewMode === 'alarmas') renderPanelAlarmas();
+  else if (viewMode === 'senal') renderPanelSenal();
   else renderMultiDetail();
 }
 
@@ -436,6 +481,7 @@ function setVentana(val) {
   ventanaHoras = parseInt(val);
   localStorage.setItem('ventanaHoras', ventanaHoras);
   renderSensorList();
+  cargarAlarmasGlobal();
 }
 
 
@@ -453,38 +499,51 @@ function requestNotifPermission() {
   });
 }
 
+// Avisos emergentes de alarmas nuevas en todas las áreas (vienen del panel general).
+// Al hacer clic se abre el equipo y la tabla del sensor; si llegan muchas juntas se avisa una vez
+// y el clic abre el panel de alarmas.
+function textoAlarma(s) {
+  const a = s.alarma || {};
+  const m = (s.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+  const desc = (m ? m[1] : s.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+  const uni = m && m[2] ? ' ' + m[2] : '';
+  const fmt = v => Number(v).toFixed(1).replace('.', ',');
+  const valor = a.valor != null
+    ? `${fmt(a.valor)}${uni}`
+    : '';
+  const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
+  const hora = a.horaEvento || (a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '');
+  return { desc: desc || s.short, valor, limite, hora, uni };
+}
 function checkAndNotify(alerts) {
   if (notifPermission !== 'granted') return;
-  const now = Date.now();
-  alerts.forEach(s => {
-    const key = s.tag + '-' + s.st;
-    if (!lastNotified.has(key)) {
-      // Equipo, sensor y valor: "HH · Ripios · 220-CV-001" / "Temperatura reductor 1 (TE2505_02)" / "Valor 112,3 °C (HH 110) a las 08:00"
-      const a = s.alarma || {};
-      const m = (s.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
-      const desc = (m ? m[1] : s.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
-      const uni = m ? ' ' + m[2] : '';
-      const fmt = v => Number(v).toFixed(1).replace('.', ',');
-      const valor = a.valor != null
-        ? `Valor ${fmt(a.valor)}${uni}` + (a.limite != null ? ` (${a.nivel} ${fmt(a.limite)})` : a.nivel ? ` (${a.nivel})` : '')
-          + (a.hora != null ? ` a las ${String(a.hora).padStart(2, '0')}:00` : '')
-        : '';
-      new Notification(`${a.nivel ? a.nivel + ' · ' : ''}${nombreEquipoDeTag(s.tag)}`, {
-        body: `${desc || s.short} (${s.short})\n${valor}`,
-        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>'
-      });
-      lastNotified.add(key);
-    }
+  const nuevas = alerts.filter(s => !lastNotified.has(s.tag + '-' + s.st));
+  nuevas.forEach(s => lastNotified.add(s.tag + '-' + s.st));
+  if (!nuevas.length) return;
+  const icon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>';
+  const aviso = (titulo, body, alClic) => {
+    const n = new Notification(titulo, { body, icon });
+    n.onclick = () => { window.focus(); alClic(); n.close(); };
+  };
+  if (nuevas.length > 4) {
+    aviso(`${nuevas.length} alarmas nuevas`, nuevas.slice(0, 4).map(s => `${nombreEquipoDeTag(s.tag)} · ${s.short}`).join('\n') + '\n… clic para ver el panel de alarmas',
+      () => setView('alarmas'));
+    return;
+  }
+  nuevas.forEach(s => {
+    // Equipo, sensor y valor: "HH · Ripios · 220-CV-001" / "Temperatura reductor 1 (TE2505_02)" / "Valor 112,3 °C (HH 110,0) a las 09:00"
+    const t = textoAlarma(s);
+    const valor = t.valor ? `Valor ${t.valor}` + (t.limite ? ` (${t.limite})` : '') + (t.hora ? ` a las ${t.hora}` : '') : '';
+    aviso(`${s.alarma && s.alarma.nivel ? s.alarma.nivel + ' · ' : ''}${nombreEquipoDeTag(s.tag)}`,
+      `${t.desc} (${s.short})\n${valor}\nClic para ver el sensor`, () => irASensor(s.tag));
   });
-  // Limpiar notificaciones antiguas cada cierto tiempo
-  if (lastNotified.size > 50) lastNotified.clear();
 }
 
 let showAlerts = false;
 
 /* ===== Detector de problemas de señal ===== */
 let calidadData = {};          // tag -> { estado, problemas }
-let calidadGenerado = null;
+let calidadGenerado = null, calidadError = '';
 let showCalidad = false;
 let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
@@ -500,8 +559,11 @@ async function cargarCalidad() {
     (data.senales || []).forEach(x => { out[canonTag(x.tag || '').toUpperCase()] = x; });
     calidadData = out;
     calidadGenerado = data.generado;
+    calidadError = '';
     renderSensorList();
-  } catch (e) { console.warn('Calidad de señal:', e.message); }
+  } catch (e) { calidadError = e.message; console.warn('Calidad de señal:', e.message); }
+  actualizarBotonSenal();
+  if (viewMode === 'senal') renderPanelSenal();
 }
 function calidadDe(tag) {
   const t = (tag || '').toUpperCase();
@@ -565,7 +627,8 @@ function getFieldsForTag(tag) {
   }
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
-    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+    if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['maximo_sin_partida','Máximo sin partida'], ['maximo_partida','Máximo de partida'],
+      ['minimo','Mínimo'], ['arranques','Arranques'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (sen.startsWith('TIT')) return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('VIT')) return [['promedio','Promedio'], ['maximo','Máximo']];
     if (sen.startsWith('LIT')) return [['final','Final tramo'], ['maximo','Máximo'], ['minimo','Mínimo']];
@@ -832,6 +895,7 @@ const HARNEROS = {
 //  - Vibraciones (cajas y motor): H 10 gE3, HH 30 gE3; LL 1,2 gE3 solo en secundarios
 //    (el LL se evalúa solo con el harnero andando, para no alarmar en cada detención)
 //  - Corriente motor: H 99 %
+//  - Nivel mineral: H 30 %
 Object.entries(HARNEROS).forEach(([eq, sens]) => {
   const secundario = eq.startsWith('S140');
   sens.forEach(([sen]) => {
@@ -841,6 +905,7 @@ Object.entries(HARNEROS).forEach(([eq, sens]) => {
       ? { alarma_alta: 10, alarma_alta_alta: 30, alarma_bajo_bajo: 1.2 }
       : { alarma_alta: 10, alarma_alta_alta: 30 };
     else if (sen === 'II' || sen === 'AI') UMBRALES[tag] = { alarma_alta: 99 };
+    else if (sen.startsWith('LIT')) UMBRALES[tag] = { alarma_alta: 30 };
   });
 });
 
@@ -884,10 +949,10 @@ const RIPIOS_SENSORES = [
   ["S220CV002_M2:II", "220: % de carga motor 2 correa 220-CV-002", "%", "220CV002", "corriente"],
   ["S220CV002_M1:RUN", "220: Funcionando motor 1 correa 220-CV-002", "", "220CV002", "estado"],
   ["S220CV002_M2:RUN", "220: Funcionando motor 2 correa 220-CV-002", "", "220CV002", "estado"],
-  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "mm/s", "220CV002", "vibraciones"],
   ["S220CV002_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
   ["S220CV002_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
   ["S220CV003_M1:II", "220: % de carga motor 1 correa 220-CV-003", "%", "220CV003", "corriente"],
@@ -943,10 +1008,10 @@ const RIPIOS_SENSORES = [
   ["S220CV006:TE2802_02", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
   ["S220CV006:TE2802_03", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
   ["S220CV006:TE2802_04", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:NE2819_01", "Alarma Vibración Reductor 1", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_02", "Alarma Vibración Reductor 2", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_03", "Alarma Vibración Reductor 3", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_04", "Alarma Vibración Reductor 4", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_01", "Vibración Motor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_02", "Vibración Motor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_03", "Vibración Reductor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_04", "Vibración Reductor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_01", "Alarma Vibración Motor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_02", "Alarma Vibración Motor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_03", "Alarma Vibración Reductor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
@@ -984,10 +1049,10 @@ const RIPIOS_SENSORES = [
   ["S220RC001:II", "220: % de carga motor rueda de capachos", "%", "RC001", "corriente"],
   ["S220ROT:GPSY", "220: GPS Cabina Rotopala coordenada Y", "", "RC001", "otros"],
   ["S220RC001:SE2524_V_GPS", "220: Velocidad Orugas Rotopala", "%", "RC001", "otros"],
-  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
   ["RC05_220TE2511_03", "TEMPERATURA RADIAL REDUCTOR", "", "RC001", "temperaturas"],
   ["RC05_220TE2511_04", "TEMPERATURA LADO DISCO RADIAL", "", "RC001", "temperaturas"],
   ["RC05_220TE2511_05", "TEMPERATURA LADO DISCO AXIAL", "", "RC001", "temperaturas"],
@@ -999,10 +1064,9 @@ const RIPIOS_SENSORES = [
   ["S220RC001:220TE2519_01_V", "Sist. Hidráulico - Bombas UPH 220RC001 Cilindro Direccional - Temperatura TK UPH 220RC001, trip en 60 °C", "°C", "RC001", "temperaturas"],
   ["RC05_220TE2561_01", "Temperatura Sala Electrica", "", "RC001", "temperaturas"],
   ["RC05_220TE2519_02", "Temperatura Estanque Aceite Auxiliares", "", "RC001", "temperaturas"],
-  ["RC05_220TE2501_07", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
-  ["RC05_220TE2501_08", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2502_01_V", "S220:Motor 1 Temperatura descanso lado carga_01", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2502_02_V", "S220:Motor 1 Temperatura descanso lado carga_02", "", "RC001", "temperaturas"],
+  ["RC05_220TE2501_07", "Temperatura descanso motor disco #1 RC001", "°C", "RC001", "temperaturas"],
+  ["RC05_220TE2501_08", "Temperatura descanso motor disco #2 RC001", "°C", "RC001", "temperaturas"],
+  // S220:RC05_220TE2502_01/02_V se quitaron: son réplicas de RC05_220TE2502_01/02 (bobinado motor 1 CV001)
   ["S220CV008_M1:II", "220: % de carga motor 1 correa 220-CV-008", "%", "220CV008", "corriente"],
   ["S220CV008_M1:RUN", "220: Funcionando motor 1 correa 220-CV-008", "", "220CV008", "estado"],
   ["S220CV008_M2:II", "220: % de carga motor 2 correa 220-CV-008", "%", "220CV008", "corriente"],
@@ -1033,22 +1097,22 @@ const RIPIOS_SENSORES = [
   ["S220:RC05_220TE2501_04_V", "S220:Motor 1 Temperatura Bobina_04", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2501_05_V", "S220:Motor 1 Temperatura Bobina_05", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2501_06_V", "S220:Motor 1 Temperatura Bobina_06", "", "RC001", "temperaturas"],
-  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
   ["S220CV005A:RUN", "Funcionando correa 220-CV-005A", "", "220CV005A", "estado"],
   ["S220CV005A:TE2655_01", "Temperatura Reductor M1 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
   ["S220CV005A:TE2655_02", "Temperatura Reductor M2 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
@@ -1078,7 +1142,9 @@ function agregarDiferenciales(filas) {
     filas.filter(r => (r.tag || '').toUpperCase() === m1.toUpperCase()).forEach(r1 => {
       const r2 = idx[m2.toUpperCase() + '|' + r1.fecha + '|' + r1.hora];
       if (!r2 || r1.promedio == null || r2.promedio == null) return;
-      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: Math.abs(r1.promedio - r2.promedio), final: Math.abs(r1.promedio - r2.promedio), n: Math.min(r1.n || 0, r2.n || 0) });
+      const fin = r1.final != null && r2.final != null ? Math.abs(r1.final - r2.final) : Math.abs(r1.promedio - r2.promedio);
+      const fp = [r1.fecha_proceso, r2.fecha_proceso].filter(Boolean).sort().pop();
+      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: Math.abs(r1.promedio - r2.promedio), final: fin, n: Math.min(r1.n || 0, r2.n || 0), fecha_proceso: fp });
     });
   });
   return filas;
@@ -1122,6 +1188,40 @@ UMBRALES['S220RC001:SE2524_V_GPS'] = { alarma_alta: 70 };   // velocidad orugas 
 // Torques de Spreader, Puente y Tripper: alarma en ±100 % (los negativos son normales bajo -100)
 RIPIOS_SENSORES.forEach(([tag]) => { if (/^S220[A-Z0-9]+:TORQ_/.test(tag)) UMBRALES[tag] = { alarma_alta: 100, alarma_baja: -100 }; });
 UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
+// Alarmas de las planillas «Vibraciones área 220 y 160 (alarma, trip y estado)» (02-08-2023) y
+// «Temperaturas Ripios» (07-12-2020). No reemplazan los valores que Gustavo ya entregó.
+const ALARMAS_ARCHIVO = {};
+const _arch = (tags, h, hh) => tags.forEach(t => { ALARMAS_ARCHIVO[t] = hh != null ? { alarma_alta: h, alarma_alta_alta: hh } : { alarma_alta: h }; });
+const _rango = (fmt, a, b) => Array.from({ length: b - a + 1 }, (_, i) => fmt(String(a + i).padStart(2, '0')));
+// Rotopala RC001
+_arch(_rango(n => `S220:RC05_220TE2501_${n}_V`, 1, 6), 130, 155);          // bobinas motor disco
+_arch(['RC05_220TE2501_07', 'RC05_220TE2501_08'], 90, 110);                // descansos motor disco
+// TK aceite orugas: solo el trip de 60 °C del descriptor (el 40/60 de la planilla es del TK unidad hidráulica TE2519_00)
+ALARMAS_ARCHIVO['S220RC001:220TE2519_01_V'] = { alarma_alta_alta: 60 };
+// CV001
+_arch(_rango(n => `RC05_220NE2508_${n}`, 1, 4), 5);                          // vibración motores (solo H)
+// Levantamiento rotopala PI validado: RC05_220TE2502_01..16 son del motor 1 y 2 de CV001
+_arch(['01', '02', '03', '04', '05', '06', '09', '10', '11', '12', '13', '14'].map(n => `RC05_220TE2502_${n}`), 130, 155);   // bobinados
+_arch(['07', '08', '15', '16'].map(n => `RC05_220TE2502_${n}`), 90, 110);    // descansos
+// CV002 (planilla vibraciones y reporte Ripios 16-23 agosto)
+_arch(['S220CV002:VIT_M1', 'S220CV002:VIT_M2', 'S220CV002:VIT_R2'], 6, 9);
+_arch(['S220CV002:VIT_R1'], 6, 10);
+// CV003
+_arch(['S220CV003_NE2122_01:M1', 'S220CV003_NE2122_03:M1', 'S220CV003_NE2122_04:M2'], 8, 12);
+_arch(['S220CV003_NE2122_02:M2'], 6, 8);
+_arch(_rango(n => `S220CV003_TE2101_${n}:${+n <= 6 ? 'M1' : 'M2'}`, 1, 12), 130, 155);   // bobinas motores
+// CV005
+_arch(['S220CV005_NE2622_01:M1'], 12, 16);                                   // vibración motor 1
+_arch(['S220CV005_NE2622_01:R1'], 6, 8);                                     // vibración reductor 1 (RC06_220NE2622_02)
+_arch(_rango(n => `S220CV005_TE2601_${n}:M1`, 1, 6), 130, 155);              // bobinas motor 1
+// CV006
+_arch(_rango(n => `S220CV006:NE2723_${n}`, 1, 4), 6, 8);                     // vibración motores 1-2 y reductores 1-2
+_arch(['S220CV006:NE2819_01'], 8, 12);                                       // vibración motor 3
+_arch(['S220CV006:NE2819_02'], 12, 16);                                      // vibración motor 4
+_arch(['S220CV006:NE2819_03', 'S220CV006:NE2819_04'], 6, 8);                // vibración reductores 3-4
+_arch([..._rango(n => `S220CV006:TE2702_${n}`, 1, 4), ..._rango(n => `S220CV006:TE2802_${n}`, 1, 4)], 90, 110);   // descansos motores
+_arch(_rango(n => `S220CV006:TE2811_${n}`, 1, 4), 90, 110);                  // poleas
+Object.entries(ALARMAS_ARCHIVO).forEach(([t, u]) => { if (!UMBRALES[t]) UMBRALES[t] = u; });
 UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
 
 const RIPIOS_INFO = {};
@@ -1384,6 +1484,40 @@ function getSensorInfo(tag) {
   return null;
 }
 
+// Estado de alarma de un sensor a partir de sus filas horarias.
+// Las alarmas solo cuentan en las horas con el motor del equipo funcionando (corriente sobre 5 %
+// toda la hora, filasCorr = filas de esa corriente): detenido el equipo puede estar intervenido,
+// y las cajas de los harneros se calientan justo después de parar (lubricación por chapoteo).
+// Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
+function evaluarAlarmaFilas(tag, rows, filasCorr) {
+  let evalRows = rows;
+  const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
+  if (filasCorr && !esDigital) {
+    const on = new Set(filasCorr.filter(r => r.minimo != null && r.minimo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
+    evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora));
+  }
+  // Corriente de harneros: los peaks de partida son normales, se evalúa el máximo sin partida
+  const sinPartida = corrienteHarnero(tag) === tag;
+  const maxDe = r => (sinPartida && (r.maximo_partida != null || r.maximo_sin_partida != null)) ? r.maximo_sin_partida : r.maximo;
+  const vMax = evalRows.map(maxDe).filter(v => v != null);
+  const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
+  const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
+  const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
+                      vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
+    .filter(v => v != null).map(v => ({ v, ...detalleAlarma(tag, v) }));
+  // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
+  const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
+  if (!peor) return { st: 'ok', alarma: null };
+  // La hora más reciente en que se dio ese valor
+  const recientes = r => [...r].sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')));
+  // (si el valor es un promedio de varias horas, la hora más reciente evaluada)
+  const fila = recientes(evalRows.filter(r => maxDe(r) === peor.v || r.minimo === peor.v))[0] || recientes(evalRows)[0];
+  // Hora exacta del evento cuando el valor es el máximo o mínimo de la hora
+  const ts = !fila ? null : fila.maximo === peor.v ? fila.maximo_ts : fila.minimo === peor.v ? fila.minimo_ts : null;
+  const horaMin = ts ? String(ts).replace('T', ' ').slice(11, 16) : null;
+  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, horaEvento: horaMin, fecha: fila ? fila.fecha : null } };
+}
+
 function computeSensorStats() {
   const allSensors = [];
   Object.values(STRUCTURE).forEach(cat => {
@@ -1409,41 +1543,14 @@ function computeSensorStats() {
     // sobre 5 % toda la hora): detenido el equipo puede estar intervenido, y las cajas de
     // los harneros se calientan justo después de parar (lubricación por chapoteo).
     // Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
-    let evalRows = rows;
     const corrTag = corrienteEquipo(s.tag);
-    const esDigital = !!(UMBRALES[s.tag] && UMBRALES[s.tag].activacion);
-    if (corrTag && corrTag !== s.tag && !esDigital) {
-      const horasOn = new Set(currentData
-        .filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase() && r.minimo != null && r.minimo > UMBRAL_MOTOR_ON)
-        .map(r => r.hora));
-      evalRows = rows.filter(r => horasOn.has(r.hora));
-    }
-    const vMax = evalRows.map(r => r.maximo).filter(v => v != null);
-    const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
-    const vAvg = evalRows.map(r => r.promedio).filter(v => v != null);
-    const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
-                        vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
-      .filter(v => v != null).map(v => ({ v, ...detalleAlarma(s.tag, v) }));
-    // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
-    const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
-    const st = peor ? peor.st : 'ok';
-    let alarma = null;
-    if (peor) {
-      // La hora más reciente en que se dio ese valor
-      const fila = evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v)
-        .sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')))[0];
-      alarma = { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null };
-    }
+    const filasCorr = corrTag && corrTag.toUpperCase() !== s.tag.toUpperCase()
+      ? currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase()) : null;
+    const { st, alarma } = evaluarAlarmaFilas(s.tag, rows, filasCorr);
 
     return { ...s, avg, st, alarma, hasData: true };
   });
 }
-
-function actualizarHora() {
-  document.getElementById('horaActual').textContent = new Date().toLocaleString('es-CL', {hour12:false});
-}
-setInterval(actualizarHora, 1000);
-actualizarHora();
 
 // Actualización continua de datos cada 60 segundos
 setInterval(() => {
@@ -1485,11 +1592,14 @@ function addDays(dateStr, days) {
   return d.toISOString().slice(0,10);
 }
 
+let ultimaClaveCarga = '';
 async function cargar() {
   const status = document.getElementById('status');
   const fecha = fechaInput.value;
   if (!fecha) { status.textContent = 'Selecciona una fecha.'; return; }
-  status.textContent = 'Cargando...';
+  const claveCarga = `${equipoId}|${fecha}|${turnoSelect.value}`;
+  if (!currentData.length || claveCarga !== ultimaClaveCarga) status.textContent = 'Cargando...';
+  ultimaClaveCarga = claveCarga;
   try {
     const turno = turnoSelect.value;
     let allResults = [];
@@ -1521,10 +1631,9 @@ async function cargar() {
     });
     agregarDiferenciales(allResults);
     currentData = allResults;
-    const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
-    status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
+    status.textContent = '';
     if (ultimo) {
-      document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false});
+      document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
     }
     renderSensorList();
     renderCurrentView();
@@ -1538,7 +1647,6 @@ function renderSensorList() {
   const stats = computeSensorStats();
   const alerts = stats.filter(s => s.st !== 'ok');
   const alertCount = alerts.length;
-  checkAndNotify(alerts);
 
   let html = '';
 
@@ -1786,7 +1894,7 @@ function renderMultiDetail() {
     });
 
     html += `
-      <div class="card">
+      <div class="card" id="card-${normTag(tag)}">
         <h2>${info ? info.short : tag} <span style="font-weight:normal;font-size:0.9rem;color:var(--muted);">· ${info ? info.desc : ''}</span></h2>
         <table class="hours-table">
           <thead><tr><th style="text-align:left;">Variable ${filterMenu}</th>${headers}</tr></thead>
@@ -1796,6 +1904,7 @@ function renderMultiDetail() {
   });
 
   setMainHTML(html);
+  enfocarSensorPendiente();
 }
 
 function toggleExcelFilter(e, tag) {
@@ -2227,6 +2336,33 @@ function piToggleTraza(tag) {
   }
   piGuardar(); dibujarPI();
 }
+// Lista desplegable de señales del gráfico
+let piListaAbierta = false, piListaFiltro = '';
+function piToggleLista(e) {
+  if (e) e.stopPropagation();
+  piListaAbierta = !piListaAbierta;
+  const l = document.querySelector('#piLegend .pi-lista');
+  if (l) l.classList.toggle('open', piListaAbierta);
+  if (piListaAbierta) { const b = document.querySelector('#piLegend .pi-lista-buscar'); if (b) b.focus(); }
+}
+function piFiltrarLista(txt) {
+  piListaFiltro = txt;
+  const q = normalizar(txt);
+  document.querySelectorAll('#piLegend .pi-lista-i').forEach(el => { el.style.display = !q || el.dataset.txt.includes(q) ? '' : 'none'; });
+  // Oculta los títulos de grupo sin señales visibles
+  document.querySelectorAll('#piLegend .pi-lista-g').forEach(g => {
+    let n = g.nextElementSibling, alguna = false;
+    while (n && n.classList.contains('pi-lista-i')) { if (n.style.display !== 'none') alguna = true; n = n.nextElementSibling; }
+    g.style.display = alguna ? '' : 'none';
+  });
+}
+document.addEventListener('click', () => {
+  if (!piListaAbierta) return;
+  piListaAbierta = false;
+  const l = document.querySelector('#piLegend .pi-lista');
+  if (l) l.classList.remove('open');
+});
+
 function piUsarSeleccion() {
   piTrazas = [...selectedTags].slice(0, PI_MAX_TRAZAS);
   piGuardar(); dibujarPI();
@@ -2281,16 +2417,39 @@ function dibujarPI() {
 
   // ----- Leyenda / selector de trazas -----
   const leg = document.getElementById('piLegend');
-  leg.innerHTML = senales.map(s => {
-    const on = piTrazas.includes(s.tag);
-    const sinDatos = !porTag[s.tag].length;
+  // Trazas activas como etiquetas (color, valor actual, × para quitar) y una lista desplegable
+  // con todas las señales para marcar las que se quieren ver
+  const chips = trazas.map(tr => {
+    const ult = tr.pts.filter(p => p.v != null && p.t <= piHasta).slice(-1)[0];
+    return `<span class="pi-tag on" title="${tr.s.tag} · ${tr.s.desc}">
+      <span class="sw" style="background:${tr.color};border-color:#333"></span>${tr.s.short}
+      ${ult ? `<span class="val" data-tag="${tr.s.tag}">${ult.v.toFixed(1).replace('.', ',')}</span>` : ''}
+      <button type="button" class="pi-x" title="Quitar del gráfico" onclick="piToggleTraza('${tr.s.tag}')">×</button></span>`;
+  }).join('');
+  const grupos = {};
+  senales.forEach(s => {
+    const g = (STRUCTURE[s.cat] && STRUCTURE[s.cat].label) || (s.tag === PESOMETRO_CV005 ? 'Pesómetro CV-005' : 'Otras');
+    (grupos[g] = grupos[g] || []).push(s);
+  });
+  const lista = Object.entries(grupos).map(([g, arr]) => `<div class="pi-lista-g">${g}</div>` + arr.map(s => {
+    const on = piTrazas.includes(s.tag), sinDatos = !porTag[s.tag].length && !piCrudos[s.tag.toUpperCase()];
     const tr = trazas.find(t => t.s.tag === s.tag);
-    const ult = tr && tr.pts.filter(p => p.v != null && p.t <= piHasta).slice(-1)[0];
-    return `<button type="button" class="pi-tag ${on ? 'on' : ''}" ${sinDatos && !on ? 'disabled title="Sin datos en el rango"' : `title="${s.tag} · ${s.desc}"`} onclick="piToggleTraza('${s.tag}')">
-      <span class="sw" style="${on ? `background:${tr ? tr.color : '#999'};border-color:#333` : ''}"></span>${s.short}
-      ${on && ult ? `<span class="val" data-tag="${s.tag}">${ult.v.toFixed(1).replace('.', ',')}</span>` : ''}</button>`;
-  }).join('') + ` <button class="pi-btn" onclick="piUsarSeleccion()" title="Graficar las señales marcadas en el panel izquierdo">Usar selección del panel</button>
+    return `<label class="pi-lista-i ${sinDatos ? 'sin-datos' : ''}" data-txt="${normalizar(s.short + ' ' + s.tag + ' ' + s.desc)}" title="${s.tag} · ${s.desc}${sinDatos ? ' (sin datos en el rango)' : ''}">
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="piToggleTraza('${s.tag}')">
+      <span class="sw" style="${tr ? `background:${tr.color};border-color:#333` : ''}"></span>
+      <b>${s.short}</b> <span class="d">${s.desc}</span></label>`;
+  }).join('')).join('');
+  leg.innerHTML = `<div class="pi-sel">
+      <button type="button" class="pi-btn" onclick="piToggleLista(event)">Señales (${trazas.length}/${PI_MAX_TRAZAS}) ▼</button>
+      <div class="pi-lista ${piListaAbierta ? 'open' : ''}" onclick="event.stopPropagation()">
+        <input type="search" class="pi-lista-buscar" placeholder="Buscar señal…" value="${piListaFiltro.replace(/"/g, '&quot;')}" oninput="piFiltrarLista(this.value)">
+        <div class="pi-lista-items">${lista}</div>
+      </div>
+    </div>
+    ${chips || '<span style="color:#6b7280;font-size:0.82rem;">Ninguna señal en el gráfico</span>'}
+    <button class="pi-btn" onclick="piUsarSeleccion()" title="Graficar las señales marcadas en el panel izquierdo">Usar selección del panel</button>
     <button class="pi-btn" onclick="piQuitarTodas()">Quitar todas</button>`;
+  if (piListaFiltro) piFiltrarLista(piListaFiltro);
 
   // ----- Geometría -----
   const W = 1400, H = 470, top = 24, bot = 26, left = 2, right = 2;
@@ -2495,6 +2654,309 @@ document.getElementById('fltCalidad').addEventListener('change', (e) => {
   filtroCalidad = e.target.checked; localStorage.setItem('filtroCalidad', filtroCalidad ? '1' : '0');
   renderSensorList(); renderCurrentView();
 });
+// ===== Panel general de alarmas (todas las áreas) =====
+let alarmasGlobal = [], alarmasGlobalEn = null, alarmasGlobalError = '';
+
+// Equipo de la página al que pertenece un tag
+function equipoIdDeTag(tag) {
+  const t = canonTag(tag || '').toUpperCase();
+  const rip = RIPIOS_INFO[t];
+  if (rip) return rip[3];
+  const h = t.match(/^(S14[05]SN\d+)/);
+  if (h && EQUIPOS.find(e => e.id === h[1])) return h[1];
+  if (t.startsWith('S110') || t.startsWith('C120')) return 'primario';
+  return null;
+}
+// Nombre corto y descripción de un sensor de cualquier equipo
+function infoSensorGlobal(tag) {
+  const t = canonTag(tag).toUpperCase();
+  const eqId = equipoIdDeTag(tag);
+  const eq = EQUIPOS.find(e => e.id === eqId);
+  const st = eq ? construirStructure(eq) : STRUCTURE_PRIMARIO;
+  for (const cat of Object.values(st)) {
+    const x = cat.sensors.find(y => y.tag.toUpperCase() === t);
+    if (x) return x;
+  }
+  return { tag, short: tag, desc: '' };
+}
+
+function fechaLocalStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+async function cargarAlarmasGlobal() {
+  try {
+    const desde = new Date(Date.now() - (ventanaHoras - 1) * 3600e3);
+    const res = await fetch(`/api/alarmas_base?desde_fecha=${fechaLocalStr(desde)}&desde_hora=${desde.getHours()}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    const filas = data.resultados || [];
+    filas.forEach(r => { r.tag = canonTag(r.tag); });
+    agregarDiferenciales(filas);
+    const porTag = {};
+    filas.forEach(r => { (porTag[r.tag.toUpperCase()] = porTag[r.tag.toUpperCase()] || []).push(r); });
+    const out = [];
+    Object.keys(UMBRALES).forEach(tag => {
+      const rows = porTag[tag.toUpperCase()];
+      if (!rows || !rows.length) return;
+      const corrTag = corrienteEquipo(tag);
+      const filasCorr = corrTag && corrTag.toUpperCase() !== tag.toUpperCase() ? (porTag[corrTag.toUpperCase()] || []) : null;
+      const { st, alarma } = evaluarAlarmaFilas(tag, rows, filasCorr);
+      if (st === 'ok') return;
+      const info = infoSensorGlobal(tag);
+      const eqId = equipoIdDeTag(tag);
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      const procs = rows.map(r => r.fecha_proceso).filter(Boolean).sort();
+      const actualizado = procs.length ? fechaUTC(procs[procs.length - 1]) : null;
+      const ultFila = [...rows].sort((x, y) => (x.fecha + String(x.hora).padStart(2, '0')).localeCompare(y.fecha + String(y.hora).padStart(2, '0'))).pop();
+      const actual = ultFila ? (ultFila.final != null ? ultFila.final : ultFila.promedio) : null;
+      out.push({ tag, st, alarma, actualizado, actual, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    });
+    alarmasGlobal = out;
+    alarmasGlobalEn = new Date();
+    alarmasGlobalError = '';
+    checkAndNotify(out);
+  } catch (e) {
+    alarmasGlobalError = e.message;
+  }
+  const b = document.getElementById('btnAlarmas');
+  if (b) {
+    b.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+    b.classList.toggle('con-alarmas', alarmasGlobal.some(a => a.st === 'crit'));
+  }
+  if (viewMode === 'alarmas') renderPanelAlarmas();
+}
+
+let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado (por panel)
+function paLista(panel) { return panel === 'senal' ? senalGlobal() : alarmasGlobal; }
+function paRender(panel) { if (panel === 'senal') renderPanelSenal(); else renderPanelAlarmas(); }
+function paToggleEq(panel, eqId) {
+  const k = panel + ':' + eqId; paAbiertos[k] = !paAbiertos[k];
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); paRender(panel);
+}
+function paTodos(panel, abrir) {
+  [...new Set(paLista(panel).map(a => a.eqId))].forEach(id => { paAbiertos[panel + ':' + id] = abrir; });
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); paRender(panel);
+}
+// Tag tal como aparece en la estructura del equipo actual
+function tagReal(t) {
+  const r = Object.values(STRUCTURE).flatMap(c => c.sensors).find(x => x.tag.toUpperCase() === canonTag(t).toUpperCase());
+  return r ? r.tag : t;
+}
+// Abre el equipo con todos sus sensores afectados seleccionados y graficados
+function verEquipoEnGrafico(panel, eqId) {
+  const tags = paLista(panel).filter(a => a.eqId === eqId)
+    .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1)).map(a => a.tag);
+  if (!tags.length) return;
+  if (eqId && eqId !== equipoId) setEquipo(eqId);
+  const reales = tags.map(tagReal);
+  reales.forEach(t => {
+    selectedTags.add(t);
+    const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
+    if (cat) expandedCats[cat] = true;
+  });
+  saveSelection();
+  piTrazas = reales.slice(0, PI_MAX_TRAZAS);
+  piGuardar();
+  setView('tabla');
+  const horas = panel === 'senal' ? PI_MAX_HORAS : ventanaHoras;
+  const dur = document.getElementById('piDur'); if (dur) dur.value = String(horas);
+  piRapido(Math.max(horas, 1));
+  const pt = document.getElementById('piTrend');
+  if (pt) pt.scrollIntoView({ block: 'start' });
+}
+
+// Fecha guardada en UTC (con o sin zona) a Date
+function fechaUTC(txt) {
+  if (!txt) return null;
+  let t = String(txt).replace(' ', 'T').replace(/\+00(:00)?$/, 'Z');
+  if (!/(Z|[+-]\d\d:?\d\d)$/.test(t)) t += 'Z';
+  const d = new Date(t);
+  return isNaN(d) ? null : d;
+}
+// Hora local corta; con fecha si no es de hoy
+function horaActualizado(d) {
+  if (!d || isNaN(d)) return '-';
+  const h = d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return fechaLocalStr(d) === fechaLocalStr(new Date()) ? h : `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${h}`;
+}
+
+// Estructura común: áreas lado a lado, equipos desplegables, filas que llevan al sensor
+function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
+  const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
+  const palabra = panel === 'senal' ? ['problema', 'problemas'] : ['alarma', 'alarmas'];
+  const etq = panel === 'senal' ? [['crítico', 'críticos'], ['advertencia', 'advertencias']] : [['crítica', 'críticas'], ['alerta', 'alertas']];
+  const vacio = panel === 'senal' ? '✓ Sin problemas de señal' : '✓ Sin alarmas presentes';
+  let html = `<div class="pa-areas">`;
+  AREAS.forEach(area => {
+    const deArea = lista.filter(a => a.area === area.id);
+    html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${deArea.length} ${palabra[deArea.length === 1 ? 0 : 1]}</span></h3>`;
+    if (cargado && !deArea.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">${vacio}</p>`;
+    const eqs = [...new Set(deArea.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
+    eqs.forEach(eqId => {
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      const items = deArea.filter(a => a.eqId === eqId)
+        .sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
+      const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
+      const nCrit = items.filter(a => a.st === 'crit').length, nHist = items.filter(a => a.st === 'hist').length;
+      const nWarn = items.length - nCrit - nHist;
+      const abierto = !!paAbiertos[panel + ':' + eqId];
+      const idJs = String(eqId).replace(/'/g, "\\'");
+      html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
+          <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
+          ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}${nHist ? `<span class="pa-hist">${nHist} resuelto${nHist === 1 ? '' : 's'}</span>` : ''}
+          <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
+          ${eqId ? `<button type="button" onclick="event.stopPropagation(); verEquipoEnGrafico('${panel}', '${idJs}')" title="Graficar todos los sensores afectados de este equipo">Ver en gráfico</button>` : ''}
+        </div>`;
+      if (abierto) {
+        html += `<table class="hours-table panel-alarmas ${panel}"><thead><tr>${cabecera}</tr></thead><tbody>`;
+        items.forEach(a => {
+          html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">${fila(a)}</tr>`;
+        });
+        html += `</tbody></table>`;
+      }
+      html += `</div>`;
+    });
+    html += `</div>`;
+  });
+  return html + `</div>`;
+}
+function fmtValor(v) { const n = Number(v); return n.toFixed(Math.abs(n) < 1 && n !== 0 ? 2 : 1).replace('.', ','); }
+// Color del valor actual según sus propios límites
+function colorActual(tag, v) {
+  if (v == null) return '';
+  const d = detalleAlarma(tag, v);
+  return d.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : d.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : 'font-weight:600;';
+}
+function ordenSt(st) { return st === 'crit' ? 0 : st === 'warn' ? 1 : 2; }
+function htmlBarraPanel(panel, selector, actualizado) {
+  return `<div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>${selector}
+      <button type="button" onclick="paTodos('${panel}', true)">Desplegar todos</button>
+      <button type="button" onclick="paTodos('${panel}', false)">Contraer todos</button>
+      <span style="color:var(--muted);">Actualizado a las ${actualizado}</span>
+    </div>`;
+}
+
+function renderPanelAlarmas() {
+  const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
+  const selector = `<label>Monitorear alarmas de las últimas:
+        <select onchange="setVentana(this.value)">
+          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+        </select></label>`;
+  let html = `<div class="card"><h2>Panel general de alarmas</h2>${htmlBarraPanel('alarmas', selector, fmtH(alarmasGlobalEn))}
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización.
+    Haz clic en un equipo para desplegar sus alarmas, en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
+  if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
+  const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
+    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th>`;
+  html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
+    const t = textoAlarma(a);
+    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+    return `<td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
+      <td style="text-align:left;font-weight:600;">${a.short}</td>
+      <td style="text-align:left;">${t.desc}</td>
+      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td>
+      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td><td>${t.limite}</td>`;
+  }, !!alarmasGlobalEn);
+  setMainHTML(html + `</div>`);
+}
+
+// ===== Panel de problemas de señal (todas las áreas) =====
+let ventanaSenal = parseInt(localStorage.getItem('ventanaSenal') || '1');
+function setVentanaSenal(v) {
+  ventanaSenal = parseInt(v); localStorage.setItem('ventanaSenal', ventanaSenal);
+  actualizarBotonSenal(); renderPanelSenal();
+}
+// Problemas de señal ocurridos dentro de la ventana elegida (1, 4, 8 o 12 h)
+function senalGlobal() {
+  const out = [];
+  const desde = Date.now() - ventanaSenal * 3600e3;
+  Object.values(calidadData).forEach(q => {
+    if (!q || q.estado === 'ok') return;
+    const enVentana = (q.problemas || []).filter(p => p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde);
+    if (!enVentana.length) return;
+    const activos = enVentana.filter(p => p.activo);
+    const st = !activos.length ? 'hist' : activos.some(p => p.nivel === 'crit') ? 'crit' : 'warn';
+    const tag = canonTag(q.tag);
+    const eqId = equipoIdDeTag(tag);
+    if (!eqId) return;
+    const eq = EQUIPOS.find(e => e.id === eqId);
+    const info = infoSensorGlobal(tag);
+    const actualizado = fechaUTC(q.subido_en);
+    out.push({ tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+  });
+  return out;
+}
+function actualizarBotonSenal() {
+  const b = document.getElementById('btnSenal');
+  if (!b) return;
+  const l = senalGlobal().filter(a => a.st !== 'hist');   // activos ahora
+  b.textContent = l.length ? `Problemas de señal (${l.length})` : 'Problemas de señal';
+  b.classList.toggle('con-problemas', l.length > 0);
+}
+function renderPanelSenal() {
+  const gen = calidadGenerado ? new Date(calidadGenerado) : null;
+  const selector = `<label>Monitorear problemas de las últimas:
+        <select onchange="setVentanaSenal(this.value)">
+          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaSenal === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+        </select></label>`;
+  let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', selector, horaActualizado(gen))}
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos.
+    • activo en la última hora · ◦ ocurrió antes en la ventana («Resuelto» si ya no está activo). «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
+  if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
+  const cab = `<th style="text-align:left;">Estado</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
+    <th style="text-align:left;min-width:160px;">Problema</th><th>Valor actual</th>`;
+  html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
+    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
+    const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+    const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+    const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0))
+      .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div>`).join('');
+    return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
+      <td style="text-align:left;font-weight:600;">${a.short}</td>
+      <td style="text-align:left;">${desc || a.short}</td>
+      <td style="text-align:left;white-space:normal;">${probs}</td>
+      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>`;
+  }, !!calidadGenerado);
+  setMainHTML(html + `</div>`);
+}
+
+// Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
+let enfocarTag = null;
+function irASensor(tag) {
+  const eqId = equipoIdDeTag(tag);
+  if (eqId && eqId !== equipoId) setEquipo(eqId);
+  const real = Object.values(STRUCTURE).flatMap(c => c.sensors).find(x => x.tag.toUpperCase() === canonTag(tag).toUpperCase());
+  const t = real ? real.tag : tag;
+  selectedTags.add(t);
+  saveSelection();
+  const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
+  if (cat) expandedCats[cat] = true;
+  enfocarTag = t;
+  // El gráfico se abre con el sensor afectado
+  if (!piTrazas) piTrazas = [];
+  if (!piTrazas.some(x => x && x.toUpperCase() === t.toUpperCase())) {
+    piTrazas = [t, ...piTrazas.filter(Boolean)].slice(0, PI_MAX_TRAZAS);
+    piGuardar();
+  }
+  setView('tabla');
+  dibujarPI();
+}
+function enfocarSensorPendiente() {
+  if (!enfocarTag) return;
+  const el = document.getElementById('card-' + normTag(enfocarTag));
+  if (!el) return;
+  el.scrollIntoView({ block: 'start' });
+  el.classList.add('card-enfocada');
+  setTimeout(() => el.classList.remove('card-enfocada'), 2500);
+  if (currentData.length) enfocarTag = null;   // con datos ya cargados no se vuelve a mover
+}
+
+document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
+document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
+setInterval(cargarAlarmasGlobal, 60000);
+
 initEquipos();
 depurarSeleccion();
 renderSensorList();
@@ -2502,6 +2964,7 @@ cargarCalidad();
 setInterval(cargarCalidad, 60000);
 initPiTrend();
 cargarFechas();
+cargarAlarmasGlobal();
 </script>
 </body>
 </html>
