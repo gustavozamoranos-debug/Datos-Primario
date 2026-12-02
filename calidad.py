@@ -222,8 +222,12 @@ def _defecto_por_tipo(tag: str) -> dict:
         return dict(_TEMP)
     if sen.startswith("VIT"):
         # Detenido, el sensor marca -0,1 a -0,2: no es falla
-        return dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
-                    fija_min=60, detectar_picos=False)
+        lim = dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                   fija_min=60, detectar_picos=False)
+        if _partes_harnero(tag) or "SN" in _equipo(tag):
+            # Cajas de harneros: oscilar es normal; solo cuenta como problema si supera la alarma (10 gE3)
+            lim["osc_desde"] = 10.0
+        return lim
     if sen.startswith("LIT"):
         if "CR" in _equipo(tag):
             return dict(_PCT, rango_max=None)   # nivel de chancadores: aún sin rango confirmado (se ven > 100)
@@ -436,8 +440,11 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
             if abs(vals[i] - med) > max(4 * mad, umbral_abs):
                 picos.append((validos[i][0], vals[i], med))
     # 6. Oscilación entre extremos: saltos > 40% del rango, contados por hora
+    #    (con «osc_desde», solo los saltos que llegan sobre ese valor: p. ej. vibración de harneros)
     if len(validos) > 2:
-        saltos = [t2 for (t1, v1), (t2, v2) in zip(validos, validos[1:]) if abs(v2 - v1) > 0.4 * span]
+        osc_desde = lim.get("osc_desde")
+        saltos = [t2 for (t1, v1), (t2, v2) in zip(validos, validos[1:]) if abs(v2 - v1) > 0.4 * span
+                  and (osc_desde is None or max(v1, v2) > osc_desde)]
         por_hora: Dict[int, int] = {}
         for t in saltos:
             por_hora[int(t // 3600)] = por_hora.get(int(t // 3600), 0) + 1
