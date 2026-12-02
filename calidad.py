@@ -132,6 +132,11 @@ def _defecto_por_tipo(tag: str) -> dict:
         # Ripios: digitales (funcionando / alarmas) y analógicas sin límites aún definidos
         if re.search(r"RUN|LAL|PSH|TSH", tag.upper()):
             return dict(tipo="digital")
+        if re.search(r":TORQ_", tag.upper()):
+            # Torques de Spreader, Puente y Tripper: los negativos son normales y con el equipo
+            # detenido el torque queda fijo en 0, así que no se marca señal fija
+            return dict(tipo="analogica", rango_min=-200, rango_max=200, max_cambio_min=None, tol_fija=0.05,
+                        fija_min=120, detectar_picos=False, detectar_fija=False)
         return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=120, detectar_picos=False)
     if sen in ("II", "AI"):
@@ -282,11 +287,15 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                 en_tope[0][0], en_tope[-1][0])
 
     # 1. Señal fija (con el equipo operando)
+    if lim.get("detectar_fija") is False:
+        validos_fija = []
+    else:
+        validos_fija = validos
     tol = float(lim.get("tol_fija") or 0.05)
     fija_seg = float(lim.get("fija_min") or 60) * 60
-    ancla_t, ancla_v = validos[0]
     tramos = []
-    for t, v in validos[1:] + [(ref_fin, None)]:
+    ancla_t, ancla_v = validos_fija[0] if validos_fija else (ref_fin, None)
+    for t, v in (validos_fija[1:] + [(ref_fin, None)] if validos_fija else []):
         if v is None or abs(v - ancla_v) > tol:
             fin = t
             if fin - ancla_t >= fija_seg:
