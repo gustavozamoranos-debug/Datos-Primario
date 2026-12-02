@@ -707,7 +707,7 @@ function getHourDisplay(h, now) {
 const UMBRALES = {
   "S110CR001:II": { 
     alarma_alta: 115, 
-    trip: 125 
+    alarma_alta_alta: 125 
   },
   "S110CR01:TIT028A": { 
     alarma_alta: 49, 
@@ -3392,7 +3392,7 @@ function verEquipoEnGrafico(panel, eqId) {
   piTrazas = reales.slice(0, PI_MAX_TRAZAS);
   piGuardar();
   setView('tabla');
-  const horas = panel === 'senal' ? PI_MAX_HORAS : ventanaHoras;
+  const horas = PI_MAX_HORAS;   // desde los paneles el gráfico abre siempre en 12 h
   const dur = document.getElementById('piDur'); if (dur) dur.value = String(horas);
   piRapido(Math.max(horas, 1));
   const pt = document.getElementById('piTrend');
