@@ -327,11 +327,8 @@ def crudos(tags: str = None, prefijos: str = None):
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     lista = [t.strip() for t in (tags or "").split(",") if t.strip()]
-    q = _filtro_prefijos(supabase.table("crudos_ultimo").select("tag,archivo,subido_en,desde,hasta,n,puntos"), prefijos)
-    if lista:
-        q = q.in_("tag", lista)
-    resp = q.execute()
-    return JSONResponse(content={"crudos": resp.data or []})
+    filas = _crudos_por_paginas("tag,archivo,subido_en,desde,hasta,n,puntos", prefijos, lista)
+    return JSONResponse(content={"crudos": filas})
 
 
 _calidad_cache = {"t": 0.0, "data": None}
@@ -352,8 +349,23 @@ def _limites_calidad():
     return data
 
 
+def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pagina: int = 100):
+    """Lee crudos_ultimo en páginas chicas: de una vez (~30 MB) la consulta supera el statement timeout
+    de Supabase y falla (pasaba con la calidad de señal cada minuto)."""
+    filas, inicio = [], 0
+    while True:
+        q = _filtro_prefijos(supabase.table("crudos_ultimo").select(columnas), prefijos)
+        if lista:
+            q = q.in_("tag", lista)
+        pagina = q.order("tag").range(inicio, inicio + por_pagina - 1).execute().data or []
+        filas.extend(pagina)
+        if len(pagina) < por_pagina:
+            return filas
+        inicio += por_pagina
+
+
 def _calcular_calidad():
-    filas = supabase.table("crudos_ultimo").select("tag,subido_en,puntos").execute().data or []
+    filas = _crudos_por_paginas("tag,subido_en,puntos")
     data = calidad.evaluar_todo(filas, _limites_calidad())
     _calidad_cache.update(t=time.time(), data=data)
     return data
