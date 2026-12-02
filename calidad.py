@@ -300,9 +300,13 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         frac = _operando_fraccion(corriente, a, b, umbral) if (corriente and not es_corr) else None
         if es_corr and v <= umbral:
             continue   # corriente en 0 = equipo detenido, no es falla
-        if frac is not None and frac < 0.5:
-            continue   # equipo detenido la mayor parte del tramo: es normal que no cambie
-        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min", a, b)
+        # Solo cuenta el tiempo con el equipo operando: si estuvo detenido parte del tramo,
+        # la señal debe seguir fija al menos `fija_min` minutos con el equipo en marcha
+        op_seg = (b - a) * frac if frac is not None else (b - a)
+        if op_seg < fija_seg:
+            continue   # detenido la mayor parte del tramo: es normal que no cambie
+        extra = f" ({op_seg/60:.0f} min con el equipo operando)" if frac is not None and frac < 0.95 else ""
+        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b)
 
     # 5. Picos: cambio imposible por minuto y/o Hampel
     max_cambio = _num(lim.get("max_cambio_min"))
@@ -428,7 +432,8 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 except ValueError:
                     pass
             par = lim.get("par")
-            if par and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
+            propia = any(p["regla"] in REGLAS_PROPIAS for p in probs)   # su propia falla ya explica la diferencia
+            if par and not propia and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
                 p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
                                 _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),
                                 float(lim.get("tol_par") or 5))
