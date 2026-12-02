@@ -230,7 +230,9 @@ def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
         points.append({
             "time": dt,
             "value": value,
-            "is_bad": is_bad
+            "is_bad": is_bad,
+            # Estado DETENIDO de PI (equipo parado), distinto de un Bad Input
+            "detenido": estado == "DETENIDO",
         })
     
     return {"tag": tag_name, "points": points, "file": file_path.name}
