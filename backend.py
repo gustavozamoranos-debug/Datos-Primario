@@ -165,13 +165,45 @@ def guardar_en_supabase(resultados):
     for resultado in resultados:
         _filas_resultado(resultado, ahora, filas, parciales)
 
+    # Solo se escriben las horas que cambiaron: la macro manda las 12 h completas de cada señal una vez
+    # por hora y casi todas sus horas quedan iguales (reescribirlas gastaba ancho de banda de Render).
+    filas = [f for f in filas if _escritas.get(_clave_res(f)) != _firma_res(f)]
+    parciales = [f for f in parciales if _clave_res(f) not in _escritas]
     for i in range(0, len(filas), 500):
-        _ejecutar(supabase.table("resumenes").upsert(filas[i:i + 500], on_conflict="tag,fecha,hora"))
+        lote = filas[i:i + 500]
+        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora"))
+        _recordar_res(lote)
     # Primera hora de cada archivo (incompleta): solo se inserta si esa hora aún no existe,
     # para no pisar la versión completa que dejó un archivo anterior.
     for i in range(0, len(parciales), 500):
-        _ejecutar(supabase.table("resumenes").upsert(parciales[i:i + 500], on_conflict="tag,fecha,hora",
+        lote = parciales[i:i + 500]
+        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora",
                                                      ignore_duplicates=True))
+        for f in lote:   # la fila ya existe en la base (esta u otra anterior): no se sabe su contenido
+            _escritas.setdefault(_clave_res(f), None)
+
+
+# (TAG, fecha, hora) -> firma del contenido escrito en «resumenes» (en memoria; se pierde al reiniciar,
+# y entonces la primera subida completa de cada señal vuelve a escribir sus horas una vez)
+_escritas = {}
+_NO_FIRMA = ("archivo", "fecha_proceso")
+
+
+def _clave_res(f: dict):
+    return ((f.get("tag") or "").upper(), f.get("fecha"), f.get("hora"))
+
+
+def _firma_res(f: dict) -> int:
+    return hash(json.dumps({k: v for k, v in f.items() if k not in _NO_FIRMA}, sort_keys=True, default=str))
+
+
+def _recordar_res(filas: list):
+    for f in filas:
+        _escritas[_clave_res(f)] = _firma_res(f)
+    if len(_escritas) > 200_000:   # se olvidan las horas de hace más de 3 días
+        limite = (date.today() - timedelta(days=3)).isoformat()
+        for k in [k for k in _escritas if str(k[1]) < limite]:
+            del _escritas[k]
 
 
 def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
