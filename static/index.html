@@ -850,7 +850,15 @@ const STRUCTURE_PRIMARIO = {
       { tag: 'S110CR01:TIT020', short: 'TIT020', desc: 'Temperatura aceite alta presion [°C]', params: 1, vars: 3 },
       { tag: 'S110CR01:TIT028B', short: 'TIT028B', desc: 'Temperatura aceite TK [°C]', params: 1, vars: 3 },
       { tag: 'S110CR01:TIT015A', short: 'TIT015A', desc: 'Temperatura descanso interior eje [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT015B', short: 'TIT015B', desc: 'Temperatura descanso interior eje [°C]', params: 1, vars: 3 }
+      { tag: 'S110CR01:TIT015B', short: 'TIT015B', desc: 'Temperatura descanso interior eje [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T1', short: 'CR001_T1', desc: 'Temperatura RTD motor T1 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T2', short: 'CR001_T2', desc: 'Temperatura RTD motor T2 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T3', short: 'CR001_T3', desc: 'Temperatura RTD motor T3 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T4', short: 'CR001_T4', desc: 'Temperatura RTD motor T4 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T5', short: 'CR001_T5', desc: 'Temperatura RTD motor T5 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T6', short: 'CR001_T6', desc: 'Temperatura RTD motor T6 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T7', short: 'CR001_T7', desc: 'Temperatura RTD motor T7 [°C]', params: 1, vars: 3 },
+      { tag: 'S110CR01:CR001_T8', short: 'CR001_T8', desc: 'Temperatura RTD motor T8 [°C]', params: 1, vars: 3 }
     ]
   },
   presiones: {
@@ -1502,6 +1510,29 @@ const PLANTA_SENSORES = [
   ["S145:CR01103_RUN", "Estado funcionando Vent1 CR011", "", "S145CR011", "estado"],
   ["S145CR011022:RUN", "Estado bomba lubricación 2", "", "S145CR011", "estado"],
   ["S145:CR01104_RUN", "Estado funcionando Vent2 CR011", "", "S145CR011", "estado"],
+  ["S140CR002:T1", "Temperatura devanado motor T1", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T2", "Temperatura devanado motor T2", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T3", "Temperatura devanado motor T3", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T4", "Temperatura devanado motor T4", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T5", "Temperatura devanado motor T5", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T6", "Temperatura devanado motor T6", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T7", "Temperatura devanado motor T7", "°C", "S140CR002", "temperaturas"],
+  ["S140CR002:T8", "Temperatura devanado motor T8", "°C", "S140CR002", "temperaturas"],
+  ["S140CR003:T1", "Temperatura devanado motor T1", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T2", "Temperatura devanado motor T2", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T3", "Temperatura devanado motor T3", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T4", "Temperatura devanado motor T4", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T5", "Temperatura devanado motor T5", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T6", "Temperatura devanado motor T6", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T7", "Temperatura devanado motor T7", "°C", "S140CR003", "temperaturas"],
+  ["S140CR003:T8", "Temperatura devanado motor T8", "°C", "S140CR003", "temperaturas"],
+  ["S140CR004:T2", "Temperatura devanado motor T2", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T3", "Temperatura devanado motor T3", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T4", "Temperatura devanado motor T4", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T5", "Temperatura devanado motor T5", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T6", "Temperatura devanado motor T6", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T7", "Temperatura devanado motor T7", "°C", "S140CR004", "temperaturas"],
+  ["S140CR004:T8", "Temperatura devanado motor T8", "°C", "S140CR004", "temperaturas"]
 ];
 Object.entries({ ...CHANCADORES_SEC, ...CHANCADORES_TER }).forEach(([eq, [lit]]) => {
   if (!PLANTA_SENSORES.some(r => r[3] === eq && r[4] === 'nivel'))
