@@ -295,12 +295,17 @@ def fila_crudos(data: dict, archivo: str):
     hasta = pts[-1]["time"]
     desde = hasta - timedelta(hours=CRUDOS_HORAS)
     puntos = []
+    es_corr = calidad._es_corriente(tag)
     for p in pts:
         if p["time"] < desde:
             continue
         v = p.get("value")
+        if p.get("detenido") and es_corr:
+            v = 0.0   # corriente en estado DETENIDO = motor detenido (0 %), no es falla de señal
+        elif p.get("is_bad"):
+            v = None
         puntos.append([int((p["time"] - _EPOCH).total_seconds()),
-                       None if (p.get("is_bad") or v is None) else round(float(v), 3)])
+                       None if v is None else round(float(v), 3)])
     return {
         "tag": tag,
         "archivo": archivo,
