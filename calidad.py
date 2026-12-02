@@ -136,11 +136,40 @@ def _equipo_tambor(tag: str):
 _RE_DIGITAL = re.compile(r"RUN|LAL|PSH|TSH|LSHH|HSS|XA\d|EMPTY|LHWIT|VENT\d")
 
 
+def _chancador(n: int) -> str:
+    """Clave del chancador secundario (2-4, área 140) o terciario (6-11, área 145)."""
+    return f"S14{0 if n <= 4 else 5}CR{n}"
+
+
+# Sensores de chancadores que en PI no llevan el número del chancador en el prefijo:
+#  S140:TIT107 / S145:PDIT363  -> el número del sensor indica el chancador (de a 50: 0xx CR002 ... 40x CR011)
+#  140_CH2_L1_CR00201_AI (UPH), A145CR010:EMPTY, 145CR007_PSL217A, S145GB009:RUN (blower), S145:CR01103_RUN
+_CR_POR_BLOQUE = [2, 3, 4, 6, 7, 8, 9, 10, 11]
+
+
+def _equipo_chancador_suelto(tag: str):
+    t = tag.upper()
+    m = re.match(r"^S14[05]:(?!CV|SN|CR)[A-Z]+(\d{3})", t)
+    if m and int(m.group(1)) // 50 < len(_CR_POR_BLOQUE):
+        return _chancador(_CR_POR_BLOQUE[int(m.group(1)) // 50])
+    m = (re.match(r"^14[05]_CH\d_L\d_CR0*(\d+?)01_AI$", t) or re.match(r"^A?14[05]CR(\d{3})", t)
+         or re.match(r"^S14[05]:CR0*(\d+?)0\d_RUN$", t))
+    if m:
+        return _chancador(int(m.group(1)))
+    m = re.match(r"^S14[05]GB0*(\d+)", t)
+    if m:
+        n = int(m.group(1))
+        return _chancador(n if n <= 4 else n + 1)
+    return None
+
+
 def _equipo(tag: str) -> str:
     """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el harnero normalizado."""
     ph = _partes_harnero(tag)
     if ph:
-        return ph[0]
+        m = re.match(r"^S14[05]CR(\d+)$", ph[0])
+        # S140CR010:VIT355A es del CR010 terciario (área 145): el número del chancador manda
+        return _chancador(int(m.group(1))) if m else ph[0]
     er = _equipo_ripios(tag)
     if er:
         return er
@@ -150,6 +179,9 @@ def _equipo(tag: str) -> str:
     et = _equipo_tambor(tag)
     if et:
         return et
+    ecs = _equipo_chancador_suelto(tag)
+    if ecs:
+        return ecs
     pref = tag.split(":", 1)[0].upper()
     if pref.startswith("S110CR") or pref.startswith("C120"):
         return "PRIMARIO"
@@ -458,6 +490,94 @@ def _par_con_falla_propia(par: str, por_tag: dict, tabla_limites, corriente, ref
     return any(p["regla"] in REGLAS_PROPIAS for p in probs)
 
 
+# Línea a la que pertenece cada equipo. Si el equipo no tiene corriente propia (o aún no hay datos
+# de ella), se mira la línea: con la línea detenida el equipo también lo está, y sus señales
+# (aunque estén en Bad Input) no son un problema de señal. La corriente propia en Bad Input
+# se toma como equipo detenido.
+#   130-CV-002/003/004 -> harnero y chancador secundario de las líneas 1, 2 y 3
+#   140-CV-006/007/008 -> harneros y chancadores terciarios (CV006: SN005-006 y CR006-007, ...)
+#   147-CV-013/014/015 -> tambores 150-AD-001/002/003
+LINEA_DE = {
+    "S140SN1": "130CV2", "S140CR2": "130CV2",
+    "S140SN2": "130CV3", "S140CR3": "130CV3",
+    "S140SN3": "130CV4", "S140CR4": "130CV4",
+    "S145SN5": "140CV6", "S145SN6": "140CV6", "S145CR6": "140CV6", "S145CR7": "140CV6",
+    "S145SN7": "140CV7", "S145SN8": "140CV7", "S145CR8": "140CV7", "S145CR9": "140CV7",
+    "S145SN9": "140CV8", "S145SN10": "140CV8", "S145CR10": "140CV8", "S145CR11": "140CV8",
+    "150AD001": "147CV13", "150AD002": "147CV14", "150AD003": "147CV15",
+}
+# Señales que dicen si la correa (o lo que la alimenta) está andando, en orden de preferencia:
+# corriente del motor ("corr", sobre UMBRAL_DETENIDO) o pesómetro ("wit", sobre UMBRAL_LINEA_TPH).
+# Las 130-CV-003/004 no tienen corriente en PI: se usa su pesómetro. La 140-CV-006 tampoco:
+# se usa la línea 1 que la alimenta. Las 140-CV-007/008 caen a su línea si no hay corriente.
+INDICADORES_LINEA = {
+    "130CV2": [("S130CV002:II", "corr"), ("C130CV002:WIT076", "wit")],
+    "130CV3": [("S130CV003:WIT026", "wit")],
+    "130CV4": [("S140CV004:WIT126", "wit")],
+    "140CV6": [("S130CV002:II", "corr"), ("C130CV002:WIT076", "wit")],
+    "140CV7": [("S140CV007:II", "corr"), ("S130CV003:WIT026", "wit")],
+    "140CV8": [("S140:CV008_II", "corr"), ("S140CV004:WIT126", "wit")],
+    "147CV13": [("S147CV013:II", "corr"), ("C147CV013:WIT217", "wit")],
+    "147CV14": [("S147CV014:II", "corr"), ("C147CV014:WIT267", "wit")],
+    "147CV15": [("S147:CV015_AI", "corr"), ("C147CV015:WIT317", "wit")],
+}
+UMBRAL_LINEA_TPH = 100        # t/h: bajo esto la correa va sin carga (línea detenida)
+VIGENCIA_LINEA = 20 * 60      # s: un valor de la correa vale hasta 20 min (PI registra por cambio)
+
+
+def _ultimo_valido(puntos: List[list]):
+    """f(t) -> último valor válido (no Bad Input) de los puntos hasta t, con su instante."""
+    ts, vs = [], []
+    for t, v in puntos:
+        if v is not None:
+            ts.append(t); vs.append(v)
+
+    def f(t):
+        i = bisect_right(ts, t) - 1
+        return (ts[i], vs[i]) if i >= 0 else (None, None)
+    return f
+
+
+def _linea_parada_fn(linea: str, por_tag: dict):
+    """f(t) -> True (detenida), False (andando) o None (sin información) para la línea."""
+    fuentes = []
+    for tag, tipo in INDICADORES_LINEA.get(linea, []):
+        pts = (por_tag.get(tag.upper()) or {}).get("puntos") or []
+        if pts:
+            fuentes.append((_ultimo_valido(pts), UMBRAL_DETENIDO if tipo == "corr" else UMBRAL_LINEA_TPH))
+
+    def f(t):
+        for ult, umbral in fuentes:
+            tv, v = ult(t)
+            if tv is not None and t - tv <= VIGENCIA_LINEA:
+                return v <= umbral
+        return None
+    return f
+
+
+def _corriente_efectiva(propia: List[list], linea_parada, tiempos: List[float]) -> List[list]:
+    """Corriente del equipo completada con el estado de su línea.
+
+    - Con valor propio válido: se usa tal cual (el equipo manda).
+    - Corriente propia en Bad Input: 0 (detenido). Es muy raro que el motor dé Bad Input andando.
+    - Sin corriente propia: según la línea; detenida -> 0, andando -> 100 (se evalúan sus señales).
+    """
+    if not tiempos:
+        return propia
+    raw_t = [p[0] for p in propia]
+    raw_v = [p[1] for p in propia]
+    out = []
+    for t in tiempos:
+        i = bisect_right(raw_t, t) - 1
+        if i >= 0:
+            v = raw_v[i]
+            out.append([t, 0 if v is None else v])
+            continue
+        parada = linea_parada(t)
+        out.append([t, 0 if parada else (100 if parada is False else None)])
+    return out
+
+
 def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dict]] = None,
                  ahora_utc: Optional[datetime] = None) -> dict:
     ahora_utc = ahora_utc or datetime.now(timezone.utc)
@@ -469,8 +589,28 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
         if _es_corriente(t) and _equipo(t) != "PRIMARIO":
             corrientes[_equipo(t)] = f.get("puntos") or []
 
+    # Equipos con línea: su corriente se completa con el estado de la correa que los alimenta
+    efectivas = {}
+
     def corr_de(t):
-        return corrientes.get(_equipo(t)) or []
+        eq = _equipo(t)
+        linea = LINEA_DE.get(eq)
+        if not linea:
+            propia = corrientes.get(eq) or []
+            # Corriente del motor en Bad Input = equipo detenido
+            return [[t, 0 if v is None else v] for t, v in propia]
+        if eq not in efectivas:
+            propia = corrientes.get(eq) or []
+            parada = _linea_parada_fn(linea, por_tag)
+            tiempos = set(p[0] for p in propia)
+            for tag_ind, _ in INDICADORES_LINEA.get(linea, []):
+                tiempos.update(p[0] for p in (por_tag.get(tag_ind.upper()) or {}).get("puntos") or [])
+            # también los instantes de las señales del propio equipo, para cubrir cada punto evaluado
+            for tg, f in por_tag.items():
+                if _equipo(tg) == eq:
+                    tiempos.update(p[0] for p in f.get("puntos") or [])
+            efectivas[eq] = _corriente_efectiva(propia, parada, sorted(tiempos))
+        return efectivas[eq]
 
     def umbral_de(t):
         return UMBRAL_OPERANDO if _equipo(t) == "PRIMARIO" else UMBRAL_OPERANDO_HARNERO
