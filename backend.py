@@ -415,6 +415,8 @@ _calidad_lock = threading.Lock()
 #   falso     -> «No es problema»: ese tipo de problema deja de mostrarse en esa señal
 #   real      -> confirmado como problema real (se sigue mostrando, marcado como confirmado)
 #   reactivar -> deshace un «No es problema»
+# Regla «manual»: el usuario envía un sensor desde el panel de alarmas al de problemas de señal
+# (real = enviado, falso/reactivar = retirado).
 VEREDICTOS = {"real", "falso", "reactivar"}
 _feedback_cache = {"t": 0.0, "data": None}
 
@@ -440,18 +442,26 @@ def _aplicar_feedback(data: dict) -> dict:
     fb = _feedback_vigente()
     if not fb or not data:
         return data
+    manuales = {t: f for (t, r), f in fb.items() if r == "manual" and f.get("veredicto") == "real"}
+    existentes = {(x.get("tag") or "").upper() for x in data.get("senales") or []}
+    nuevas = [{"tag": t, "estado": "ok", "ultimo": None, "problemas": []} for t in manuales if t not in existentes]
     senales = []
-    for s in data.get("senales") or []:
+    for s in list(data.get("senales") or []) + nuevas:
         tag = (s.get("tag") or "").upper()
+        if tag in manuales:
+            f = manuales[tag]
+            s = dict(s, problemas=[{"regla": "manual", "nivel": "warn", "activo": True, "confirmado": True,
+                                    "detalle": "enviado desde el panel de alarmas" + (f" ({f['detalle']})" if f.get("detalle") else ""),
+                                    "desde": None, "hasta": None}] + list(s.get("problemas") or []))
         probs, descartados = [], []
         for p in s.get("problemas") or []:
-            v = fb.get((tag, p.get("regla") or ""))
+            v = None if p.get("regla") == "manual" else fb.get((tag, p.get("regla") or ""))
             ver = v.get("veredicto") if v else None
             if ver == "falso":
                 descartados.append(p)
             else:
                 probs.append(dict(p, confirmado=True) if ver == "real" else p)
-        if descartados:
+        if descartados or tag in manuales:
             activos = [p for p in probs if p.get("activo")]
             estado = ("crit" if any(p.get("nivel") == "crit" for p in activos)
                       else "warn" if activos else "hist" if probs else "ok")
