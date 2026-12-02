@@ -579,7 +579,7 @@ let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
   fija: 'Señal fija', bad: 'Bad Input', rango: 'Fuera de rango', saturacion: 'Saturada',
   cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos',
-  manual: 'Marcado por el usuario'
+  manual: 'Enviado desde alarmas'
 };
 async function cargarCalidad() {
   try {
@@ -3580,8 +3580,9 @@ function renderPanelSenal() {
     • activo en la última hora · ◦ ocurrió antes en la ventana («Resuelto» si ya no está activo). «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
-  const cab = `<th style="text-align:left;">Estado</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th style="text-align:left;min-width:100px;">Problema</th><th>Valor actual</th><th title="👍 real · 👎 no real">¿Real?</th>`;
+  // Anchos: «Problema» se lleva la mayor parte; las columnas cortas se ajustan a su contenido
+  const cab = `<th style="text-align:left;width:1%;">Estado</th><th style="text-align:left;width:1%;">Sensor</th><th style="text-align:left;width:28%;">Descripción</th>
+    <th style="text-align:left;min-width:100px;width:72%;">Problema</th><th style="width:1%;">Valor actual</th><th style="width:1%;" title="👍 real · 👎 no real">¿Real?</th>`;
   html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);

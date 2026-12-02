@@ -451,7 +451,7 @@ def _aplicar_feedback(data: dict) -> dict:
         if tag in manuales:
             f = manuales[tag]
             s = dict(s, problemas=[{"regla": "manual", "nivel": "warn", "activo": True, "confirmado": True,
-                                    "detalle": "enviado desde el panel de alarmas" + (f" ({f['detalle']})" if f.get("detalle") else ""),
+                                    "detalle": f.get("detalle") or "marcado por el usuario",
                                     "desde": None, "hasta": None}] + list(s.get("problemas") or []))
         probs, descartados = [], []
         for p in s.get("problemas") or []:
