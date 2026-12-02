@@ -614,6 +614,17 @@ function getFieldsForTag(tag) {
     if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
     return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
   }
+  const pl = PLANTA_INFO[t];
+  if (pl) {
+    const cat = pl[4];
+    if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+    if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
+    if (cat === 'nivel') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    if (cat === 'setting') return [['inicio','Inicio'], ['final','Término'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
+  }
   if (/^S14[05]SN/.test(t)) {
     const sen = t.split(':')[1] || '';
     if (sen === 'II' || sen === 'AI') return [['promedio','Promedio'], ['maximo','Máximo'], ['maximo_sin_partida','Máximo sin partida'], ['maximo_partida','Máximo de partida'],
@@ -787,6 +798,8 @@ function nombreEquipoDeTag(tag) {
   const t = (tag || '').toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) return 'Ripios · ' + (RIPIOS_NOMBRES[rip[3]] || rip[3]);
+  const pl = PLANTA_INFO[t];
+  if (pl) return `${tipoPlanta(pl[3])} ${nombrePlanta(pl[3])}`;
   const h = t.match(/^S(14[05])SN0*(\d+)/);
   if (h) return `Harnero ${h[1] === '140' ? 'secundario' : 'terciario'} ${h[1]}-SN-${h[2].padStart(3, '0')}`;
   if (t.startsWith('S110') || t.startsWith('C120')) return 'Chancador primario';
@@ -904,6 +917,11 @@ function corrienteEquipo(tag) {
   const r = RIPIOS_INFO[t];
   if (r) {   // Ripios: la primera corriente (:II) del mismo equipo
     const c = RIPIOS_SENSORES.find(x => x[3] === r[3] && /:II$/i.test(x[0]));
+    return c ? c[0] : null;
+  }
+  const pl = PLANTA_INFO[t];
+  if (pl) {   // resto de la planta: la corriente del mismo equipo, si existe
+    const c = PLANTA_SENSORES.find(x => x[3] === pl[3] && x[4] === 'corriente');
     return c ? c[0] : null;
   }
   return corrienteHarnero(tag);
@@ -1229,22 +1247,240 @@ function sensoresRipios(eq) {
   }));
 }
 
+// ============================================================
+// Resto de la planta: chancadores secundarios y terciarios, correas de chancado y tambores
+// acidificadores. Por ahora solo las señales que ya llegan desde PI (01-12-2026); las
+// descripciones son provisorias hasta tener la lista de ListarSensores de cada display.
+// Formato: [tag, descripción, unidad, equipo, categoría]
+// ============================================================
+const CHANCADORES_SEC = { S140CR002: ['LIT002', 'ZI016'], S140CR003: ['LIT052', 'ZI066'], S140CR004: ['LIT102', 'ZI116'] };
+const CHANCADORES_TER = {
+  S145CR006: ['LIT154', 'ZI166'], S145CR007: ['LIT204', 'ZI266'], S145CR008: ['LIT254', 'ZI266'],
+  S145CR009: ['LIT304', 'ZI316'], S145CR010: ['LIT354', 'ZI366'], S145CR011: ['LIT404', 'ZI416'],
+};
+const AI_DISTINTO = ['S140CR004', 'S145CR010', 'S145CR011'];
+const PLANTA_SENSORES = [];
+Object.entries({ ...CHANCADORES_SEC, ...CHANCADORES_TER }).forEach(([eq, [lit, zi]]) => {
+  PLANTA_SENSORES.push(
+    // En PI la corriente de algunos chancadores se llama distinto (S140:CR004_AI en vez de S140CR004:AI)
+    [AI_DISTINTO.includes(eq) ? `${eq.slice(0, 4)}:${eq.slice(4)}_AI` : `${eq}:AI`, 'Corriente motor', '%', eq, 'corriente'],
+    [`${eq}:${lit}`, 'Nivel cámara / alimentación', '%', eq, 'nivel'],
+    [`${eq}:${zi}`, 'Posición / setting', '', eq, 'setting']);
+});
+PLANTA_SENSORES.push(
+  // Correas: lista de ListarSensores de Gustavo (sensores_20261201_235602.txt)
+  ["S120CV001:SIT010", "CV001 Velocidad cero de Alimentador", "%", "120CV001", "velocidad"],
+  ["S120CV001:II", "CV001 Corriente Motor", "%", "120CV001", "corriente"],
+  ["S120CV001002:II", "CV001 Corriente Motor 2", "%", "120CV001", "corriente"],
+  ["S120CV001003:II", "CV001 Corriente Motor 3", "%", "120CV001", "corriente"],
+  ["S120CV001:TITM01", "Temperatura reductor motor 1 correa CV001", "°C", "120CV001", "temperaturas"],
+  ["S120CV001:TITM02", "Temperatura reductor motor 2 correa CV001", "°C", "120CV001", "temperaturas"],
+  ["S120CV001:TITM03", "Temperatura reductor motor 3 correa CV001", "°C", "120CV001", "temperaturas"],
+  ["S120CV001:WIT014", "CV001 WIT014 Pesometro Mineral Grueso", "t/h", "120CV001", "flujo"],
+  ["S120FE001:SIT040", "FE001 Velocidad cero de Alimentador", "%", "120CV001", "velocidad"],
+  ["S160CV019:TE1101_01", "Temperatura 1 Fase A M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_02", "Temperatura 2 Fase A M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_03", "Temperatura 1 Fase B M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_04", "Temperatura 2 Fase B M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_05", "Temperatura 1 Fase C M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_06", "Temperatura 2 Fase C M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_07", "Temperatura 1 Fase A M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_08", "Temperatura 2 Fase A M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_09", "Temperatura 1 Fase B M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_10", "Temperatura 2 Fase B M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_11", "Temperatura 1 Fase C M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1101_12", "Temperatura 2 Fase C M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1121_01", "Temperatura Polea M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1121_02", "Temperatura Polea M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["C130CV002:WIT076", "Tonelaje acumulado", "", "130CV002", "otros"],
+  ["S130CV002:II", "CV002 corriente motor", "%", "130CV002", "corriente"],
+  ["C130CV002:RUN", "130CV002 Funcionando, Detenido Correa", "", "130CV002", "estado"],
+  ["S130CV002:SIT071", "CV002 Velocidad Correa", "%", "130CV002", "velocidad"],
+  ["S130CV002:CV002_ST", "CV002 Velocidad Motor", "%", "130CV002", "velocidad"],
+  ["A130CV002:LHWIT", "Nivel Alto de Tonelaje", "", "130CV002", "estado"],
+  ["C150APIL:WIT", "TONELAJE APILADOR", "ton/h", "150CV017", "flujo"],
+  ["S150CV017:II", "CV017 corriente motor Correa", "%", "150CV017", "corriente"],
+  ["S150CV017:LSHH036", "CV017 ATOLLO", "", "150CV017", "estado"],
+  ["S150CV017:XA035", "CV017 Corte correa", "", "150CV017", "estado"],
+  ["S150CV017:SIT032", "CV017 Velocidad cero correa", "%", "150CV017", "velocidad"],
+  ["S150CV017:SIT162", "CV017 Velocidad Correa", "%", "150CV017", "velocidad"],
+  ["S150CV018:II", "CV018 corriente motor", "%", "150CV018", "corriente"],
+  ["S150CV018:LSHH166", "CV018 ATOLLO", "", "150CV018", "estado"],
+  ["S150CV018:SIT162", "CV018 Velocidad cero correa", "%", "150CV018", "velocidad"],
+  ["S160CV019_M1:II", "% de carga correa CV-019 Motor 1", "%", "160CV019", "corriente"],
+  ["S160CV019_M2:II", "% de carga correa CV-019 Motor 2", "%", "160CV019", "corriente"],
+  ["S160CV019:TE1102_01", "Temperatura Descanso 1 M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1102_02", "Temperatura Descanso 2 M1 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1102_03", "Temperatura Descanso 1 M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1102_04", "Temperatura Descanso 2 M2 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1105_01", "Temperaturas de Reductor M1 de correa 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:TE1105_02", "Temperaturas de Reductor M2 de correa 160-CV-019", "°C", "160CV019", "temperaturas"],
+  ["S160CV019:NE1122_01", "Vibración M1 160-CV-019", "mm/s", "160CV019", "vibraciones"],
+  ["S160CV019:NE1122_02", "Vibración M2 160-CV-019", "mm/s", "160CV019", "vibraciones"],
+  ["S160CV019:NE1122_03", "Vibración Reductor M1 160-CV-019", "mm/s", "160CV019", "vibraciones"],
+  ["S160CV019:NE1122_04", "Vibración Reductor M2 160-CV-019", "mm/s", "160CV019", "vibraciones"],
+  ["S160CV019:TENSION", "Valor tensión de la correa 160-CV-019", "", "160CV019", "otros"],
+  ["S160CV019:WE1116_01", "Fuerza Cable Tensor Izquierdo 160-CV-019", "kN", "160CV019", "otros"],
+  ["S160CV019:WE1116_02", "Fuerza Cable Tensor Derecho 160-CV-019", "kN", "160CV019", "otros"],
+  ["S160CV020_M1:II", "% de carga correa CV-020 Motor 1", "%", "160CV020", "corriente"],
+  ["S160CV020_M2:II", "% de carga correa CV-020 Motor 2", "%", "160CV020", "corriente"],
+  ["S160CV020_RED1:TE", "Temperaturas de Reductor M1 de correa 160-CV-020", "°C", "160CV020", "temperaturas"],
+  ["S160CV020_RED2:TE", "Temperaturas de Reductor M2 de correa 160-CV-020", "°C", "160CV020", "temperaturas"],
+  ["S160CV020_NE1326_01:M1", "Vibracion M1 CV020", "mm/s", "160CV020", "vibraciones"],
+  ["S160CV020_NE1326_02:M2", "Vibracion M2 CV020", "mm/s", "160CV020", "vibraciones"],
+  ["S160CV020_NE1326_03:R1", "Vibracion Reductor M1 CV020", "mm/s", "160CV020", "vibraciones"],
+  ["S160CV020_NE1326_04:R2", "Vibracion Reductor M2 CV020", "mm/s", "160CV020", "vibraciones"],
+  ["A160CV020:EMPTY", "Correa Funcionando en vacío", "", "160CV020", "estado"],
+  ["S160CV021_M1:II", "% de carga correa CV-021 Motor 1", "%", "160CV021", "corriente"],
+  ["S160CV021_M2:II", "% de carga correa CV-021 Motor 2", "%", "160CV021", "corriente"],
+  ["S160CV021:TE1403_01", "Temperaturas de Reductor M1 de correa 160-CV-021", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1403_02", "Temperaturas de Reductor M2 de correa 160-CV-021", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_01", "Temperatura Bobina 1 Correa CV021 M1", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_02", "Temperatura Bobina 2 Correa CV021 M1", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_03", "Temperatura Bobina 3 Correa CV021 M1", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_04", "Temperatura Bobina 1 Correa CV021 M2", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_05", "Temperatura Bobina 2 Correa CV021 M2", "°C", "160CV021", "temperaturas"],
+  ["S160CV021:TE1401_06", "Temperatura Bobina 3 Correa CV021 M2", "°C", "160CV021", "temperaturas"],
+  ["A160CV021:EMPTY", "Correa Funcionando en vacío", "", "160CV021", "estado"],
+  ["S160SE1405_00_V", "Sensor de Velocidad CV021 Principal", "%", "160CV021", "velocidad"],
+  ["S160TB02:Boguie1", "Corriente en % del Boggie 1", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie2", "Corriente en % del Boggie 2", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie3", "Corriente en % del Boggie 3", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie4", "Corriente en % del Boggie 4", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie5", "Corriente en % del Boggie 5", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie6", "Corriente en % del Boggie 6", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie7", "Corriente en % del Boggie 7", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie8", "Corriente en % del Boggie 8", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie9", "Corriente en % del Boggie 9", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie10", "Corriente en % del Boggie 10", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie11", "Corriente en % del Boggie 11", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie12", "Corriente en % del Boggie 12", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie13", "Corriente en % del Boggie 13", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie14", "Corriente en % del Boggie 14", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie15", "Corriente en % del Boggie 15", "%", "160TB02", "corriente"],
+  ["S160TB02:Boguie16", "Corriente en % del Boggie 16", "%", "160TB02", "corriente"],
+  ["C147CV015:WIT317", "Tonelaje acumulado", "", "147CV015", "otros"],
+  ["S147:CV015_AI", "CORRIENTE MOTOR CV015", "%", "147CV015", "corriente"],
+  ["A147CV015:LHWIT", "Nivel Alto de Tonelaje", "", "147CV015", "estado"],
+  ["S145CV022:II", "CV022 corriente motor Correa", "%", "145CV022", "corriente"],
+  ["S145CV022:HSS503A", "CV022 Pull cord A", "", "145CV022", "estado"],
+  ["S145CV022:HSS503B", "CV022 Pull cord B", "", "145CV022", "estado"],
+  ["S145CV022:HSS503C", "CV022 Pull cord C", "", "145CV022", "estado"],
+  ["S145CV022:HSS503D", "CV022 Pull cord D", "", "145CV022", "estado"],
+  ["S145CV022:LSHH506", "CV022 ATOLLO", "", "145CV022", "estado"],
+  ["S145CV022:SIT501", "CV022 Velocidad cero correa", "%", "145CV022", "velocidad"],
+  ["C140CH_SEC:L123_WIT", "Tonelaje de L1 - L2 y L3 validado", "", "145CV022", "flujo"],
+  ["S140:CV008_II", "CORRIENTE MOTOR CV008", "%", "140CV008", "corriente"],
+  ["S140CV008:SIT145", "CV008 Velocidad cero de Alimentador", "%", "140CV008", "velocidad"],
+  ["S140CV004:WIT126", "CV004 Pesometro", "t/h", "140CV008", "flujo"],
+  ["S140CV007:II", "CV007 corriente motor", "%", "140CV007", "corriente"],
+  ["S140CV007:SIT095", "CV007 Velocidad cero de Alimentador", "%", "140CV007", "velocidad"],
+  ["S130CV003:WIT026", "CV003 Pesometro Mineral", "t/h", "140CV007", "flujo"],
+  ["S145CV011:II", "CV011 corriente motor", "%", "145CV011", "corriente"],
+  ["S145CV011:WIT490", "CV011 WIT490 Pesometro Mineral", "t/h", "145CV011", "flujo"],
+  ["S147CV023:II", "CV023 corriente motor Correa", "%", "147CV023", "corriente"],
+  ["S147CV023:RUN", "CV023 Funcionando, Detenido Correa", "", "147CV023", "estado"],
+  ["S147CV023:SIT001", "CV023 SIT001 Velocidad Correa", "%", "147CV023", "velocidad"],
+  ["S147CV023:C1", "Corriente Carro CV023", "Amp", "147CV023", "corriente"],
+  ["S147CV023POS_A:RUN", "CV023 Posicion A del carro en CV023", "", "147CV023", "estado"],
+  ["S147CV023POS_B:RUN", "CV023 Posicion B del carro en CV023", "", "147CV023", "estado"],
+  ["S147CV023POS_C:RUN", "CV023 Posicion C del carro en CV023", "", "147CV023", "estado"],
+  ["C147CV014:WIT267", "Tonelaje acumulado", "", "147CV014", "otros"],
+  ["S147CV014:II", "CV014 corriente motor Correa", "%", "147CV014", "corriente"],
+  ["A147CV014:LHWIT", "Nivel Alto de Tonelaje", "", "147CV014", "estado"],
+  ["C147CV013:WIT217", "Tonelaje acumulado", "", "147CV013", "otros"],
+  ["S147CV013:II", "CV013 corriente motor Correa", "%", "147CV013", "corriente"],
+  ["A147CV013:LHWIT", "Nivel Alto de Tonelaje", "", "147CV013", "estado"],
+  ["S145CV01201:II", "CV012 corriente motor 1 Correa", "%", "145CV012", "corriente"],
+  ["S145CV01202:II", "CV012 corriente motor 2 Correa", "%", "145CV012", "corriente"],
+  ["S145CV01203:II", "CV012 corriente motor 3 Correa", "%", "145CV012", "corriente"],
+  ["A145CV012:EMPTY", "Correa Funcionando en vacío", "", "145CV012", "estado"],
+  ["C145CV010:WIT480", "Tonelaje acumulado", "", "145CV010", "otros"],
+  ["S145CV010:II", "CV010 corriente motor", "%", "145CV010", "corriente"],
+  ["S145CV010:II_PRO", "CV010 Corriente Promedio motor", "%", "145CV010", "corriente"],
+  ["S145CV010:M2_II", "Corriente M2 145CV010", "%", "145CV010", "corriente"],
+  ['S147CV013:WIT217', 'Pesómetro correa 147-CV-013', 't/h', '147CV013', 'flujo'],
+  ['S147CV014:WIT267', 'Pesómetro correa 147-CV-014', 't/h', '147CV014', 'flujo'],
+  ['S147CV015:WIT317', 'Pesómetro correa 147-CV-015', 't/h', '147CV015', 'flujo'],
+  ['C150AD001:FIC002', 'Caudal FIC002 tambor 150-AD-001', '', '150AD001', 'flujo'],
+  ['C150AD001:FIC004', 'Caudal FIC004 tambor 150-AD-001', '', '150AD001', 'flujo'],
+  ['C150AD002:FIC052', 'Caudal FIC052 tambor 150-AD-002', '', '150AD002', 'flujo'],
+  ['C150AD002:FIC054', 'Caudal FIC054 tambor 150-AD-002', '', '150AD002', 'flujo'],
+  ['C150AD003:FIC102', 'Caudal FIC102 tambor 150-AD-003', '', '150AD003', 'flujo'],
+  ['C150AD003:FIC104', 'Caudal FIC104 tambor 150-AD-003', '', '150AD003', 'flujo'],
+);
+const PLANTA_INFO = {};
+PLANTA_SENSORES.forEach(r => { PLANTA_INFO[r[0].toUpperCase()] = r; });
+// "S140CR002" -> "140-CR-002", "120CV001" -> "120-CV-001"
+function nombrePlanta(eq) { return eq.replace(/^S/, '').replace(/^(\d+)([A-Z]+)(\d+)$/, '$1-$2-$3'); }
+function tipoPlanta(eq) { return /TB\d+$/.test(eq) ? 'Tripper' : PLANTA_GRUPO_DE[eq].tipo; }
+const PLANTA_GRUPOS = {
+  chancSec: { label: 'Chancadores secundarios', eqs: Object.keys(CHANCADORES_SEC), tipo: 'Chancador secundario' },
+  chancTer: { label: 'Chancadores terciarios', eqs: Object.keys(CHANCADORES_TER), tipo: 'Chancador terciario' },
+  correasChanc: { label: 'Correas', tipo: 'Correa',
+    eqs: ['120CV001', '130CV002', '140CV007', '140CV008', '145CV010', '145CV011', '145CV012', '145CV022', '147CV013', '147CV014', '147CV015',
+          '147CV023', '150CV017', '150CV018', '160CV019', '160CV020', '160CV021', '160TB02'] },
+  tambores: { label: 'Tambores acidificadores', eqs: ['150AD001', '150AD002', '150AD003'], tipo: 'Tambor acidificador' },
+};
+// Prefijos para pedir al servidor solo los tags de estos equipos: el tag completo, con ':' y otros
+// separadores como '_' (en la búsqueda '_' calza con cualquier carácter: "S140_CV008" -> "S140:CV008_II")
+// Sensores que también se muestran en otros equipos: las correas 160 comparten el pesómetro del
+// apilador C150APIL:WIT (Gustavo, 02-12-2026)
+const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021'] };
+function esDeEquipo(r, eq, conCompartidos = true) {
+  return r[3] === eq || (conCompartidos && (PLANTA_COMPARTIDOS[r[0]] || []).includes(eq));
+}
+function prefijosPlanta(eqs) {
+  return [...new Set(PLANTA_SENSORES.filter(r => eqs.some(eq => esDeEquipo(r, eq))).map(r => r[0].replace(/[^A-Za-z0-9_]/g, '_')))].join(',');
+}
+Object.values(PLANTA_GRUPOS).forEach(g => { g.prefijos = prefijosPlanta(g.eqs); });
+const PLANTA_GRUPO_DE = {};
+Object.values(PLANTA_GRUPOS).forEach(g => g.eqs.forEach(eq => { PLANTA_GRUPO_DE[eq] = g; }));
+const CAT_PLANTA = {
+  corriente: { label: 'Corriente', color: '#f97316' },
+  temperaturas: { label: 'Temperaturas', color: '#ef4444' },
+  vibraciones: { label: 'Vibraciones', color: '#8b5cf6' },
+  presiones: { label: 'Presiones', color: '#14b8a6' },
+  nivel: { label: 'Nivel', color: '#3b82f6' },
+  setting: { label: 'Setting / posición', color: '#eab308' },
+  velocidad: { label: 'Velocidad', color: '#06b6d4' },
+  flujo: { label: 'Flujo / tonelaje', color: '#22c55e' },
+  estado: { label: 'Estado (funcionando / alarmas)', color: '#64748b' },
+  otros: { label: 'Otros', color: '#0ea5e9' },
+};
+function sensoresPlanta(eq, conEquipo) {
+  // En la vista de grupo (conEquipo) el sensor compartido va solo en su equipo, para no repetirlo
+  return PLANTA_SENSORES.filter(r => esDeEquipo(r, eq, !conEquipo)).map(([tag, desc, uni, , cat]) => ({
+    tag, short: (conEquipo ? nombrePlanta(eq) + ' ' : '') + (tag.split(':')[1] || tag),
+    desc: desc + (uni ? ` [${uni}]` : ''), params: 1, vars: 3, cat
+  }));
+}
+
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
-  { id: 'secundarios', label: 'Secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
+  { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
   ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140', harnero: e })),
-  { id: 'terciarios', label: 'Terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
+  { id: 'terciarios', label: 'Harneros terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
   ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145', harnero: e })),
   { id: 'RC001', area: 'ripios', label: RIPIOS_NOMBRES.RC001, titulo: 'Ripios · Rotopala RC001', prefijos: PREF_RIPIOS, ripios: 'RC001' },
   { id: 'correas', area: 'ripios', label: 'Correas (todas)', titulo: 'Ripios · Correas', prefijos: PREF_RIPIOS, grupoRipios: RIPIOS_CORREAS },
   ...RIPIOS_CORREAS.map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · Correa ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
   ...['ME001', 'ME002', 'TB001'].map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
+  ...Object.entries(PLANTA_GRUPOS).flatMap(([gid, g]) => [
+    { id: gid, area: gid === 'tambores' ? 'tambores' : 'chancado', label: `${g.label} (${gid === 'correasChanc' ? 'todas' : 'todos'})`, titulo: g.label, prefijos: g.prefijos, grupoPlanta: g.eqs },
+    ...g.eqs.map(e => ({ id: e, area: gid === 'tambores' ? 'tambores' : 'chancado', label: (/TB\d+$/.test(e) ? 'Tripper ' : '') + nombrePlanta(e), titulo: `${tipoPlanta(e)} ${nombrePlanta(e)}`, prefijos: prefijosPlanta([e]), planta: e })),
+  ]),
 ];
 EQUIPOS.forEach(e => { if (!e.area) e.area = 'chancado'; });
 // Secciones del selector y sus subcategorías
 const AREAS = [
-  { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']], ['Secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
-    ['Terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']]] },
+  { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']],
+    ['Chancadores secundarios', ['chancSec', ...PLANTA_GRUPOS.chancSec.eqs]],
+    ['Chancadores terciarios', ['chancTer', ...PLANTA_GRUPOS.chancTer.eqs]],
+    ['Harneros secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
+    ['Harneros terciarios', ['terciarios', 'S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']],
+    ['Correas', ['correasChanc', ...PLANTA_GRUPOS.correasChanc.eqs]]] },
+  { id: 'tambores', label: 'Tambores acidificadores', grupos: [['', ['tambores', ...PLANTA_GRUPOS.tambores.eqs]]] },
   { id: 'ripios', label: 'Ripios', grupos: [['', ['RC001']], ['Correas', ['correas', ...RIPIOS_CORREAS]], ['Otros equipos', ['ME001', 'ME002', 'TB001']]] },
 ];
 let equipoId = localStorage.getItem('equipo') || 'primario';
@@ -1264,6 +1500,19 @@ function sensoresHarnero(eq, conEquipo) {
   }));
 }
 function construirStructure(eqDef) {
+  if (eqDef.planta) {
+    const sens = sensoresPlanta(eqDef.planta, false), out = {};
+    Object.entries(CAT_PLANTA).forEach(([id, c]) => {
+      const lista = sens.filter(x => x.cat === id);
+      if (lista.length) out[id] = { label: c.label, color: c.color, sensors: lista };
+    });
+    return out;
+  }
+  if (eqDef.grupoPlanta) {
+    const out = {};
+    eqDef.grupoPlanta.forEach(eq => { out[eq] = { label: nombrePlanta(eq), color: '#0ea5e9', sensors: sensoresPlanta(eq, true) }; });
+    return out;
+  }
   if (eqDef.ripios) {
     const sens = sensoresRipios(eqDef.ripios), out = {};
     Object.entries(CAT_RIPIOS).forEach(([id, c]) => {
@@ -1303,6 +1552,7 @@ const TAG_CANON = {};
 [STRUCTURE_PRIMARIO, ...Object.keys(HARNEROS).map(eq => ({ x: { sensors: sensoresHarnero(eq, false) } }))]
   .forEach(st => Object.values(st).forEach(c => c.sensors.forEach(x => { TAG_CANON[normTag(x.tag)] = x.tag; })));
 RIPIOS_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
+PLANTA_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
 function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
@@ -2376,7 +2626,7 @@ function dibujarPI() {
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia" font-family="Tahoma, Verdana, sans-serif">`;
   svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#808080"/>`;
-  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
+  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().planta ? nombrePlanta(equipoActual().planta) : equipoActual().grupoPlanta ? equipoActual().titulo : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos

@@ -70,7 +70,8 @@ def _num(x):
 UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
 
 
-_RE_HARNERO = re.compile(r"^(S14[05]SN)(\d+)(.*)$")
+# Harneros (SN) y chancadores secundarios / terciarios (CR) de las áreas 140 y 145
+_RE_HARNERO = re.compile(r"^(S14[05](?:SN|CR))(\d+)(.*)$")
 
 
 def _partes_harnero(tag: str):
@@ -109,6 +110,18 @@ def _equipo_ripios(tag: str):
     return "RC001"
 
 
+# Correas y tripper de las áreas 120 a 160 (S145CV01201:II, S140:CV008_II, A160CV020:EMPTY, S160TB02:Boguie1)
+_RE_CORREA_PLANTA = re.compile(r"^[SCA](1[2-6]\d)(CV|TB)(\d{2,3})")
+
+
+def _equipo_correa(tag: str):
+    m = _RE_CORREA_PLANTA.match(re.sub(r"[^A-Z0-9]", "", tag.upper()))
+    return f"{m.group(1)}{m.group(2)}{int(m.group(3))}" if m else None
+
+
+_RE_DIGITAL = re.compile(r"RUN|LAL|PSH|TSH|LSHH|HSS|XA\d|EMPTY|LHWIT")
+
+
 def _equipo(tag: str) -> str:
     """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el harnero normalizado."""
     ph = _partes_harnero(tag)
@@ -117,6 +130,9 @@ def _equipo(tag: str) -> str:
     er = _equipo_ripios(tag)
     if er:
         return er
+    ec = _equipo_correa(tag)
+    if ec:
+        return ec
     pref = tag.split(":", 1)[0].upper()
     if pref.startswith("S110CR") or pref.startswith("C120"):
         return "PRIMARIO"
@@ -124,7 +140,11 @@ def _equipo(tag: str) -> str:
 
 
 def _es_corriente(tag: str) -> bool:
-    return tag.upper() == TAG_CORRIENTE or (_equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI"))
+    if tag.upper() == TAG_CORRIENTE:
+        return True
+    if _equipo_correa(tag):   # correas: II, CV008_II, M2_II o la corriente de cada boguie del tripper
+        return bool(re.search(r"(^|_)(II|AI)$|^BOGUIE", _sensor(tag)))
+    return _equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI")
 
 
 def _defecto_por_tipo(tag: str) -> dict:
@@ -141,7 +161,9 @@ def _defecto_por_tipo(tag: str) -> dict:
                         fija_min=120, detectar_picos=False, detectar_fija=False)
         return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=120, detectar_picos=False)
-    if sen in ("II", "AI"):
+    if _RE_DIGITAL.search(tag.upper()):
+        return dict(tipo="digital")   # funcionando, atollo, pull cord, corte, en vacío, nivel alto
+    if sen in ("II", "AI") or (_equipo_correa(tag) and _es_corriente(tag)):
         return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=30, detectar_picos=False)
     if sen.startswith("TIT"):
@@ -151,7 +173,18 @@ def _defecto_por_tipo(tag: str) -> dict:
         return dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=60, detectar_picos=False)
     if sen.startswith("LIT"):
+        if "CR" in _equipo(tag):
+            return dict(_PCT, rango_max=None)   # nivel de chancadores: aún sin rango confirmado (se ven > 100)
         return dict(_PCT)
+    if sen.startswith("ZI"):
+        # Setting / posición de chancadores: puede quedar fijo muchas horas (como el ZIT011 del primario)
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=720, detectar_picos=False)
+    if "WIT" in sen or sen.startswith("FIC"):
+        # Pesómetros, tonelajes y caudales: con el equipo detenido quedan fijos (en 0 o en el último
+        # valor) y el acumulado no cambia: no se evalúa la señal fija.
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=120, detectar_picos=False, detectar_fija=False)
     return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                 fija_min=60, detectar_picos=True)
 
