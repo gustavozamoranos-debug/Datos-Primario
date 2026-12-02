@@ -308,7 +308,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if rmax is not None and v >= rmax - 0.005 * span:
             continue   # ya informado como saturación
         es_corr = _es_corriente(tag)
-        frac = _operando_fraccion(corriente, a, b, umbral) if (corriente and not es_corr) else None
+        # También en la corriente: los puntos en 0 (detenido) se quitaron antes, así que un valor
+        # antes y otro después de una detención parecerían una señal fija durante la detención
+        frac = _operando_fraccion(corriente, a, b, umbral) if corriente else None
         if es_corr and v <= umbral:
             continue   # corriente en 0 = equipo detenido, no es falla
         if lim.get("fija_cero_normal") and abs(v) <= 0.5:
