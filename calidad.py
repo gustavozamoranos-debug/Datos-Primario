@@ -185,7 +185,8 @@ def _defecto_por_tipo(tag: str) -> dict:
     if sen in ("II", "AI") or ((_equipo_correa(tag) or _equipo_tambor(tag)) and _es_corriente(tag)):
         return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=30, detectar_picos=False)
-    if sen.startswith("TIT"):
+    if sen.startswith("TIT") or re.fullmatch(r"(?:CR001_)?T\d", sen):
+        # TIT y temperaturas de devanado de motores de chancadores (T1..T8, CR001_T1..T8)
         return dict(_TEMP)
     if sen.startswith("VIT"):
         # Detenido, el sensor marca -0,1 a -0,2: no es falla
