@@ -510,7 +510,7 @@ function textoAlarma(s) {
     ? `${fmt(a.valor)}${uni}`
     : '';
   const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
-  const hora = a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '';
+  const hora = a.horaEvento || (a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '');
   return { desc: desc || s.short, valor, limite, hora, uni };
 }
 function checkAndNotify(alerts) {
@@ -1370,7 +1370,10 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
   const recientes = r => [...r].sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')));
   // (si el valor es un promedio de varias horas, la hora más reciente evaluada)
   const fila = recientes(evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v))[0] || recientes(evalRows)[0];
-  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, fecha: fila ? fila.fecha : null } };
+  // Hora exacta del evento cuando el valor es el máximo o mínimo de la hora
+  const ts = !fila ? null : fila.maximo === peor.v ? fila.maximo_ts : fila.minimo === peor.v ? fila.minimo_ts : null;
+  const horaMin = ts ? String(ts).replace('T', ' ').slice(11, 16) : null;
+  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, horaEvento: horaMin, fecha: fila ? fila.fecha : null } };
 }
 
 function computeSensorStats() {
