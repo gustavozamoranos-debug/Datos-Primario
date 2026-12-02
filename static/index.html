@@ -1043,10 +1043,9 @@ const RIPIOS_SENSORES = [
   ["S220RC001:220TE2519_01_V", "Sist. Hidráulico - Bombas UPH 220RC001 Cilindro Direccional - Temperatura TK UPH 220RC001, trip en 60 °C", "°C", "RC001", "temperaturas"],
   ["RC05_220TE2561_01", "Temperatura Sala Electrica", "", "RC001", "temperaturas"],
   ["RC05_220TE2519_02", "Temperatura Estanque Aceite Auxiliares", "", "RC001", "temperaturas"],
-  ["RC05_220TE2501_07", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
-  ["RC05_220TE2501_08", "Temperatura Descanso RC001", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2502_01_V", "S220:Motor 1 Temperatura descanso lado carga_01", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2502_02_V", "S220:Motor 1 Temperatura descanso lado carga_02", "", "RC001", "temperaturas"],
+  ["RC05_220TE2501_07", "Temperatura descanso motor disco #1 RC001", "°C", "RC001", "temperaturas"],
+  ["RC05_220TE2501_08", "Temperatura descanso motor disco #2 RC001", "°C", "RC001", "temperaturas"],
+  // S220:RC05_220TE2502_01/02_V se quitaron: son réplicas de RC05_220TE2502_01/02 (bobinado motor 1 CV001)
   ["S220CV008_M1:II", "220: % de carga motor 1 correa 220-CV-008", "%", "220CV008", "corriente"],
   ["S220CV008_M1:RUN", "220: Funcionando motor 1 correa 220-CV-008", "", "220CV008", "estado"],
   ["S220CV008_M2:II", "220: % de carga motor 2 correa 220-CV-008", "%", "220CV008", "corriente"],
@@ -1077,22 +1076,22 @@ const RIPIOS_SENSORES = [
   ["S220:RC05_220TE2501_04_V", "S220:Motor 1 Temperatura Bobina_04", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2501_05_V", "S220:Motor 1 Temperatura Bobina_05", "", "RC001", "temperaturas"],
   ["S220:RC05_220TE2501_06_V", "S220:Motor 1 Temperatura Bobina_06", "", "RC001", "temperaturas"],
-  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
+  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
   ["S220CV005A:RUN", "Funcionando correa 220-CV-005A", "", "220CV005A", "estado"],
   ["S220CV005A:TE2655_01", "Temperatura Reductor M1 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
   ["S220CV005A:TE2655_02", "Temperatura Reductor M2 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
@@ -1175,10 +1174,14 @@ const _arch = (tags, h, hh) => tags.forEach(t => { ALARMAS_ARCHIVO[t] = hh != nu
 const _rango = (fmt, a, b) => Array.from({ length: b - a + 1 }, (_, i) => fmt(String(a + i).padStart(2, '0')));
 // Rotopala RC001
 _arch(_rango(n => `S220:RC05_220TE2501_${n}_V`, 1, 6), 130, 155);          // bobinas motor disco
-_arch(['S220:RC05_220TE2502_01_V', 'S220:RC05_220TE2502_02_V'], 90, 110);   // descansos motor disco
-_arch(['S220RC001:220TE2519_01_V'], 40, 60);                                 // TK unidad hidráulica
+_arch(['RC05_220TE2501_07', 'RC05_220TE2501_08'], 90, 110);                // descansos motor disco
+// TK aceite orugas: solo el trip de 60 °C del descriptor (el 40/60 de la planilla es del TK unidad hidráulica TE2519_00)
+ALARMAS_ARCHIVO['S220RC001:220TE2519_01_V'] = { alarma_alta_alta: 60 };
 // CV001
 _arch(_rango(n => `RC05_220NE2508_${n}`, 1, 4), 5);                          // vibración motores (solo H)
+// Levantamiento rotopala PI validado: RC05_220TE2502_01..16 son del motor 1 y 2 de CV001
+_arch(['01', '02', '03', '04', '05', '06', '09', '10', '11', '12', '13', '14'].map(n => `RC05_220TE2502_${n}`), 130, 155);   // bobinados
+_arch(['07', '08', '15', '16'].map(n => `RC05_220TE2502_${n}`), 90, 110);    // descansos
 // CV003
 _arch(['S220CV003_NE2122_01:M1', 'S220CV003_NE2122_03:M1', 'S220CV003_NE2122_04:M2'], 8, 12);
 _arch(['S220CV003_NE2122_02:M2'], 6, 8);
