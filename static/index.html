@@ -928,10 +928,10 @@ const RIPIOS_SENSORES = [
   ["S220CV002_M2:II", "220: % de carga motor 2 correa 220-CV-002", "%", "220CV002", "corriente"],
   ["S220CV002_M1:RUN", "220: Funcionando motor 1 correa 220-CV-002", "", "220CV002", "estado"],
   ["S220CV002_M2:RUN", "220: Funcionando motor 2 correa 220-CV-002", "", "220CV002", "estado"],
-  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "mm/s", "220CV002", "vibraciones"],
+  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "mm/s", "220CV002", "vibraciones"],
   ["S220CV002_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
   ["S220CV002_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
   ["S220CV003_M1:II", "220: % de carga motor 1 correa 220-CV-003", "%", "220CV003", "corriente"],
@@ -1182,6 +1182,9 @@ _arch(_rango(n => `RC05_220NE2508_${n}`, 1, 4), 5);                          // 
 // Levantamiento rotopala PI validado: RC05_220TE2502_01..16 son del motor 1 y 2 de CV001
 _arch(['01', '02', '03', '04', '05', '06', '09', '10', '11', '12', '13', '14'].map(n => `RC05_220TE2502_${n}`), 130, 155);   // bobinados
 _arch(['07', '08', '15', '16'].map(n => `RC05_220TE2502_${n}`), 90, 110);    // descansos
+// CV002 (planilla vibraciones y reporte Ripios 16-23 agosto)
+_arch(['S220CV002:VIT_M1', 'S220CV002:VIT_M2', 'S220CV002:VIT_R2'], 6, 9);
+_arch(['S220CV002:VIT_R1'], 6, 10);
 // CV003
 _arch(['S220CV003_NE2122_01:M1', 'S220CV003_NE2122_03:M1', 'S220CV003_NE2122_04:M2'], 8, 12);
 _arch(['S220CV003_NE2122_02:M2'], 6, 8);
