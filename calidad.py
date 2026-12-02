@@ -71,7 +71,7 @@ UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún):
 
 
 # Harneros (SN) y chancadores secundarios / terciarios (CR) de las áreas 140 y 145
-_RE_HARNERO = re.compile(r"^(S14[05](?:SN|CR))(\d+)(.*)$")
+_RE_HARNERO = re.compile(r"^(S14[05](?:SN|CR))(\d{1,3})(.*)$")   # S140CR002021:II -> CR2 + "021II" (bomba)
 
 
 def _partes_harnero(tag: str):
@@ -133,7 +133,7 @@ def _equipo_tambor(tag: str):
     return f"150AD00{_TAMBOR_POR_SENSOR[m.group(1)]}" if m else None
 
 
-_RE_DIGITAL = re.compile(r"RUN|LAL|PSH|TSH|LSHH|HSS|XA\d|EMPTY|LHWIT")
+_RE_DIGITAL = re.compile(r"RUN|LAL|PSH|TSH|LSHH|HSS|XA\d|EMPTY|LHWIT|VENT\d")
 
 
 def _equipo(tag: str) -> str:
