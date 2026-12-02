@@ -416,7 +416,8 @@ _calidad_lock = threading.Lock()
 #   real      -> confirmado como problema real (se sigue mostrando, marcado como confirmado)
 #   reactivar -> deshace un «No es problema»
 # Regla «manual»: el usuario envía un sensor desde el panel de alarmas al de problemas de señal
-# (real = enviado, falso/reactivar = retirado).
+# (real = enviado, falso/reactivar = retirado). Regla «a_alarmas»: al revés, el sensor se envía al panel
+# de alarmas y sus problemas de señal dejan de mostrarse mientras esté enviado.
 VEREDICTOS = {"real", "falso", "reactivar"}
 _feedback_cache = {"t": 0.0, "data": None}
 
@@ -443,6 +444,7 @@ def _aplicar_feedback(data: dict) -> dict:
     if not fb or not data:
         return data
     manuales = {t: f for (t, r), f in fb.items() if r == "manual" and f.get("veredicto") == "real"}
+    a_alarmas = {t for (t, r), f in fb.items() if r == "a_alarmas" and f.get("veredicto") == "real"}
     existentes = {(x.get("tag") or "").upper() for x in data.get("senales") or []}
     nuevas = [{"tag": t, "estado": "ok", "ultimo": None, "problemas": []} for t in manuales if t not in existentes]
     senales = []
@@ -457,7 +459,7 @@ def _aplicar_feedback(data: dict) -> dict:
         for p in s.get("problemas") or []:
             v = None if p.get("regla") == "manual" else fb.get((tag, p.get("regla") or ""))
             ver = v.get("veredicto") if v else None
-            if ver == "falso":
+            if ver == "falso" or (tag in a_alarmas and p.get("regla") != "manual"):
                 descartados.append(p)
             else:
                 probs.append(dict(p, confirmado=True) if ver == "real" else p)
