@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 import threading
+import httpx
 import shutil
 from datetime import datetime, date, timedelta
 from typing import List, Optional
@@ -27,6 +28,21 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
 
 supabase: Client = None
+
+
+def _ejecutar(consulta, intentos: int = 3):
+    """Ejecuta una consulta a Supabase reintentando si se corta la conexión.
+
+    El cliente comparte una conexión HTTP/2; cuando Supabase la cierra (GOAWAY), fallan juntas
+    todas las consultas que iban por ella (httpx.RemoteProtocolError). Reintentar abre otra."""
+    for i in range(intentos):
+        try:
+            return consulta.execute()
+        except httpx.TransportError as e:
+            if i == intentos - 1:
+                raise
+            print(f"WARN reintentando consulta a Supabase: {type(e).__name__}: {e}")
+            time.sleep(0.3 * (i + 1))
 if SUPABASE_URL and SUPABASE_KEY:
     supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -139,12 +155,12 @@ def guardar_en_supabase(resultados):
         _filas_resultado(resultado, ahora, filas, parciales)
 
     for i in range(0, len(filas), 500):
-        supabase.table("resumenes").upsert(filas[i:i + 500], on_conflict="tag,fecha,hora").execute()
+        _ejecutar(supabase.table("resumenes").upsert(filas[i:i + 500], on_conflict="tag,fecha,hora"))
     # Primera hora de cada archivo (incompleta): solo se inserta si esa hora aún no existe,
     # para no pisar la versión completa que dejó un archivo anterior.
     for i in range(0, len(parciales), 500):
-        supabase.table("resumenes").upsert(parciales[i:i + 500], on_conflict="tag,fecha,hora",
-                                           ignore_duplicates=True).execute()
+        _ejecutar(supabase.table("resumenes").upsert(parciales[i:i + 500], on_conflict="tag,fecha,hora",
+                                                     ignore_duplicates=True))
 
 
 def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
@@ -212,7 +228,7 @@ def _fetch_all(build_query, max_rows: int = 50000):
     filas = []
     inicio = 0
     while inicio < max_rows:
-        resp = build_query().range(inicio, inicio + PAGE_SIZE - 1).execute()
+        resp = _ejecutar(build_query().range(inicio, inicio + PAGE_SIZE - 1))
         data = resp.data or []
         filas.extend(data)
         if len(data) < PAGE_SIZE:
@@ -241,7 +257,7 @@ def _crudos_previos(tags) -> dict:
     tags = sorted({t for t in tags if t})
     if not supabase or not tags:
         return {}
-    resp = supabase.table("crudos_ultimo").select("tag,puntos").in_("tag", tags).execute()
+    resp = _ejecutar(supabase.table("crudos_ultimo").select("tag,puntos").in_("tag", tags))
     return {(r.get("tag") or "").upper(): r.get("puntos") or [] for r in (resp.data or [])}
 
 
@@ -291,7 +307,7 @@ def guardar_crudos(filas: list):
     por_tag = {f["tag"].upper(): f for f in filas if f}
     filas = list(por_tag.values())
     for i in range(0, len(filas), 20):
-        supabase.table("crudos_ultimo").upsert(filas[i:i + 20], on_conflict="tag").execute()
+        _ejecutar(supabase.table("crudos_ultimo").upsert(filas[i:i + 20], on_conflict="tag"))
 
 
 def fila_crudos(data: dict, archivo: str):
@@ -350,7 +366,7 @@ def _limites_calidad():
     if time.time() - _limites_cache["t"] < 300 and _limites_cache["data"] is not None:
         return _limites_cache["data"]
     try:
-        filas = supabase.table("calidad_limites").select("*").execute().data or []
+        filas = _ejecutar(supabase.table("calidad_limites").select("*")).data or []
         data = {(f.get("tag") or "").upper(): f for f in filas}
     except Exception as e:
         print(f"WARN calidad_limites: {type(e).__name__}: {e}")
@@ -367,7 +383,7 @@ def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pag
         q = _filtro_prefijos(supabase.table("crudos_ultimo").select(columnas), prefijos)
         if lista:
             q = q.in_("tag", lista)
-        pagina = q.order("tag").range(inicio, inicio + por_pagina - 1).execute().data or []
+        pagina = _ejecutar(q.order("tag").range(inicio, inicio + por_pagina - 1)).data or []
         filas.extend(pagina)
         if len(pagina) < por_pagina:
             return filas
@@ -519,7 +535,7 @@ def listar_fechas():
     try:
         # Vista con las fechas distintas (liviana); si no existe, se recorre la tabla
         try:
-            filas = supabase.table("fechas_disponibles").select("fecha").execute().data or []
+            filas = _ejecutar(supabase.table("fechas_disponibles").select("fecha")).data or []
             if filas:
                 return JSONResponse(content={"fechas": sorted({r["fecha"] for r in filas if r.get("fecha")}, reverse=True)})
         except Exception as e:
