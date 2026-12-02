@@ -3688,18 +3688,62 @@ function botonesFeedbackAlarma(a) {
 }
 async function fbMarcar(tag, regla, veredicto, nivel, detalle, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
-  try {
-    const res = await fetch('/api/calidad/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tag, regla, veredicto, nivel, detalle }) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || 'Error');
-  } catch (e) {
-    alertaSuave('No se pudo guardar la respuesta: ' + e.message);
+  const cuerpo = JSON.stringify({ tag, regla, veredicto, nivel, detalle });
+  let guardado = false, error = '';
+  for (let intento = 0; intento < 2 && !guardado; intento++) {   // un reintento si la red o el servidor fallan
+    try {
+      const res = await fetch('/api/calidad/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: cuerpo });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      guardado = true;
+    } catch (e) { error = e.message; if (!intento) await new Promise(r => setTimeout(r, 1500)); }
   }
-  await cargarFeedback();
-  await Promise.all([cargarCalidad(), cargarAlarmasGlobal()]);
+  if (!guardado) {
+    alertaSuave('No se pudo guardar la respuesta: ' + error);
+    if (btn) { btn.disabled = false; }
+    if (viewMode === 'senal' || viewMode === 'alarmas') paRender(viewMode);
+    return;
+  }
+  // Se aplica de inmediato en la página; luego se recarga desde el servidor para confirmar
+  aplicarFeedbackLocal({ tag, regla, veredicto, nivel, detalle });
+  cargarFeedback().then(() => Promise.all([cargarCalidad(), cargarAlarmasGlobal()]));
 }
-function alertaSuave(txt) { console.warn(txt); const s = document.getElementById('status'); if (s) s.textContent = txt; }
+// Refleja una respuesta recién guardada sin esperar al servidor (la calidad completa puede tardar)
+function aplicarFeedbackLocal(f) {
+  const T = String(f.tag).toUpperCase();
+  feedbackLista = feedbackLista.filter(x => !(String(x.tag).toUpperCase() === T && x.regla === f.regla));
+  if (f.veredicto !== 'reactivar') feedbackLista.push({ ...f, tag: T, creado_en: new Date().toISOString() });
+  const q = calidadData[canonTag(f.tag).toUpperCase()];
+  if (q) {
+    let probs = q.problemas || [];
+    if (f.regla === 'a_alarmas' && f.veredicto === 'real') probs = probs.filter(p => p.regla === 'manual');
+    else if (f.regla === 'manual' && f.veredicto !== 'real') probs = probs.filter(p => p.regla !== 'manual');
+    else if (f.veredicto === 'falso') probs = probs.filter(p => p.regla !== f.regla);
+    else if (f.veredicto === 'real') probs = probs.map(p => p.regla === f.regla ? { ...p, confirmado: true } : p);
+    else if (f.veredicto === 'reactivar') probs = probs.map(p => p.regla === f.regla ? { ...p, confirmado: false } : p);
+    const activos = probs.filter(p => p.activo);
+    const estado = activos.some(p => p.nivel === 'crit') ? 'crit' : activos.length ? 'warn' : probs.length ? 'hist' : 'ok';
+    calidadData[canonTag(f.tag).toUpperCase()] = { ...q, problemas: probs, estado };
+  }
+  alarmasGlobal = alarmasGlobal.filter(a => a.desdeSenal ? !(String(a.tagFb).toUpperCase() === T && f.regla === 'a_alarmas' && f.veredicto === 'reactivar') : !alarmaDescartada(a));
+  const b = document.getElementById('btnAlarmas');
+  if (b) b.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+  actualizarBotonSenal();
+  renderSensorList();
+  if (viewMode === 'senal') renderPanelSenal();
+  else if (viewMode === 'alarmas') renderPanelAlarmas();
+}
+// Aviso breve en la barra de estado: a los 10 s vuelve el texto que había
+let _avisoPrevio = null, _avisoTimer = null;
+function alertaSuave(txt) {
+  console.warn(txt);
+  const s = document.getElementById('status');
+  if (!s) return;
+  if (_avisoPrevio === null) _avisoPrevio = s.textContent;
+  s.textContent = txt;
+  clearTimeout(_avisoTimer);
+  _avisoTimer = setTimeout(() => { if (s.textContent === txt) s.textContent = _avisoPrevio; _avisoPrevio = null; }, 10000);
+}
 async function cargarFeedback() {
   try {
     const res = await fetch('/api/calidad/feedback');
