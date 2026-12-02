@@ -436,7 +436,7 @@ async def alarmas_base(desde_fecha: str, desde_hora: int = 0):
         raise HTTPException(status_code=400, detail="Solo para los últimos días")
 
     def q():
-        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,maximo,minimo,maximo_ts,minimo_ts") \
+        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,maximo,minimo,final,maximo_ts,minimo_ts") \
             .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
 
     filas = [r for r in _dedup_latest(_fetch_all(q))
