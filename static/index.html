@@ -221,6 +221,13 @@ button.con-problemas { background: #4f46e5 !important; }
   .peaks-table tr.peak-warn td, .peak-leyenda.peak-warn { background: #FFEB9C; color: #9C5700; font-weight: 600; }
   .peak-leyenda { padding: 1px 6px; border-radius: 4px; }
   .hours-table.peaks-table th:first-child, .hours-table.peaks-table td:first-child { min-width: 0; width: 2.5em; text-align: center; position: static; }
+.turno-comp { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.turno-tabla { border-collapse: collapse; background: #f5f0c8; border: 1px solid #b8a960; font-size: 13px; }
+.turno-tabla th, .turno-tabla td { padding: 3px 8px; }
+.turno-tabla th { color: #1e3a8a; text-align: left; }
+.turno-tabla td:first-child { color: #1e3a8a; font-weight: 600; }
+.turno-tabla td.num { background: #000; color: #fff; text-align: right; font-weight: 700; min-width: 60px; border: 2px solid #f5f0c8; }
+.turno-tabla td.uni { color: #1e3a8a; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -261,6 +268,7 @@ button.con-problemas { background: #4f46e5 !important; }
     <div id="sensorList"></div>
   </div>
   <div class="main" id="mainWrap">
+    <div id="turnoComp"></div>
     <div id="piTrend" class="pi-card"></div>
     <div id="main">
     <div class="card">
@@ -622,6 +630,7 @@ function getFieldsForTag(tag) {
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'nivel') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo']];
     if (cat === 'setting') return [['inicio','Inicio'], ['final','Término'], ['maximo','Máximo'], ['minimo','Mínimo']];
+    if (cat === 'turno') return [['final','Final tramo'], ['maximo','Máximo']];
     if (cat === 'estado') return [['final','Estado final (1 = sí)'], ['maximo','Máximo'], ['minimo','Mínimo']];
     return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo']];
   }
@@ -1402,13 +1411,158 @@ PLANTA_SENSORES.push(
   ['S147CV013:WIT217', 'Pesómetro correa 147-CV-013', 't/h', '147CV013', 'flujo'],
   ['S147CV014:WIT267', 'Pesómetro correa 147-CV-014', 't/h', '147CV014', 'flujo'],
   ['S147CV015:WIT317', 'Pesómetro correa 147-CV-015', 't/h', '147CV015', 'flujo'],
-  ['C150AD001:FIC002', 'Caudal FIC002 tambor 150-AD-001', '', '150AD001', 'flujo'],
-  ['C150AD001:FIC004', 'Caudal FIC004 tambor 150-AD-001', '', '150AD001', 'flujo'],
-  ['C150AD002:FIC052', 'Caudal FIC052 tambor 150-AD-002', '', '150AD002', 'flujo'],
-  ['C150AD002:FIC054', 'Caudal FIC054 tambor 150-AD-002', '', '150AD002', 'flujo'],
-  ['C150AD003:FIC102', 'Caudal FIC102 tambor 150-AD-003', '', '150AD003', 'flujo'],
-  ['C150AD003:FIC104', 'Caudal FIC104 tambor 150-AD-003', '', '150AD003', 'flujo'],
+  // Tambores: lista de ListarSensores (sensores_20261202_002256.txt) y descripciones del Excel "Area seca"
+  ["S150AD001:II", "Corriente motor", "%", "150AD001", "corriente"],
+  ["S150AD001:VIT022A", "Vibración descanso inferior rodillo inferior lado izquierdo", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022B", "Vibración descanso superior rodillo inferior lado izquierdo", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022C", "Vibración", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022D", "Vibración descanso inferior rodillo inferior lado derecho", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022E", "Vibración descanso superior rodillo inferior lado derecho", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022F", "Vibración descanso inferior piñon", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022G", "Vibración descanso superior piñon (medida no representa el valor real)", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022H", "Vibración vertical reductor", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022J", "Vibración horizontal lado eje de alta", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022K", "Vibración motor lado eje de alta", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022L", "Vibración motor lado ventilador", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022M", "Vibración descanso inferior rodillo superior lado izquierdo", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022N", "Vibración descanso superior rodillo superior lado izquierdo", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022O", "Vibración descanso inferior rodillo superior lado derecho", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD001:VIT022P", "Vibración descanso superior rodillo superior lado derecho", "mm/s", "150AD001", "vibraciones"],
+  ["S150AD002:II", "Corriente motor", "%", "150AD002", "corriente"],
+  ["S150AD002:VIT072A", "Vibración descanso superior rodillo superior lado izquierdo", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072B", "Vibración descanso inferior rodillo superior lado izquierdo", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072C", "Vibración motor lado ventilador", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072D", "Vibración motor lado eje de alta", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072E", "Vibración horizontal lado eje de alta", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072F", "Vibración vertical reductor", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072G", "Vibración descanso inferior piñon", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072H", "Vibración descanso superior piñon", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072J", "Vibración descanso superior rodillo inferior lado izquierdo", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072K", "Vibración", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072L", "Vibración descanso inferior rodillo inferior lado derecho", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072M", "Vibración descanso superior rodillo inferior lado derecho", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072N", "Vibración descanso inferior rodillo superior lado derecho", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072O", "Vibración descanso superior rodillo superior lado derecho", "mm/s", "150AD002", "vibraciones"],
+  ["S150AD002:VIT072P", "Vibración descanso inferior rodillo inferior lado izquierdo", "mm/s", "150AD002", "vibraciones"],
+  ["S150:AD00301_II", "Corriente motor", "%", "150AD003", "corriente"],
+  ["S150:VIT122A", "Vibración descanso superior rodillo superior lado izquierdo", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122B", "Vibración descanso inferior rodillo superior lado izquierdo", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122C", "Vibración motor lado ventilador", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122D", "Vibración motor lado eje de alta", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122E", "Vibración horizontal lado eje de alta", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122F", "Vibración vertical reductor", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122G", "Vibración reductor eje lado de baja", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122H", "Vibración descanso superior piñon", "mm/s", "150AD003", "vibraciones"],
+  ["S150AD003:VIT122I", "Vibración descanso inferior piñon", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122J", "Vibración descanso superior rodillo inferior lado izquierdo", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122K", "Vibración descanso inferior rodillo inferior lado izquierdo", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122M", "Vibración descanso superior rodillo inferior lado derecho", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122L", "Vibración descanso inferior rodillo inferior lado derecho", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122N", "Vibración descanso inferior rodillo superior lado derecho", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122O", "Vibración descanso superior rodillo superior lado derecho", "mm/s", "150AD003", "vibraciones"],
+  ["S150:AD00301_ST", "Velocidad motor", "%", "150AD003", "velocidad"],
+  ["S150:VIT122P", "Vibración VIT122P (sin descripción en el listado)", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122Q", "Vibración rodillo axial superior lado derecho Tambor 03", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122R", "Vibración rodillo axial inferior lado izquierdo Tambor 03", "mm/s", "150AD003", "vibraciones"],
+  ["S150:VIT122S", "Vibración rodillo axial inferior lado derecho Tambor 03", "mm/s", "150AD003", "vibraciones"],
+  ["S150AD003:TIT122A", "Temperatura descanso superior rodillo superior lado izquierdo", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122B", "Temperatura descanso inferior rodillo superior lado izquierdo", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122C", "Temperatura motor lado ventilador (medida no representa el valor real)", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122D", "Temperatura motor lado eje de alta", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122E", "Temperatura horizontal lado eje de alta", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122F", "Temperatura vertical reductor", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122G", "Temperatura reductor eje lado de baja", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122H", "Temperatura descanso superior piñon (medida no representa el valor real)", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122I", "Temperatura descanso inferior piñon", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122J", "Temperatura descanso superior rodillo inferior lado izquierdo", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122K", "Temperatura descanso inferior rodillo inferior lado izquierdo", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122L", "Temperatura descanso inferior rodillo inferior lado derecho", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122M", "Temperatura descanso superior rodillo inferior lado derecho", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122N", "Temperatura descanso inferior rodillo superior lado derecho", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122O", "Temperatura descanso superior rodillo superior lado derecho", "°C", "150AD003", "temperaturas"],
+  ["S150AD003:TIT122P", "Temperatura TIT122P (sin descripción en el listado)", "°C", "150AD003", "temperaturas"],
+  ["S150:TIT122Q", "Temperatura rodillo axial superior lado derecho Tambor 03", "°C", "150AD003", "temperaturas"],
+  ["S150:TIT122R", "Temperatura rodillo axial inferior lado izquierdo Tambor 03", "°C", "150AD003", "temperaturas"],
+  ["S150:TIT122S", "Temperatura rodillo axial inferior lado derecho Tambor 03", "°C", "150AD003", "temperaturas"],
+  ["S150AD002:TIT072A", "Temperatura descanso superior rodillo superior lado izquierdo", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072B", "Temperatura descanso inferior rodillo superior lado izquierdo", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072C", "Temperatura motor lado ventilador", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072D", "Temperatura motor lado eje de alta", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072E", "Temperatura horizontal lado eje de alta", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072F", "Temperatura vertical reductor", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072G", "Temperatura descanso inferior piñon", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072H", "Temperatura descanso superior piñon", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072J", "Temperatura descanso superior rodillo inferior lado izquierdo", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072K", "Temperatura", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072L", "Temperatura descanso inferior rodillo inferior lado derecho", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072M", "Temperatura descanso superior rodillo inferior lado derecho", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072N", "Temperatura descanso inferior rodillo superior lado derecho", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072O", "Temperatura descanso superior rodillo superior lado derecho", "°C", "150AD002", "temperaturas"],
+  ["S150AD002:TIT072P", "Temperatura descanso inferior rodillo inferior lado izquierdo", "°C", "150AD002", "temperaturas"],
+  ["S150AD001:TIT022A", "Temperatura descanso inferior rodillo inferior lado izquierdo", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022B", "Temperatura descanso superior rodillo inferior lado izquierdo", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022C", "Temperatura", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022D", "Temperatura descanso inferior rodillo inferior lado derecho", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022E", "Temperatura descanso superior rodillo inferior lado derecho", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022F", "Temperatura descanso inferior piñon", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022G", "Temperatura descanso superior piñon (medida no representa el valor real)", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022H", "Temperatura vertical reductor (medida no representa el valor real)", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022J", "Temperatura horizontal lado eje de alta", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022K", "Temperatura motor lado eje de alta", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022L", "Temperatura motor lado ventilador", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022M", "Temperatura descanso inferior rodillo superior lado izquierdo", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022N", "Temperatura descanso superior rodillo superior lado izquierdo", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022O", "Temperatura descanso inferior rodillo superior lado derecho", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:TIT022P", "Temperatura descanso superior rodillo superior lado derecho", "°C", "150AD001", "temperaturas"],
+  ["S150AD001:SV00102", "Velocidad referencia motor", "RPM", "150AD001", "velocidad"],
+  ["C150AD001:TCURADO_ACT", "Tasa de curado turno actual", "kg/t", "150AD001", "turno"],
+  ["C150AD001:ACID_M3_TURN_ACT", "Ácido sulfúrico turno actual", "m³", "150AD001", "turno"],
+  ["C150AD001:AGUA_M3_TURN_ACT", "Agua turno actual", "m³", "150AD001", "turno"],
+  ["C147CV013:TON_TURN_ACT", "Tonelaje correa 147-CV-013 turno actual", "t", "150AD001", "turno"],
+  ["C147AGLOM_L1:REND_TUR_ACT", "Rendimiento turno actual", "t/h", "150AD001", "turno"],
+  ["C147AGLOM_L1:HRS_TUR_ACT", "Horas de operación turno actual", "h", "150AD001", "turno"],
+  ["C150AD001:FIC002", "Tasa ácido / mineral (instantánea)", "kg/t", "150AD001", "flujo"],
+  ["C150AD001:FIC004", "Tasa agua / mineral (instantánea)", "kg/t", "150AD001", "flujo"],
+  ["C150AD001:TCURADO_ANT", "Tasa de curado turno anterior", "kg/t", "150AD001", "turno"],
+  ["C150AD001:ACID_M3_TURN_ANT", "Ácido sulfúrico turno anterior", "m³", "150AD001", "turno"],
+  ["C150AD001:AGUA_M3_TURN_ANT", "Agua turno anterior", "m³", "150AD001", "turno"],
+  ["C147CV013:TON_TURN_ANT", "Tonelaje correa 147-CV-013 turno anterior", "t", "150AD001", "turno"],
+  ["C147AGLOM_L1:REND_TUR_ANT", "Rendimiento turno anterior", "t/h", "150AD001", "turno"],
+  ["C147AGLOM_L1:HRS_TUR_ANT", "Horas de operación turno anterior", "h", "150AD001", "turno"],
+  ["S150AD002:SV00202", "Velocidad referencia motor", "RPM", "150AD002", "velocidad"],
+  ["C150AD002:TCURADO_ACT", "Tasa de curado turno actual", "kg/t", "150AD002", "turno"],
+  ["C150AD002:ACID_M3_TURN_ACT", "Ácido sulfúrico turno actual", "m³", "150AD002", "turno"],
+  ["C150AD002:AGUA_M3_TURN_ACT", "Agua turno actual", "m³", "150AD002", "turno"],
+  ["C147CV014:TON_TURN_ACT", "Tonelaje correa 147-CV-014 turno actual", "t", "150AD002", "turno"],
+  ["C147AGLOM_L2:REND_TUR_ACT", "Rendimiento turno actual", "t/h", "150AD002", "turno"],
+  ["C147AGLOM_L2:HRS_TUR_ACT", "Horas de operación turno actual", "h", "150AD002", "turno"],
+  ["C150AD002:FIC052", "Tasa ácido / mineral (instantánea)", "kg/t", "150AD002", "flujo"],
+  ["C150AD002:FIC054", "Tasa agua / mineral (instantánea)", "kg/t", "150AD002", "flujo"],
+  ["C150AD002:TCURADO_ANT", "Tasa de curado turno anterior", "kg/t", "150AD002", "turno"],
+  ["C150AD002:ACID_M3_TURN_ANT", "Ácido sulfúrico turno anterior", "m³", "150AD002", "turno"],
+  ["C150AD002:AGUA_M3_TURN_ANT", "Agua turno anterior", "m³", "150AD002", "turno"],
+  ["C147CV014:TON_TURN_ANT", "Tonelaje correa 147-CV-014 turno anterior", "t", "150AD002", "turno"],
+  ["C147AGLOM_L2:REND_TUR_ANT", "Rendimiento turno anterior", "t/h", "150AD002", "turno"],
+  ["C147AGLOM_L2:HRS_TUR_ANT", "Horas de operación turno anterior", "h", "150AD002", "turno"],
+  ["C150AD003:TCURADO_ACT", "Tasa de curado turno actual", "kg/t", "150AD003", "turno"],
+  ["C150AD003:ACID_TURN_ACT", "Ácido sulfúrico turno actual", "m³", "150AD003", "turno"],
+  ["C150AD003:AGUA_TURN_ACT", "Agua turno actual", "m³", "150AD003", "turno"],
+  ["C147CV015:TON_TURN_ACT", "Tonelaje correa 147-CV-015 turno actual", "t", "150AD003", "turno"],
+  ["C147AGLOM_L3:REND_TUR_ACT", "Rendimiento turno actual", "t/h", "150AD003", "turno"],
+  ["C147AGLOM_L3:HRS_TUR_ACT", "Horas de operación turno actual", "h", "150AD003", "turno"],
+  ["C150AD003:FIC102", "Tasa ácido / mineral (instantánea)", "kg/t", "150AD003", "flujo"],
+  ["C150AD003:FIC104", "Tasa agua / mineral (instantánea)", "kg/t", "150AD003", "flujo"],
+  ["C150AD003:TCURADO_ANT", "Tasa de curado turno anterior", "kg/t", "150AD003", "turno"],
+  ["C150AD003:ACID_TURN_ANT", "Ácido sulfúrico turno anterior", "m³", "150AD003", "turno"],
+  ["C150AD003:AGUA_TURN_ANT", "Agua turno anterior", "m³", "150AD003", "turno"],
+  ["C147CV015:TON_TURN_ANT", "Tonelaje correa 147-CV-015 turno anterior", "t", "150AD003", "turno"],
+  ["C147AGLOM_L3:REND_TUR_ANT", "Rendimiento turno anterior", "t/h", "150AD003", "turno"],
+  ["C147AGLOM_L3:HRS_TUR_ANT", "Horas de operación turno anterior", "h", "150AD003", "turno"],
 );
+// Alarmas de los tambores (Excel "Area seca", columnas Alarma y Trip): H = alarma, HH = trip.
+// Sin alarma los sensores marcados "medida no representa temperatura real".
+const PLANTA_UMBRALES = {"S150AD001:VIT022A": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022B": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022D": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022E": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022F": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022J": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022K": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022M": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022N": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022O": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022P": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072A": {alarma_alta: 12.0, alarma_alta_alta: 21.7}, "S150AD002:VIT072B": {alarma_alta: 12.0, alarma_alta_alta: 21.7}, "S150AD002:VIT072C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072D": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072E": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072F": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072G": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072J": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072K": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072M": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072N": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072O": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072P": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150:VIT122A": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122B": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122D": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122E": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122F": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122G": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD003:VIT122I": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122J": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122K": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122M": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122N": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122O": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD003:TIT122A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122E": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122F": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122G": {alarma_alta: 80.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122I": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122J": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122L": {alarma_alta: 65.0, alarma_alta_alta: 80.0}, "S150AD003:TIT122M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072C": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072E": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD002:TIT072F": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD002:TIT072G": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072H": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072J": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072L": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072P": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022C": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022E": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022F": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022J": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD001:TIT022K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022L": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022P": {alarma_alta: 65.0, alarma_alta_alta: 70.0}};
+Object.entries(PLANTA_UMBRALES).forEach(([tag, u]) => { UMBRALES[tag] = u; });
 const PLANTA_INFO = {};
 PLANTA_SENSORES.forEach(r => { PLANTA_INFO[r[0].toUpperCase()] = r; });
 // "S140CR002" -> "140-CR-002", "120CV001" -> "120-CV-001"
@@ -1445,6 +1599,7 @@ const CAT_PLANTA = {
   setting: { label: 'Setting / posición', color: '#eab308' },
   velocidad: { label: 'Velocidad', color: '#06b6d4' },
   flujo: { label: 'Flujo / tonelaje', color: '#22c55e' },
+  turno: { label: 'Producción del turno', color: '#a3a3a3' },
   estado: { label: 'Estado (funcionando / alarmas)', color: '#64748b' },
   otros: { label: 'Otros', color: '#0ea5e9' },
 };
@@ -1592,6 +1747,7 @@ function setEquipo(id) {
   piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
   piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
   piCrudos = {}; piCrudosEn = 0; piChart = null;
+  renderComparativaTurno();
   renderSensorList();
   renderCurrentView();
   if (fechaInput.value) cargar();
@@ -2412,6 +2568,43 @@ function crudoAMs(seg) {
   return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()).getTime();
 }
 
+// Comparativa turno anterior / actual de los tambores (como el encabezado de la pantalla de PI):
+// último valor de los contadores de turno de cada tambor, desde los datos crudos.
+const TURNO_TAMBORES = {
+  '150AD001': { linea: 'L1', correa: 'C147CV013', acid: 'ACID_M3_TURN', agua: 'AGUA_M3_TURN' },
+  '150AD002': { linea: 'L2', correa: 'C147CV014', acid: 'ACID_M3_TURN', agua: 'AGUA_M3_TURN' },
+  '150AD003': { linea: 'L3', correa: 'C147CV015', acid: 'ACID_TURN', agua: 'AGUA_TURN' },
+};
+function renderComparativaTurno() {
+  const div = document.getElementById('turnoComp');
+  if (!div) return;
+  const eq = equipoActual();
+  const eqs = eq.grupoPlanta && eq.id === 'tambores' ? eq.grupoPlanta : (TURNO_TAMBORES[eq.planta] ? [eq.planta] : []);
+  if (!eqs.length) { div.innerHTML = ''; return; }
+  const ultimo = tag => {
+    const c = piCrudos[tag.toUpperCase()];
+    if (!c) return null;
+    for (let i = c.pts.length - 1; i >= 0; i--) if (c.pts[i].v != null) return c.pts[i].v;
+    return null;
+  };
+  const fmt = (v, dec) => v == null ? '—' : v.toLocaleString('es-CL', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const bloques = eqs.map(e => {
+    const t = TURNO_TAMBORES[e], ad = 'C' + e;
+    const filas = [
+      ['Tasa curado', `${ad}:TCURADO_`, 'ANT', 'ACT', 'kg/t', 0],
+      ['Ácido', `${ad}:${t.acid}_`, 'ANT', 'ACT', 'm³', 0],
+      ['Agua', `${ad}:${t.agua}_`, 'ANT', 'ACT', 'm³', 0],
+      [`Tonelaje ${t.correa.slice(1, 4)}-CV-${t.correa.slice(6)}`, `${t.correa}:TON_TURN_`, 'ANT', 'ACT', 't', 0],
+      ['Rendimiento', `C147AGLOM_${t.linea}:REND_TUR_`, 'ANT', 'ACT', 't/h', 0],
+      ['Horas operación', `C147AGLOM_${t.linea}:HRS_TUR_`, 'ANT', 'ACT', 'h', 2],
+    ];
+    return `<table class="turno-tabla"><thead><tr><th>Acidificación ${e.slice(-1)}</th><th>Anterior</th><th>Actual</th><th></th></tr></thead><tbody>` +
+      filas.map(([lbl, base, a, b, uni, dec]) => `<tr><td>${lbl}</td><td class="num">${fmt(ultimo(base + a), dec)}</td><td class="num">${fmt(ultimo(base + b), dec)}</td><td class="uni">${uni}</td></tr>`).join('') +
+      '</tbody></table>';
+  }).join('');
+  div.innerHTML = `<div class="turno-comp">${bloques}</div>`;
+}
+
 async function piCargarCrudos() {
   if (Date.now() - piCrudosEn < 55000) return;
   try {
@@ -2427,6 +2620,7 @@ async function piCargarCrudos() {
     agregarDiferencialesCrudos(out);
     piCrudos = out;
     piCrudosEn = Date.now();
+    renderComparativaTurno();
   } catch (e) {
     console.warn('Sin datos crudos:', e.message);
   }

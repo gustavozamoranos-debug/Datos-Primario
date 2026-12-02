@@ -119,6 +119,20 @@ def _equipo_correa(tag: str):
     return f"{m.group(1)}{m.group(2)}{int(m.group(3))}" if m else None
 
 
+# Tambores acidificadores 150-AD-001/002/003. En PI los del 003 vienen como S150:VIT122A o
+# S150:AD00301_II: el número del sensor indica el tambor (022 -> 1, 072 -> 2, 122 -> 3).
+_TAMBOR_POR_SENSOR = {"022": 1, "072": 2, "122": 3}
+
+
+def _equipo_tambor(tag: str):
+    t = re.sub(r"[^A-Z0-9]", "", tag.upper())
+    m = re.match(r"^[SC]150AD00(\d)", t)
+    if m:
+        return f"150AD00{m.group(1)}"
+    m = re.match(r"^S150[A-Z]{3}(022|072|122)", t)
+    return f"150AD00{_TAMBOR_POR_SENSOR[m.group(1)]}" if m else None
+
+
 _RE_DIGITAL = re.compile(r"RUN|LAL|PSH|TSH|LSHH|HSS|XA\d|EMPTY|LHWIT")
 
 
@@ -133,6 +147,9 @@ def _equipo(tag: str) -> str:
     ec = _equipo_correa(tag)
     if ec:
         return ec
+    et = _equipo_tambor(tag)
+    if et:
+        return et
     pref = tag.split(":", 1)[0].upper()
     if pref.startswith("S110CR") or pref.startswith("C120"):
         return "PRIMARIO"
@@ -142,6 +159,8 @@ def _equipo(tag: str) -> str:
 def _es_corriente(tag: str) -> bool:
     if tag.upper() == TAG_CORRIENTE:
         return True
+    if _equipo_tambor(tag):
+        return bool(re.search(r"(^|_)II$", _sensor(tag)))
     if _equipo_correa(tag):   # correas: II, CV008_II, M2_II o la corriente de cada boguie del tripper
         return bool(re.search(r"(^|_)(II|AI)$|^BOGUIE", _sensor(tag)))
     return _equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI")
@@ -163,7 +182,7 @@ def _defecto_por_tipo(tag: str) -> dict:
                     fija_min=120, detectar_picos=False)
     if _RE_DIGITAL.search(tag.upper()):
         return dict(tipo="digital")   # funcionando, atollo, pull cord, corte, en vacío, nivel alto
-    if sen in ("II", "AI") or (_equipo_correa(tag) and _es_corriente(tag)):
+    if sen in ("II", "AI") or ((_equipo_correa(tag) or _equipo_tambor(tag)) and _es_corriente(tag)):
         return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=30, detectar_picos=False)
     if sen.startswith("TIT"):
@@ -180,6 +199,11 @@ def _defecto_por_tipo(tag: str) -> dict:
         # Setting / posición de chancadores: puede quedar fijo muchas horas (como el ZIT011 del primario)
         return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=720, detectar_picos=False)
+    if re.search(r"TURN|_TUR_|TCURADO|^SV", sen):
+        # Contadores de turno de los tambores y velocidad de referencia: quedan fijos con el tambor
+        # detenido o mientras no cambie la referencia
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=120, detectar_picos=False, detectar_fija=False)
     if "WIT" in sen or sen.startswith("FIC"):
         # Pesómetros, tonelajes y caudales: con el equipo detenido quedan fijos (en 0 o en el último
         # valor) y el acumulado no cambia: no se evalúa la señal fija.
