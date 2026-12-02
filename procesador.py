@@ -23,6 +23,18 @@ def es_ripios(tag: str) -> bool:
     return tag.upper().startswith(PREFIJOS_RIPIOS)
 
 
+# Estados digitales del resto de la planta (correas, chancadores, tambores): funcionando, atollo,
+# pull cord, corte de correa, en vacío, nivel alto, ventiladores. Vienen como texto igual que en Ripios.
+_RE_DIGITAL_PLANTA = re.compile(r"RUN|LSHH|HSS|XA\d|EMPTY|LHWIT|VENT\d|LAL|PSH|TSH")
+
+
+def convierte_estados(tag: str) -> bool:
+    t = tag.upper()
+    if es_ripios(t):
+        return True
+    return t not in DIGITALES_FALLA and not t.startswith(("S110", "C120")) and bool(_RE_DIGITAL_PLANTA.search(t))
+
+
 # Corriente de motores de Ripios (rotopala y correas, en %): eventos sobre 100 %, arranques,
 # detenciones y máximos con / sin partida. Umbrales de vacío y carga por equipo:
 # rotopala vacío <= 32 %, con carga >= 40 %; correas: vacío hasta el valor indicado y con
@@ -203,7 +215,7 @@ def parse_pi_txt(file_path: Path) -> Dict[str, Any]:
             break
     
     points = []
-    ripios = es_ripios(tag_name)
+    ripios = convierte_estados(tag_name)
     for line in lines[data_start:]:
         line = line.strip()
         if not line:
