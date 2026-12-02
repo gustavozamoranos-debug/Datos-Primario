@@ -148,6 +148,8 @@ button.con-problemas { background: #4f46e5 !important; }
 .pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
 .pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
 .panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
+.pa-hist { background: #e2e8f0; color: #475569; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-bar button.pa-volver { background: #1e293b; color: white; border-color: #1e293b; }
 .pa-sub { font-size: 0.72rem; color: var(--muted); font-weight: normal; }
 .pa-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.85rem; }
 .pa-bar select { padding: 4px 6px; border: 1px solid #9ca3af; border-radius: 4px; font-family: inherit; }
@@ -2657,14 +2659,15 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
     eqs.forEach(eqId => {
       const eq = EQUIPOS.find(e => e.id === eqId);
       const items = deArea.filter(a => a.eqId === eqId)
-        .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1) || x.short.localeCompare(y.short));
+        .sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
       const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
-      const nCrit = items.filter(a => a.st === 'crit').length, nWarn = items.length - nCrit;
+      const nCrit = items.filter(a => a.st === 'crit').length, nHist = items.filter(a => a.st === 'hist').length;
+      const nWarn = items.length - nCrit - nHist;
       const abierto = !!paAbiertos[panel + ':' + eqId];
       const idJs = String(eqId).replace(/'/g, "\\'");
       html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
           <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
-          ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}
+          ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}${nHist ? `<span class="pa-hist">${nHist} resuelto${nHist === 1 ? '' : 's'}</span>` : ''}
           <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
           ${eqId ? `<button type="button" onclick="event.stopPropagation(); verEquipoEnGrafico('${panel}', '${idJs}')" title="Graficar todos los sensores afectados de este equipo">Ver en gráfico</button>` : ''}
         </div>`;
@@ -2688,8 +2691,9 @@ function colorActual(tag, v) {
   const d = detalleAlarma(tag, v);
   return d.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : d.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : 'font-weight:600;';
 }
+function ordenSt(st) { return st === 'crit' ? 0 : st === 'warn' ? 1 : 2; }
 function htmlBarraPanel(panel, selector, actualizado) {
-  return `<div class="pa-bar">${selector}
+  return `<div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>${selector}
       <button type="button" onclick="paTodos('${panel}', true)">Desplegar todos</button>
       <button type="button" onclick="paTodos('${panel}', false)">Contraer todos</button>
       <span style="color:var(--muted);">Actualizado a las ${actualizado}</span>
@@ -2722,43 +2726,58 @@ function renderPanelAlarmas() {
 }
 
 // ===== Panel de problemas de señal (todas las áreas) =====
+let ventanaSenal = parseInt(localStorage.getItem('ventanaSenal') || '1');
+function setVentanaSenal(v) {
+  ventanaSenal = parseInt(v); localStorage.setItem('ventanaSenal', ventanaSenal);
+  actualizarBotonSenal(); renderPanelSenal();
+}
+// Problemas de señal ocurridos dentro de la ventana elegida (1, 4, 8 o 12 h)
 function senalGlobal() {
   const out = [];
+  const desde = Date.now() - ventanaSenal * 3600e3;
   Object.values(calidadData).forEach(q => {
-    if (!q || (q.estado !== 'crit' && q.estado !== 'warn')) return;
+    if (!q || q.estado === 'ok') return;
+    const enVentana = (q.problemas || []).filter(p => p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde);
+    if (!enVentana.length) return;
+    const activos = enVentana.filter(p => p.activo);
+    const st = !activos.length ? 'hist' : activos.some(p => p.nivel === 'crit') ? 'crit' : 'warn';
     const tag = canonTag(q.tag);
     const eqId = equipoIdDeTag(tag);
     if (!eqId) return;
     const eq = EQUIPOS.find(e => e.id === eqId);
     const info = infoSensorGlobal(tag);
     const actualizado = fechaUTC(q.subido_en);
-    out.push({ tag, st: q.estado, problemas: q.problemas || [], actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    out.push({ tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
   });
   return out;
 }
 function actualizarBotonSenal() {
   const b = document.getElementById('btnSenal');
   if (!b) return;
-  const l = senalGlobal();
+  const l = senalGlobal().filter(a => a.st !== 'hist');   // activos ahora
   b.textContent = l.length ? `Problemas de señal (${l.length})` : 'Problemas de señal';
   b.classList.toggle('con-problemas', l.length > 0);
 }
 function renderPanelSenal() {
   const gen = calidadGenerado ? new Date(calidadGenerado) : null;
-  let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', '', horaActualizado(gen))}
-    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos (últimas 12 h).
-    • activo en la última hora · ◦ ocurrió antes. «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  const selector = `<label>Monitorear problemas de las últimas:
+        <select onchange="setVentanaSenal(this.value)">
+          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaSenal === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+        </select></label>`;
+  let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', selector, horaActualizado(gen))}
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos.
+    • activo en la última hora · ◦ ocurrió antes en la ventana («Resuelto» si ya no está activo). «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Estado</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
     <th style="text-align:left;min-width:160px;">Problema</th><th>Valor actual</th>`;
   html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
-    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
     const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
     const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0))
       .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div>`).join('');
-    return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : 'Advertencia'}</td>
+    return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
       <td style="text-align:left;font-weight:600;">${a.short}</td>
       <td style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;">${probs}</td>
