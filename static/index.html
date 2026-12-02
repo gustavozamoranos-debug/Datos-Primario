@@ -1424,8 +1424,14 @@ const PLANTA_GRUPOS = {
 };
 // Prefijos para pedir al servidor solo los tags de estos equipos: el tag completo, con ':' y otros
 // separadores como '_' (en la búsqueda '_' calza con cualquier carácter: "S140_CV008" -> "S140:CV008_II")
+// Sensores que también se muestran en otros equipos: las correas 160 comparten el pesómetro del
+// apilador C150APIL:WIT (Gustavo, 02-12-2026)
+const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021'] };
+function esDeEquipo(r, eq, conCompartidos = true) {
+  return r[3] === eq || (conCompartidos && (PLANTA_COMPARTIDOS[r[0]] || []).includes(eq));
+}
 function prefijosPlanta(eqs) {
-  return [...new Set(PLANTA_SENSORES.filter(r => eqs.includes(r[3])).map(r => r[0].replace(/[^A-Za-z0-9_]/g, '_')))].join(',');
+  return [...new Set(PLANTA_SENSORES.filter(r => eqs.some(eq => esDeEquipo(r, eq))).map(r => r[0].replace(/[^A-Za-z0-9_]/g, '_')))].join(',');
 }
 Object.values(PLANTA_GRUPOS).forEach(g => { g.prefijos = prefijosPlanta(g.eqs); });
 const PLANTA_GRUPO_DE = {};
@@ -1443,7 +1449,8 @@ const CAT_PLANTA = {
   otros: { label: 'Otros', color: '#0ea5e9' },
 };
 function sensoresPlanta(eq, conEquipo) {
-  return PLANTA_SENSORES.filter(r => r[3] === eq).map(([tag, desc, uni, , cat]) => ({
+  // En la vista de grupo (conEquipo) el sensor compartido va solo en su equipo, para no repetirlo
+  return PLANTA_SENSORES.filter(r => esDeEquipo(r, eq, !conEquipo)).map(([tag, desc, uni, , cat]) => ({
     tag, short: (conEquipo ? nombrePlanta(eq) + ' ' : '') + (tag.split(':')[1] || tag),
     desc: desc + (uni ? ` [${uni}]` : ''), params: 1, vars: 3, cat
   }));
