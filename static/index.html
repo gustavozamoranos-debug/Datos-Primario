@@ -135,6 +135,7 @@ button.con-problemas { background: #4f46e5 !important; }
 .card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
 .panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
 .pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.pa-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .pa-area { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
 .pa-area h3 { margin: 2px 0 8px; }
 .pa-eq { border-top: 1px solid var(--border); padding: 6px 0; }
@@ -3398,6 +3399,7 @@ function horaActualizado(d) {
   return fechaLocalStr(d) === fechaLocalStr(new Date()) ? h : `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${h}`;
 }
 
+const PA_COLUMNAS = [['chancado', 'tambores'], ['ripios']];
 // Estructura común: áreas lado a lado, equipos desplegables, filas que llevan al sensor
 function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
   const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
@@ -3405,7 +3407,12 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
   const etq = panel === 'senal' ? [['crítico', 'críticos'], ['advertencia', 'advertencias']] : [['crítica', 'críticas'], ['alerta', 'alertas']];
   const vacio = panel === 'senal' ? '✓ Sin problemas de señal' : '✓ Sin alarmas presentes';
   let html = `<div class="pa-areas">`;
-  AREAS.forEach(area => {
+  // Columnas del panel: Chancado con Tambores acidificadores debajo a la izquierda, Ripios a la derecha
+  const enCols = new Set(PA_COLUMNAS.flat());
+  const cols = [...PA_COLUMNAS, ...AREAS.filter(a => !enCols.has(a.id)).map(a => [a.id])];
+  cols.forEach(col => {
+  html += `<div class="pa-col">`;
+  col.map(id => AREAS.find(a => a.id === id)).filter(Boolean).forEach(area => {
     const deArea = lista.filter(a => a.area === area.id);
     html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${deArea.length} ${palabra[deArea.length === 1 ? 0 : 1]}</span></h3>`;
     if (cargado && !deArea.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">${vacio}</p>`;
@@ -3435,6 +3442,8 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
       html += `</div>`;
     });
     html += `</div>`;
+  });
+  html += `</div>`;
   });
   return html + `</div>`;
 }
