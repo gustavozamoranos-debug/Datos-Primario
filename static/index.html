@@ -2174,8 +2174,19 @@ function computeSensorStats() {
       ? currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase()) : null;
     const { st, alarma } = evaluarAlarmaFilas(s.tag, rows, filasCorr);
 
-    return { ...s, avg, st, alarma, hasData: true };
-  });
+    return ajustarPorFeedback({ ...s, avg, st, alarma, hasData: true });
+  }).map(s => s.hasData ? s : ajustarPorFeedback(s));
+}
+// La retroalimentación de los paneles también vale en la lista de la izquierda: una alarma marcada
+// «No real» o enviada a problemas de señal deja de contar, y un sensor enviado desde el panel de
+// señal al de alarmas cuenta como alarma.
+function ajustarPorFeedback(s) {
+  try {
+    if (s.st !== 'ok' && alarmaDescartada({ tag: s.tag, alarma: s.alarma })) return { ...s, st: 'ok', alarma: null };
+    if (s.st === 'ok' && enviadasAAlarmas().some(f => canonTag(f.tag).toUpperCase() === s.tag.toUpperCase()))
+      return { ...s, st: 'warn', alarma: { nivel: 'Usuario' } };
+  } catch (e) { /* retroalimentación aún no cargada */ }
+  return s;
 }
 
 // Actualización continua de datos cada 60 segundos
@@ -3696,6 +3707,7 @@ async function cargarFeedback() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     feedbackLista = data.feedback || [];
   } catch (e) { console.warn('Retroalimentación:', e.message); }
+  renderSensorList();
   if (viewMode === 'senal') renderPanelSenal();
   else if (viewMode === 'alarmas') renderPanelAlarmas();
 }
