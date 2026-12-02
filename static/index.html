@@ -1252,6 +1252,9 @@ const RIPIOS_NOMBRES = {
 };
 const RIPIOS_CORREAS = ['220CV001', '220CV002', '220CV003', '220CV005', '220CV005A', '220CV006', '220CV007', '220CV008'];
 const PREF_RIPIOS = 'S220,RC05,220RC01';
+// Harneros: solo sus señales (S140SN001:…, S140:SN003_AI, S145_SN005:LIT206; «_» = un carácter cualquiera).
+// Antes se pedía todo S140/S145, que incluye los chancadores: 7-8 MB por carga.
+const PREF_HARN_SEC = 'S140SN,S140_SN', PREF_HARN_TER = 'S145SN,S145_SN';
 const CAT_RIPIOS = {
   corriente: { label: 'Corriente / carga', color: '#f97316' },
   temperaturas: { label: 'Temperaturas', color: '#ef4444' },
@@ -1901,10 +1904,10 @@ function sensoresPlanta(eq, conEquipo) {
 
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
-  { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: 'S140', grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
-  ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: 'S140', harnero: e })),
-  { id: 'terciarios', label: 'Harneros terciarios (todos)', titulo: 'Harneros terciarios', prefijos: 'S145', grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
-  ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: 'S145', harnero: e })),
+  { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: PREF_HARN_SEC, grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
+  ...['S140SN001', 'S140SN002', 'S140SN003'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero secundario ${e.slice(1)}`, prefijos: PREF_HARN_SEC, harnero: e })),
+  { id: 'terciarios', label: 'Harneros terciarios (todos)', titulo: 'Harneros terciarios', prefijos: PREF_HARN_TER, grupo: ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'] },
+  ...['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010'].map(e => ({ id: e, label: e.slice(1), titulo: `Harnero terciario ${e.slice(1)}`, prefijos: PREF_HARN_TER, harnero: e })),
   { id: 'RC001', area: 'ripios', label: RIPIOS_NOMBRES.RC001, titulo: 'Ripios · Rotopala RC001', prefijos: PREF_RIPIOS, ripios: 'RC001' },
   { id: 'correas', area: 'ripios', label: 'Correas (todas)', titulo: 'Ripios · Correas', prefijos: PREF_RIPIOS, grupoRipios: RIPIOS_CORREAS },
   ...RIPIOS_CORREAS.map(e => ({ id: e, area: 'ripios', label: RIPIOS_NOMBRES[e], titulo: `Ripios · Correa ${RIPIOS_NOMBRES[e]}`, prefijos: PREF_RIPIOS, ripios: e })),
@@ -2915,12 +2918,13 @@ async function piCargarCrudos() {
 }
 
 async function piCargar() {
-  await piCargarCrudos();
+  // Crudos (12 h) e histórico horario se piden a la vez, no uno tras otro
+  const pCrudos = piCargarCrudos();
   const dDesde = fechaLocal(piDesde), dHasta = fechaLocal(piHasta);
   const cubre = piCache.desde && piCache.desde <= dDesde && piCache.hasta >= dHasta;
   const fresco = !piLive || (Date.now() - piCache.cargadoEn) < 55000;
-  if (cubre && fresco) { dibujarPI(); return; }
-  if (piCargando) return;
+  if (cubre && fresco) { await pCrudos; dibujarPI(); return; }
+  if (piCargando) { await pCrudos; return; }
   piCargando = true;
   if (!piChart) document.getElementById('piPlot').innerHTML = '<div style="color:#fff;padding:40px;text-align:center;font:13px Tahoma,sans-serif;">Cargando…</div>';
   try {
@@ -2936,6 +2940,7 @@ async function piCargar() {
   } finally {
     piCargando = false;
   }
+  await pCrudos;
   dibujarPI();
 }
 
