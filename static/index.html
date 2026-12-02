@@ -132,6 +132,23 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 button.con-alarmas { background: #dc2626 !important; }
 .card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
 .panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
+.pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.pa-area { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.pa-area h3 { margin: 2px 0 8px; }
+.pa-eq { border-top: 1px solid var(--border); padding: 6px 0; }
+.pa-eq-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; flex-wrap: wrap; }
+.pa-eq-head .pa-cnt { font-weight: normal; color: var(--muted); font-size: 0.82rem; }
+.pa-eq-head .pa-crit { background: #FFC7CE; color: #9C0006; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-eq-head .pa-warn { background: #FFEB9C; color: #9C5700; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-eq-head button { margin-left: auto; font-size: 0.75rem; padding: 3px 8px; }
+.pa-eq table.hours-table { margin-top: 6px; font-size: 0.8rem; table-layout: auto; }
+.pa-eq table.hours-table th:first-child, .pa-eq table.hours-table td:first-child { width: 1%; white-space: nowrap; padding: 4px 8px; }
+.pa-eq table.hours-table td, .pa-eq table.hours-table th { padding: 4px 6px; }
+.pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
+.pa-eq table.hours-table td:nth-child(4), .pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
+.pa-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.85rem; }
+.pa-bar select { padding: 4px 6px; border: 1px solid #9ca3af; border-radius: 4px; font-family: inherit; }
+.pa-bar button { font-size: 0.78rem; padding: 4px 10px; background: white; color: var(--text); border: 1px solid var(--border); }
 /* ===== Tendencia estilo PI ProcessBook ===== */
 .pi-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 16px; }
 .pi-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.82rem; margin-bottom: 8px; }
@@ -2553,41 +2570,92 @@ async function cargarAlarmasGlobal() {
   if (viewMode === 'alarmas') renderPanelAlarmas();
 }
 
+let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado
+function paToggleEq(eqId) { paAbiertos[eqId] = !paAbiertos[eqId]; localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); renderPanelAlarmas(); }
+function paTodos(abrir) {
+  [...new Set(alarmasGlobal.map(a => a.eqId))].forEach(id => { paAbiertos[id] = abrir; });
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); renderPanelAlarmas();
+}
+// Abre el equipo con todos sus sensores en alarma seleccionados y graficados
+function verAlarmasEquipo(eqId) {
+  const tags = alarmasGlobal.filter(a => a.eqId === eqId)
+    .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1)).map(a => a.tag);
+  if (!tags.length) return;
+  if (eqId && eqId !== equipoId) setEquipo(eqId);
+  const todos = Object.values(STRUCTURE).flatMap(c => c.sensors);
+  const reales = tags.map(t => { const r = todos.find(x => x.tag.toUpperCase() === canonTag(t).toUpperCase()); return r ? r.tag : t; });
+  reales.forEach(t => {
+    selectedTags.add(t);
+    const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
+    if (cat) expandedCats[cat] = true;
+  });
+  saveSelection();
+  piTrazas = reales.slice(0, PI_MAX_TRAZAS);
+  piGuardar();
+  setView('tabla');
+  const dur = document.getElementById('piDur'); if (dur) dur.value = String(ventanaHoras);
+  piRapido(Math.max(ventanaHoras, 1));
+  const pt = document.getElementById('piTrend');
+  if (pt) pt.scrollIntoView({ block: 'start' });
+}
+
 function renderPanelAlarmas() {
   const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
   let html = `<div class="card"><h2>Panel general de alarmas</h2>
-    <p style="color:var(--muted);margin:0 0 10px;">Alarmas presentes en todas las áreas en ${ventanaHoras === 1 ? 'la última hora' : `las últimas ${ventanaHoras} horas`}
-    (con el motor del equipo funcionando). Actualizado a las ${fmtH(alarmasGlobalEn)}. Haz clic en una fila para ir a la tabla del sensor.</p>`;
+    <div class="pa-bar">
+      <label>Monitorear alarmas de las últimas:
+        <select onchange="setVentana(this.value)">
+          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+        </select>
+      </label>
+      <button type="button" onclick="paTodos(true)">Desplegar todos</button>
+      <button type="button" onclick="paTodos(false)">Contraer todos</button>
+      <span style="color:var(--muted);">Actualizado a las ${fmtH(alarmasGlobalEn)}</span>
+    </div>
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. Haz clic en un equipo para desplegar sus alarmas,
+    en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla del sensor.</p>`;
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
-  else if (!alarmasGlobal.length) html += `<p style="color:#15803d;font-weight:600;">✓ Sin alarmas presentes</p>`;
   const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
+  html += `<div class="pa-areas">`;
   AREAS.forEach(area => {
     const lista = alarmasGlobal.filter(a => a.area === area.id);
-    if (!lista.length) return;
-    html += `<h3 style="margin:16px 0 6px;">${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${lista.length} alarma${lista.length === 1 ? '' : 's'}</span></h3>`;
+    html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${lista.length} alarma${lista.length === 1 ? '' : 's'}</span></h3>`;
+    if (alarmasGlobalEn && !lista.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">✓ Sin alarmas presentes</p>`;
     const eqs = [...new Set(lista.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
     eqs.forEach(eqId => {
       const eq = EQUIPOS.find(e => e.id === eqId);
       const items = lista.filter(a => a.eqId === eqId)
         .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1) || x.short.localeCompare(y.short));
       const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
-      html += `<div style="font-weight:600;margin:10px 0 4px;">${nombreEq}</div>
-        <table class="hours-table panel-alarmas"><thead><tr><th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th>
-        <th style="text-align:left;">Descripción</th><th>Valor</th><th>Límite</th><th>Hora</th></tr></thead><tbody>`;
-      items.forEach(a => {
-        const t = textoAlarma(a);
-        const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
-        html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla de ${a.tag}">
-          <td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
-          <td style="text-align:left;font-weight:600;">${a.short}</td>
-          <td style="text-align:left;">${t.desc}</td>
-          <td style="${color}font-weight:600;">${t.valor}</td><td>${t.limite}</td><td>${t.hora}</td></tr>`;
-      });
-      html += `</tbody></table>`;
+      const nCrit = items.filter(a => a.st === 'crit').length, nWarn = items.length - nCrit;
+      const abierto = !!paAbiertos[eqId];
+      const idJs = String(eqId).replace(/'/g, "\\'");
+      html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${idJs}')">
+          <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
+          ${nCrit ? `<span class="pa-crit">${nCrit} crítica${nCrit === 1 ? '' : 's'}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} alerta${nWarn === 1 ? '' : 's'}</span>` : ''}
+          <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
+          ${eqId ? `<button type="button" onclick="event.stopPropagation(); verAlarmasEquipo('${idJs}')" title="Graficar todos los sensores con alarma de este equipo">Ver en gráfico</button>` : ''}
+        </div>`;
+      if (abierto) {
+        html += `<table class="hours-table panel-alarmas"><thead><tr><th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th>
+          <th style="text-align:left;">Descripción</th><th>Valor</th><th>Límite</th><th>Hora</th></tr></thead><tbody>`;
+        items.forEach(a => {
+          const t = textoAlarma(a);
+          const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+          html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla de ${a.tag}">
+            <td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
+            <td style="text-align:left;font-weight:600;">${a.short}</td>
+            <td style="text-align:left;">${t.desc}</td>
+            <td style="${color}font-weight:600;">${t.valor}</td><td>${t.limite}</td><td>${t.hora}</td></tr>`;
+        });
+        html += `</tbody></table>`;
+      }
+      html += `</div>`;
     });
+    html += `</div>`;
   });
-  setMainHTML(html + `</div>`);
+  setMainHTML(html + `</div></div>`);
 }
 
 // Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
