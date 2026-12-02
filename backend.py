@@ -106,12 +106,19 @@ def _procesar_subida(file, files):
     except Exception as e:
         print(f"WARN leyendo crudos previos: {type(e).__name__}: {e}")
         previos = {}
+    previos = {t: _con_pendiente(t, p) for t, p in previos.items()}
+    for _, d in datos:   # señales sin fila en la base pero con datos pendientes
+        t = (d.get("tag") or "").upper()
+        if t and t not in previos and t in _pendientes:
+            previos[t] = _con_pendiente(t, [])
     for nombre, data in datos:
         try:
             unido, primero = unir_con_previos(data, previos.get((data.get("tag") or "").upper()))
             resultados.append(procesar_desde(unido, primero))
             fila = fila_crudos(unido, nombre)
             if fila:
+                if primero is not None:
+                    fila["_desde_nuevo"] = int((primero - _EPOCH).total_seconds())
                 crudos.append(fila)
         except Exception as e:
             errores.append({"archivo": nombre, "error": f"{type(e).__name__}: {e}"})
@@ -127,6 +134,7 @@ def _procesar_subida(file, files):
         # Datos crudos (último archivo, últimas 12 h) para la tendencia: si fallan no afectan el histórico
         try:
             guardar_crudos(crudos)
+            _escribir_vencidos()
         except Exception as e:
             print(f"WARN crudos: {type(e).__name__}: {e}")
 
@@ -301,13 +309,127 @@ def procesar_desde(data: dict, primero):
     return res
 
 
-def guardar_crudos(filas: list):
-    """Reemplaza los datos crudos de cada señal (una fila por tag) en lotes."""
-    # Si llega dos veces el mismo tag en un envío, se queda el último
-    por_tag = {f["tag"].upper(): f for f in filas if f}
-    filas = list(por_tag.values())
+# ===== Escritura diferida de crudos_ultimo =====
+# Cada fila guarda 12 h de puntos (~70 kB): reescribirla en cada subida (cada señal llega cada
+# pocos minutos) gastaba el presupuesto de Disk IO de Supabase (~200 MB/h de WAL). Ahora cada
+# señal se escribe en la base como máximo cada CRUDOS_ESCRITURA_SEG; entre medio, los puntos
+# nuevos quedan en memoria (solo el tramo nuevo, unos minutos por señal) y se suman al leer.
+# Al apagarse el servicio se escriben los pendientes.
+CRUDOS_ESCRITURA_SEG = 20 * 60
+_pendientes = {}        # TAG -> {"puntos": [[seg, v], ...] tramo nuevo, "fila": metadatos de la última subida}
+_ult_escritura = {}     # TAG -> time.time() de la última escritura en la base
+_pend_lock = threading.Lock()
+
+
+def _mezclar(base, tramo):
+    """Puntos guardados + tramo nuevo (el tramo reemplaza lo guardado en su rango), recortado a 12 h."""
+    if not tramo:
+        return list(base or [])
+    t0, t1 = tramo[0][0], tramo[-1][0]
+    pts = [p for p in (base or []) if p[0] < t0 or p[0] > t1] + list(tramo)
+    pts.sort(key=lambda p: p[0])
+    limite = pts[-1][0] - CRUDOS_HORAS * 3600
+    return [p for p in pts if p[0] >= limite]
+
+
+def _con_pendiente(tag: str, puntos):
+    with _pend_lock:
+        pend = _pendientes.get((tag or "").upper())
+        tramo = list(pend["puntos"]) if pend else None
+    return _mezclar(puntos, tramo) if tramo else puntos
+
+
+def _fila_completa(meta: dict, puntos) -> dict:
+    fila = dict(meta, puntos=puntos, n=len(puntos))
+    if puntos:
+        fila["desde"] = (_EPOCH + timedelta(seconds=puntos[0][0])).isoformat()
+        fila["hasta"] = (_EPOCH + timedelta(seconds=puntos[-1][0])).isoformat()
+    return fila
+
+
+def _aplicar_pendientes(filas: list) -> list:
+    """Suma a las filas leídas de la base los puntos aún no escritos."""
+    with _pend_lock:
+        pend = {t: (list(p["puntos"]), p["fila"]) for t, p in _pendientes.items()}
+    if not pend:
+        return filas
+    out = []
+    for f in filas:
+        p = pend.get((f.get("tag") or "").upper())
+        if p and "puntos" in f:
+            cols = set(f)   # se devuelven las mismas columnas pedidas
+            completa = _fila_completa(dict(f, **p[1]), _mezclar(f.get("puntos"), p[0]))
+            f = {k: completa.get(k) for k in cols}
+        out.append(f)
+    return out
+
+
+def _upsert_crudos(filas: list):
     for i in range(0, len(filas), 20):
         _ejecutar(supabase.table("crudos_ultimo").upsert(filas[i:i + 20], on_conflict="tag"))
+
+
+def guardar_crudos(filas: list):
+    """Guarda los datos crudos de cada señal (una fila por tag con sus 12 h). Escribe en la base las
+    señales que no se escriben hace CRUDOS_ESCRITURA_SEG; las demás quedan pendientes en memoria."""
+    # Si llega dos veces el mismo tag en un envío, se queda el último
+    por_tag = {f["tag"].upper(): f for f in filas if f}
+    ahora = time.time()
+    escribir = []
+    with _pend_lock:
+        for tag, f in por_tag.items():
+            if ahora - _ult_escritura.get(tag, 0) >= CRUDOS_ESCRITURA_SEG:
+                escribir.append(f)
+                continue
+            # Tramo pendiente: desde el inicio del pendiente anterior (o el último punto ya escrito)
+            prev = _pendientes.get(tag)
+            desde = prev["puntos"][0][0] if prev and prev["puntos"] else f.get("_desde_nuevo")
+            pts = f["puntos"] if desde is None else [p for p in f["puntos"] if p[0] >= desde]
+            _pendientes[tag] = {"puntos": pts, "fila": {k: v for k, v in f.items() if k not in ("puntos", "_desde_nuevo")}}
+    if escribir:
+        _upsert_crudos([{k: v for k, v in f.items() if k != "_desde_nuevo"} for f in escribir])
+        with _pend_lock:
+            for f in escribir:
+                _ult_escritura[f["tag"].upper()] = ahora
+                _pendientes.pop(f["tag"].upper(), None)
+
+
+def _escribir_pendientes(solo_vencidos: bool, maximo: int = None):
+    """Escribe en la base los pendientes (todos, o los de señales sin escribir hace CRUDOS_ESCRITURA_SEG)."""
+    ahora = time.time()
+    with _pend_lock:
+        tags = [t for t in _pendientes if not solo_vencidos or ahora - _ult_escritura.get(t, 0) >= CRUDOS_ESCRITURA_SEG]
+    tags = tags[:maximo] if maximo else tags
+    if not tags:
+        return
+    base = _crudos_previos(tags)
+    filas = []
+    with _pend_lock:
+        for t in tags:
+            p = _pendientes.get(t)
+            if p:
+                filas.append(_fila_completa(p["fila"], _mezclar(base.get(t), p["puntos"])))
+    if filas:
+        _upsert_crudos(filas)
+        with _pend_lock:
+            for f in filas:
+                _ult_escritura[f["tag"].upper()] = ahora
+                _pendientes.pop(f["tag"].upper(), None)
+
+
+def _escribir_vencidos():
+    """Señales que dejaron de llegar: sus pendientes se escriben igual pasado el plazo (de a 40 por subida)."""
+    _escribir_pendientes(True, 40)
+
+
+@app.on_event("shutdown")
+def _al_apagar():
+    if supabase:
+        try:
+            _escribir_pendientes(False)
+            print("Crudos pendientes escritos al apagar")
+        except Exception as e:
+            print(f"WARN crudos pendientes al apagar: {type(e).__name__}: {e}")
 
 
 def fila_crudos(data: dict, archivo: str):
@@ -386,7 +508,7 @@ def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pag
         pagina = _ejecutar(q.order("tag").range(inicio, inicio + por_pagina - 1)).data or []
         filas.extend(pagina)
         if len(pagina) < por_pagina:
-            return filas
+            return _aplicar_pendientes(filas)
         inicio += por_pagina
 
 
