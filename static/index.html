@@ -987,10 +987,10 @@ const RIPIOS_SENSORES = [
   ["S220CV006:TE2802_02", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
   ["S220CV006:TE2802_03", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
   ["S220CV006:TE2802_04", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:NE2819_01", "Alarma Vibración Reductor 1", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_02", "Alarma Vibración Reductor 2", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_03", "Alarma Vibración Reductor 3", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_04", "Alarma Vibración Reductor 4", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_01", "Vibración Motor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_02", "Vibración Motor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_03", "Vibración Reductor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
+  ["S220CV006:NE2819_04", "Vibración Reductor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_01", "Alarma Vibración Motor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_02", "Alarma Vibración Motor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
   ["S220CV006:NE2723_03", "Alarma Vibración Reductor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
@@ -1028,10 +1028,10 @@ const RIPIOS_SENSORES = [
   ["S220RC001:II", "220: % de carga motor rueda de capachos", "%", "RC001", "corriente"],
   ["S220ROT:GPSY", "220: GPS Cabina Rotopala coordenada Y", "", "RC001", "otros"],
   ["S220RC001:SE2524_V_GPS", "220: Velocidad Orugas Rotopala", "%", "RC001", "otros"],
-  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
+  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
   ["RC05_220TE2511_03", "TEMPERATURA RADIAL REDUCTOR", "", "RC001", "temperaturas"],
   ["RC05_220TE2511_04", "TEMPERATURA LADO DISCO RADIAL", "", "RC001", "temperaturas"],
   ["RC05_220TE2511_05", "TEMPERATURA LADO DISCO AXIAL", "", "RC001", "temperaturas"],
@@ -1168,6 +1168,33 @@ UMBRALES['S220RC001:SE2524_V_GPS'] = { alarma_alta: 70 };   // velocidad orugas 
 // Torques de Spreader, Puente y Tripper: alarma en ±100 % (los negativos son normales bajo -100)
 RIPIOS_SENSORES.forEach(([tag]) => { if (/^S220[A-Z0-9]+:TORQ_/.test(tag)) UMBRALES[tag] = { alarma_alta: 100, alarma_baja: -100 }; });
 UMBRALES['220RC01_220WE2510_01_01'] = { alarma_alta: 608, alarma_alta_alta: 700 };   // fuerza lateral cola
+// Alarmas de las planillas «Vibraciones área 220 y 160 (alarma, trip y estado)» (02-08-2023) y
+// «Temperaturas Ripios» (07-12-2020). No reemplazan los valores que Gustavo ya entregó.
+const ALARMAS_ARCHIVO = {};
+const _arch = (tags, h, hh) => tags.forEach(t => { ALARMAS_ARCHIVO[t] = hh != null ? { alarma_alta: h, alarma_alta_alta: hh } : { alarma_alta: h }; });
+const _rango = (fmt, a, b) => Array.from({ length: b - a + 1 }, (_, i) => fmt(String(a + i).padStart(2, '0')));
+// Rotopala RC001
+_arch(_rango(n => `S220:RC05_220TE2501_${n}_V`, 1, 6), 130, 155);          // bobinas motor disco
+_arch(['S220:RC05_220TE2502_01_V', 'S220:RC05_220TE2502_02_V'], 90, 110);   // descansos motor disco
+_arch(['S220RC001:220TE2519_01_V'], 40, 60);                                 // TK unidad hidráulica
+// CV001
+_arch(_rango(n => `RC05_220NE2508_${n}`, 1, 4), 5);                          // vibración motores (solo H)
+// CV003
+_arch(['S220CV003_NE2122_01:M1', 'S220CV003_NE2122_03:M1', 'S220CV003_NE2122_04:M2'], 8, 12);
+_arch(['S220CV003_NE2122_02:M2'], 6, 8);
+_arch(_rango(n => `S220CV003_TE2101_${n}:${+n <= 6 ? 'M1' : 'M2'}`, 1, 12), 130, 155);   // bobinas motores
+// CV005
+_arch(['S220CV005_NE2622_01:M1'], 12, 16);                                   // vibración motor 1
+_arch(['S220CV005_NE2622_01:R1'], 6, 8);                                     // vibración reductor 1 (RC06_220NE2622_02)
+_arch(_rango(n => `S220CV005_TE2601_${n}:M1`, 1, 6), 130, 155);              // bobinas motor 1
+// CV006
+_arch(_rango(n => `S220CV006:NE2723_${n}`, 1, 4), 6, 8);                     // vibración motores 1-2 y reductores 1-2
+_arch(['S220CV006:NE2819_01'], 8, 12);                                       // vibración motor 3
+_arch(['S220CV006:NE2819_02'], 12, 16);                                      // vibración motor 4
+_arch(['S220CV006:NE2819_03', 'S220CV006:NE2819_04'], 6, 8);                // vibración reductores 3-4
+_arch([..._rango(n => `S220CV006:TE2702_${n}`, 1, 4), ..._rango(n => `S220CV006:TE2802_${n}`, 1, 4)], 90, 110);   // descansos motores
+_arch(_rango(n => `S220CV006:TE2811_${n}`, 1, 4), 90, 110);                  // poleas
+Object.entries(ALARMAS_ARCHIVO).forEach(([t, u]) => { if (!UMBRALES[t]) UMBRALES[t] = u; });
 UMBRALES['220RC01_220WE2510_01_02'] = { alarma_alta: 620, alarma_alta_alta: 689 };   // fuerza lateral cabeza
 
 const RIPIOS_INFO = {};
