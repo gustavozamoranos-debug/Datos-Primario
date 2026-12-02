@@ -215,9 +215,9 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-btns button.fb-real:hover { background: #bbf7d0; }
 .fb-btns button.fb-falso { background: #fee2e2; border: 1px solid #ef4444; }
 .fb-btns button.fb-falso:hover { background: #fecaca; }
-.fb-btns button.fb-senal { background: #fff; border: 1px solid #e11d1d; }
+.fb-btns button.fb-senal { background: #fff; border: 1px solid #3b9ee0; }
 .fb-btns button.fb-senal:hover { background: #fee2e2; }
-.ico-alerta { width: 1em; height: 0.92em; vertical-align: -0.12em; }
+.ico-alerta { width: 1.2em; height: 1.15em; vertical-align: -0.2em; }
 .fb-ok { font-size: 0.8rem; color: #15803d; font-weight: 700; margin-left: 6px; white-space: nowrap; }
 .pa-eq table.hours-table.senal td, .pa-eq table.hours-table.senal th { padding: 4px 4px; }
 .fb-celda { white-space: nowrap; padding-left: 4px !important; padding-right: 4px !important; }
@@ -226,7 +226,10 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-celda .fb-ok { margin-left: 0; }
 .fb-btns button.fb-elegido { box-shadow: 0 0 0 2px currentColor inset; }
 .fb-btns button.fb-real.fb-elegido { color: #22c55e; }
-.fb-btns button.fb-senal.fb-elegido { color: #e11d1d; }
+.fb-btns button.fb-senal.fb-elegido { color: #3b9ee0; }
+.fb-btns button.fb-alarma { background: #fff; border: 1px solid #e11d1d; }
+.fb-btns button.fb-alarma:hover { background: #fee2e2; }
+.fb-btns button.fb-alarma.fb-elegido { color: #e11d1d; }
 .fb-lista { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; }
 .fb-lista summary { cursor: pointer; font-weight: 600; }
 .fb-lista table { margin-top: 6px; }
@@ -541,7 +544,7 @@ function textoAlarma(s) {
   const valor = a.valor != null
     ? `${fmt(a.valor)}${uni}`
     : '';
-  const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
+  const limite = s.desdeSenal ? 'Enviada desde señal' : a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
   const hora = a.horaEvento || (a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '');
   return { desc: desc || s.short, valor, limite, hora, uni };
 }
@@ -3377,10 +3380,29 @@ async function cargarAlarmasGlobal() {
       const actual = ultFila ? (ultFila.final != null ? ultFila.final : ultFila.promedio) : null;
       out.push({ tag, st, alarma, actualizado, actual, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
     });
-    alarmasGlobal = out.filter(a => !alarmaDescartada(a));   // las marcadas «No real» no cuentan
+    // Sensores enviados por el usuario desde el panel de problemas de señal
+    enviadasAAlarmas().forEach(f => {
+      const tag = canonTag(f.tag);
+      const eqId = equipoIdDeTag(tag);
+      if (!eqId) return;
+      const previa = out.find(a => a.tag.toUpperCase() === tag.toUpperCase());
+      if (previa) { previa.desdeSenal = true; previa.tagFb = f.tag; return; }
+      const info = infoSensorGlobal(tag);
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      const rows = porTag[tag.toUpperCase()] || [];
+      const ult = [...rows].sort((x, y) => (x.fecha + String(x.hora).padStart(2, '0')).localeCompare(y.fecha + String(y.hora).padStart(2, '0'))).pop();
+      const q = calidadDe(tag);
+      const marcado = fechaUTC(f.creado_en);
+      out.push({ tag, tagFb: f.tag, desdeSenal: true, st: 'warn',
+        alarma: { nivel: 'Usuario', horaEvento: marcado ? horaActualizado(marcado) : '' },
+        actualizado: ult && ult.fecha_proceso ? fechaUTC(ult.fecha_proceso) : null,
+        actual: ult ? (ult.final != null ? ult.final : ult.promedio) : (q && q.ultimo ? q.ultimo.v : null),
+        short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    });
+    alarmasGlobal = out.filter(a => a.desdeSenal || !alarmaDescartada(a));   // las marcadas «No real» no cuentan
     alarmasGlobalEn = new Date();
     alarmasGlobalError = '';
-    checkAndNotify(out);
+    checkAndNotify(out.filter(a => !a.desdeSenal));
   } catch (e) {
     alarmasGlobalError = e.message;
   }
@@ -3522,7 +3544,7 @@ function renderPanelAlarmas() {
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th><th title="👍 real · 👎 no real · ⚠ es un problema de señal">¿Real?</th>`;
+    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th><th title="👍 real · 👎 no real · engranaje: es un problema de señal">¿Real?</th>`;
   html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
     const t = textoAlarma(a);
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
@@ -3582,7 +3604,7 @@ function renderPanelSenal() {
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
   // Anchos: «Problema» se lleva la mayor parte; las columnas cortas se ajustan a su contenido
   const cab = `<th style="text-align:left;width:1%;">Estado</th><th style="text-align:left;width:1%;">Sensor</th><th style="text-align:left;width:28%;">Descripción</th>
-    <th style="text-align:left;min-width:100px;width:72%;">Problema</th><th style="width:1%;">Valor actual</th><th style="width:1%;" title="👍 real · 👎 no real">¿Real?</th>`;
+    <th style="text-align:left;min-width:100px;width:72%;">Problema</th><th style="width:1%;">Valor actual</th><th style="width:1%;" title="👍 real · 👎 no real · triángulo: es una alarma de proceso">¿Real?</th>`;
   html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
@@ -3614,13 +3636,17 @@ function botonesFeedback(a, p) {
   const det = escHtml(jsStr(textoProblema(p)));
   const no = `<button type="button" class="fb-falso" title="No es un problema real: deja de mostrarse en esta señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${p.nivel || ''}', '${det}', this)">👎</button>`;
   // Ya respondido: queda solo la opción elegida; un clic sobre ella la deshace
-  if (p.regla === 'manual') return `<span class="fb-btns"><button type="button" class="fb-senal fb-elegido" title="Enviado desde el panel de alarmas. Clic para devolverlo a alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'reactivar', '', '', this)">${ICO_ALERTA}</button></span>`;
+  if (p.regla === 'manual') return `<span class="fb-btns"><button type="button" class="fb-senal fb-elegido" title="Enviado desde el panel de alarmas. Clic para devolverlo a alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'reactivar', '', '', this)">${ICO_SENAL}</button></span>`;
   if (p.confirmado) return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmado como problema real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
-  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}</span>`;
+  const alarma = `<button type="button" class="fb-alarma" title="Es una alarma de proceso, no de la señal: envía este sensor al panel de alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'a_alarmas', 'real', '${p.nivel || ''}', '${det}', this)">${ICO_ALERTA}</button>`;
+  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}${alarma}</span>`;
 }
+// Sensores enviados desde el panel de señal al de alarmas (regla «a_alarmas»)
+function enviadasAAlarmas() { return feedbackLista.filter(f => f.regla === 'a_alarmas' && f.veredicto === 'real'); }
 // Alarmas: misma retroalimentación (regla «alarma_H», «alarma_HH», …). «No real» oculta esa alarma
 // de ese sensor por 12 h (una alarma no se silencia para siempre); «Real» la deja confirmada.
 const FB_ALARMA_HORAS = 12;
+const ICO_SENAL = '<svg class="ico-alerta" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(10 10)" fill="#3b9ee0" stroke="#111" stroke-width="1"><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(0)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(45)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(90)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(135)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(180)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(225)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(270)"/><rect x="-1.8" y="-9.2" width="3.6" height="4" rx="0.6" transform="rotate(315)"/><circle r="6.6"/></g><circle cx="10" cy="10" r="2.8" fill="#fff" stroke="#111" stroke-width="1"/><path d="M17 11.5 11 22.5h12z" fill="#facc15" stroke="#111" stroke-width="1.2" stroke-linejoin="round"/><rect x="16.4" y="15" width="1.2" height="4" rx="0.5" fill="#111"/><circle cx="17" cy="20.6" r="0.75" fill="#111"/></svg>';   // enviar a problemas de señal
 const ICO_ALERTA = '<svg class="ico-alerta" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 1.5 1 20.5h22z" fill="#e11d1d" stroke="#e11d1d" stroke-width="2" stroke-linejoin="round"/><rect x="10.8" y="7.5" width="2.4" height="7.5" rx="1.1" fill="#fff"/><circle cx="12" cy="17.6" r="1.4" fill="#fff"/></svg>';
 function fbVigente(tag, regla) {
   const t = String(tag || '').toUpperCase();
@@ -3638,13 +3664,14 @@ function alarmaDescartada(a) {
   return !!hasta && hasta > new Date();
 }
 function botonesFeedbackAlarma(a) {
+  if (a.desdeSenal) return `<span class="fb-btns"><button type="button" class="fb-alarma fb-elegido" title="Enviada desde el panel de problemas de señal. Clic para devolverla a señal" onclick="event.stopPropagation(); fbMarcar('${escHtml(jsStr(a.tagFb))}', 'a_alarmas', 'reactivar', '', '', this)">${ICO_ALERTA}</button></span>`;
   const f = fbVigente(a.tag, reglaAlarma(a));
   const tag = escHtml(jsStr(a.tag)), regla = escHtml(jsStr(reglaAlarma(a)));
   const t = textoAlarma(a);
   const det = escHtml(jsStr(`${t.desc}: ${t.valor} (${t.limite}) ${t.hora}`));
   const nivel = escHtml(jsStr((a.alarma && a.alarma.nivel) || ''));
   const no = `<button type="button" class="fb-falso" title="No real: oculta esta alarma de este sensor por ${FB_ALARMA_HORAS} h" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${nivel}', '${det}', this)">👎</button>`;
-  const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', 'warn', '${det}', this)">${ICO_ALERTA}</button>`;
+  const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', 'warn', '${det}', this)">${ICO_SENAL}</button>`;
   if (f && f.veredicto === 'real') return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmada como alarma real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
   return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}</span>`;
 }
@@ -3674,22 +3701,22 @@ async function cargarFeedback() {
 }
 function htmlListaNoReales(deAlarmas) {
   const esAlarma = f => String(f.regla || '').startsWith('alarma_');
-  const delPanel = feedbackLista.filter(f => f.regla !== 'manual' && esAlarma(f) === !!deAlarmas);
+  const delPanel = feedbackLista.filter(f => f.regla !== 'manual' && f.regla !== 'a_alarmas' && esAlarma(f) === !!deAlarmas);
   const noReales = delPanel.filter(f => f.veredicto === 'falso' && (!deAlarmas || alarmaNoRealHasta(f) > new Date()));
   // En el panel de alarmas también se listan las enviadas a problemas de señal (se pueden devolver)
-  const enviadas = deAlarmas ? feedbackLista.filter(f => f.regla === 'manual' && f.veredicto === 'real') : [];
+  const enviadas = deAlarmas ? feedbackLista.filter(f => f.regla === 'manual' && f.veredicto === 'real') : enviadasAAlarmas();
   const reales = delPanel.filter(f => f.veredicto === 'real').length;
   if (!noReales.length && !reales && !enviadas.length) return '';
   const filas = [...noReales, ...enviadas].map(f => {
     const fecha = fechaUTC(f.creado_en);
     const hasta = deAlarmas && f.regla !== 'manual' ? alarmaNoRealHasta(f) : null;
-    const problema = f.regla === 'manual' ? ICO_ALERTA + ' Enviada a problemas de señal' : deAlarmas ? 'Alarma ' + String(f.regla).slice(7) : (REGLA_LABEL[f.regla] || f.regla);
-    return `<tr><td style="text-align:left;font-weight:600;">${escHtml(f.tag)}</td><td style="text-align:left;">${f.regla === 'manual' ? problema : escHtml(problema)}</td>
+    const problema = f.regla === 'manual' ? ICO_SENAL + ' Enviada a problemas de señal' : f.regla === 'a_alarmas' ? ICO_ALERTA + ' Enviada al panel de alarmas' : deAlarmas ? 'Alarma ' + String(f.regla).slice(7) : (REGLA_LABEL[f.regla] || f.regla);
+    return `<tr><td style="text-align:left;font-weight:600;">${escHtml(f.tag)}</td><td style="text-align:left;">${['manual', 'a_alarmas'].includes(f.regla) ? problema : escHtml(problema)}</td>
       <td style="text-align:left;white-space:normal;">${escHtml(f.detalle)}</td><td>${fecha ? horaActualizado(fecha) : ''}${hasta ? `<div class="pa-sub">oculta hasta ${horaActualizado(hasta)}</div>` : ''}</td>
-      <td><button type="button" onclick="fbMarcar('${escHtml(jsStr(f.tag))}', '${escHtml(jsStr(f.regla))}', 'reactivar', '', '', this)" title="Volver a mostrar">${f.regla === 'manual' ? 'Devolver a alarmas' : 'Reactivar'}</button></td></tr>`;
+      <td><button type="button" onclick="fbMarcar('${escHtml(jsStr(f.tag))}', '${escHtml(jsStr(f.regla))}', 'reactivar', '', '', this)" title="Volver a mostrar">${f.regla === 'manual' ? 'Devolver a alarmas' : f.regla === 'a_alarmas' ? 'Devolver a señal' : 'Reactivar'}</button></td></tr>`;
   }).join('');
   return `<details class="fb-lista" ${fbAbierta ? 'open' : ''} ontoggle="fbAbierta = this.open">
-    <summary>👎 Marcadas como «No real» (${noReales.length}) · 👍 confirmadas como reales: ${reales}${deAlarmas ? ` · ${ICO_ALERTA} enviadas a problemas de señal: ${enviadas.length}` : ''}</summary>
+    <summary>👎 Marcadas como «No real» (${noReales.length}) · 👍 confirmadas como reales: ${reales}${deAlarmas ? ` · ${ICO_SENAL} enviadas a problemas de señal: ${enviadas.length}` : ` · ${ICO_ALERTA} enviadas a alarmas: ${enviadas.length}`}</summary>
     ${filas ? `<table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">${deAlarmas ? 'Alarma' : 'Problema'}</th><th style="text-align:left;">Detalle al marcarlo</th><th>Marcado</th><th></th></tr></thead><tbody>${filas}</tbody></table>`
       : '<p style="color:var(--muted);margin:6px 0;">Ninguno.</p>'}
   </details>`;
