@@ -8,7 +8,7 @@ Reglas:
  4. saturacion  - señal pegada en el tope (o piso) del instrumento
  5. picos       - cambios más rápidos de lo físicamente posible (max_cambio_min) o puntos aislados
                   muy lejos de la mediana de sus vecinos (filtro de Hampel, robusto a los propios picos)
- 6. oscilacion  - muchos saltos grandes por hora (señal que va y viene entre extremos)
+ 6. oscilacion  - muchos saltos grandes por hora (señal que va y viene entre extremos); solo temperaturas
  7. par         - dos sensores redundantes (A/B) que se separan más de `tol_par`
  8. sin_datos   - el archivo de la señal no se sube hace más de 30 minutos
 
@@ -21,7 +21,8 @@ from statistics import median
 from typing import Dict, List, Optional
 
 # Límites por defecto. La tabla `calidad_limites` en Supabase, si existe, los reemplaza.
-_TEMP = dict(tipo="analogica", rango_min=0, rango_max=150, max_cambio_min=3, tol_fija=0.05, fija_min=60, detectar_picos=True)
+_TEMP = dict(tipo="analogica", rango_min=0, rango_max=150, max_cambio_min=3, tol_fija=0.05, fija_min=60, detectar_picos=True,
+             detectar_oscilacion=True)   # la oscilación anormal solo se evalúa en temperaturas
 _PRES = dict(tipo="analogica", rango_min=0, rango_max=500, max_cambio_min=None, tol_fija=0.05, fija_min=60, detectar_picos=True)
 _PCT = dict(tipo="analogica", rango_min=-0.5, rango_max=100.5, max_cambio_min=None, tol_fija=0.05, fija_min=120, detectar_picos=True)
 _BOMBA = dict(_PRES, rango_min=-250, rango_max=250)
@@ -222,12 +223,9 @@ def _defecto_por_tipo(tag: str) -> dict:
         return dict(_TEMP)
     if sen.startswith("VIT"):
         # Detenido, el sensor marca -0,1 a -0,2: no es falla
-        lim = dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
-                   fija_min=60, detectar_picos=False)
-        if _partes_harnero(tag) or "SN" in _equipo(tag):
-            # Cajas de harneros: oscilar es normal; solo cuenta como problema si supera la alarma (10 gE3)
-            lim["osc_desde"] = 10.0
-        return lim
+        # Oscilar es normal en vibración: si supera su límite, es alarma (panel de alarmas), no falla de señal
+        return dict(tipo="analogica", rango_min=-0.5, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=60, detectar_picos=False)
     if sen.startswith("LIT"):
         if "CR" in _equipo(tag):
             return dict(_PCT, rango_max=None)   # nivel de chancadores: aún sin rango confirmado (se ven > 100)
@@ -440,11 +438,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
             if abs(vals[i] - med) > max(4 * mad, umbral_abs):
                 picos.append((validos[i][0], vals[i], med))
     # 6. Oscilación entre extremos: saltos > 40% del rango, contados por hora
-    #    (con «osc_desde», solo los saltos que llegan sobre ese valor: p. ej. vibración de harneros)
-    if len(validos) > 2:
-        osc_desde = lim.get("osc_desde")
-        saltos = [t2 for (t1, v1), (t2, v2) in zip(validos, validos[1:]) if abs(v2 - v1) > 0.4 * span
-                  and (osc_desde is None or max(v1, v2) > osc_desde)]
+    #    Solo en temperaturas (detectar_oscilacion): en vibración, corriente, presión, etc. no aplica
+    if lim.get("detectar_oscilacion") and len(validos) > 2:
+        saltos = [t2 for (t1, v1), (t2, v2) in zip(validos, validos[1:]) if abs(v2 - v1) > 0.4 * span]
         por_hora: Dict[int, int] = {}
         for t in saltos:
             por_hora[int(t // 3600)] = por_hora.get(int(t // 3600), 0) + 1
