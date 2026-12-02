@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 import threading
+import gc
+import ctypes
 import httpx
 import shutil
 from datetime import datetime, date, timedelta
@@ -497,25 +499,45 @@ def _limites_calidad():
     return data
 
 
-def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pagina: int = 100):
+def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pagina: int = 100,
+                        compactar: bool = False):
     """Lee crudos_ultimo en páginas chicas: de una vez (~30 MB) la consulta supera el statement timeout
-    de Supabase y falla (pasaba con la calidad de señal cada minuto)."""
+    de Supabase y falla (pasaba con la calidad de señal cada minuto).
+
+    compactar: cada punto pasa a una tupla y los instantes y valores repetidos se comparten (hay ~1,5 M
+    de puntos pero solo ~40 mil instantes y ~150 mil valores distintos). Baja ~120 MB la memoria del
+    detector de calidad, que con listas rozaba el límite de 512 MB de Render."""
     filas, inicio = [], 0
+    T, V = {}, {}
     while True:
         q = _filtro_prefijos(supabase.table("crudos_ultimo").select(columnas), prefijos)
         if lista:
             q = q.in_("tag", lista)
         pagina = _ejecutar(q.order("tag").range(inicio, inicio + por_pagina - 1)).data or []
+        if compactar:
+            for f in pagina:
+                f["puntos"] = [(T.setdefault(t, t), V.setdefault(v, v)) for t, v in (f.get("puntos") or [])]
         filas.extend(pagina)
         if len(pagina) < por_pagina:
             return _aplicar_pendientes(filas)
         inicio += por_pagina
 
 
+def _liberar_memoria():
+    """Devuelve al sistema la memoria ya liberada (evita que el proceso crezca hasta el límite)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 def _calcular_calidad():
-    filas = _crudos_por_paginas("tag,subido_en,puntos")
+    filas = _crudos_por_paginas("tag,subido_en,puntos", compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
+    del filas
     _calidad_cache.update(t=time.time(), data=data)
+    _liberar_memoria()
     return data
 
 
