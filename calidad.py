@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 _TEMP = dict(tipo="analogica", rango_min=0, rango_max=150, max_cambio_min=3, tol_fija=0.05, fija_min=60, detectar_picos=True)
 _PRES = dict(tipo="analogica", rango_min=0, rango_max=500, max_cambio_min=None, tol_fija=0.05, fija_min=60, detectar_picos=True)
 _PCT = dict(tipo="analogica", rango_min=-0.5, rango_max=100.5, max_cambio_min=None, tol_fija=0.05, fija_min=120, detectar_picos=True)
-_BOMBA = dict(_PRES, rango_min=-250, rango_max=250, fija_cero_normal=True)
+_BOMBA = dict(_PRES, rango_min=-250, rango_max=250)
 LIMITES_DEFECTO: Dict[str, dict] = {
     "S110CR001:II": dict(tipo="analogica", rango_min=0, rango_max=400, max_cambio_min=None, tol_fija=0.05, fija_min=30, detectar_picos=False),
     "S110CR01:TIT028A": dict(_TEMP, par="S110CR01:TIT028B", tol_par=5),
@@ -36,7 +36,7 @@ LIMITES_DEFECTO: Dict[str, dict] = {
     "S110CR01:PIT017": dict(_PRES),
     "S110CR01:PIT019": dict(_PRES, rango_max=150),
     "S110CR01:PIT020": dict(_PRES, rango_max=150),
-    # Bombas 21-24: los negativos son normales y con la bomba detenida la señal queda fija en 0
+    # Bombas 21-24: los valores negativos son normales
     "S110CR001:DPI023": dict(_BOMBA, respaldo=True),   # BBA 23, respaldo de DPI024
     "S110CR001:DPI024": dict(_BOMBA),                  # BBA 24
     "S110CR001:DPI025": dict(_BOMBA, respaldo=True),   # BBA 21, respaldo de DPI026
@@ -313,8 +313,6 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         frac = _operando_fraccion(corriente, a, b, umbral) if corriente else None
         if es_corr and v <= umbral:
             continue   # corriente en 0 = equipo detenido, no es falla
-        if lim.get("fija_cero_normal") and abs(v) <= 0.5:
-            continue   # fija en 0 = bomba detenida, no es falla
         # Solo cuenta el tiempo con el equipo operando: si estuvo detenido parte del tramo,
         # la señal debe seguir fija al menos `fija_min` minutos con el equipo en marcha
         op_seg = (b - a) * frac if frac is not None else (b - a)
