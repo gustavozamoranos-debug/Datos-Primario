@@ -2708,15 +2708,15 @@ function renderPanelAlarmas() {
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th>Valor alarma</th><th>Límite</th><th>Valor actual</th>`;
+    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th>`;
   html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
     const t = textoAlarma(a);
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
     return `<td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
       <td style="text-align:left;font-weight:600;">${a.short}</td>
       <td style="text-align:left;">${t.desc}</td>
-      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td><td>${t.limite}</td>
-      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td>`;
+      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td>
+      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td><td>${t.limite}</td>`;
   }, !!alarmasGlobalEn);
   setMainHTML(html + `</div>`);
 }
