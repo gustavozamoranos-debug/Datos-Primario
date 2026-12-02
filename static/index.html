@@ -103,6 +103,7 @@
   .excel-dropdown-sep { border-top: 1px solid var(--border); margin: 4px 0; }
   .spark { height: 40px; display: flex; align-items: end; gap: 2px; margin-top: 8px; }
   .spark div { flex: 1; background: var(--primary); border-radius: 2px 2px 0 0; opacity: 0.7; }
+  #status:empty { display: none; }
   #status { padding: 8px 20px; background: #fffbeb; color: #92400e; font-size: 0.85rem; text-align: center; }
 
 .resumen-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -226,7 +227,6 @@ button.con-problemas { background: #4f46e5 !important; }
 <header>
   <div>
     <h1 id="titulo">Monitoreo Chancado Primario</h1>
-    <div class="info">Réplica del Excel · Datos horarios por turno</div>
   </div>
   <div class="controls">
     <label>Sección: <select id="area" onchange="setArea(this.value)"></select></label>
@@ -243,8 +243,8 @@ button.con-problemas { background: #4f46e5 !important; }
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
+    <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
-  <div class="info">Último: <span id="ultimo">-</span> · Ahora: <span id="horaActual">-</span></div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
 <div class="layout">
@@ -882,6 +882,7 @@ const HARNEROS = {
 //  - Vibraciones (cajas y motor): H 10 gE3, HH 30 gE3; LL 1,2 gE3 solo en secundarios
 //    (el LL se evalúa solo con el harnero andando, para no alarmar en cada detención)
 //  - Corriente motor: H 99 %
+//  - Nivel mineral: H 30 %
 Object.entries(HARNEROS).forEach(([eq, sens]) => {
   const secundario = eq.startsWith('S140');
   sens.forEach(([sen]) => {
@@ -891,6 +892,7 @@ Object.entries(HARNEROS).forEach(([eq, sens]) => {
       ? { alarma_alta: 10, alarma_alta_alta: 30, alarma_bajo_bajo: 1.2 }
       : { alarma_alta: 10, alarma_alta_alta: 30 };
     else if (sen === 'II' || sen === 'AI') UMBRALES[tag] = { alarma_alta: 99 };
+    else if (sen.startsWith('LIT')) UMBRALES[tag] = { alarma_alta: 30 };
   });
 });
 
@@ -1449,12 +1451,6 @@ function computeSensorStats() {
   });
 }
 
-function actualizarHora() {
-  document.getElementById('horaActual').textContent = new Date().toLocaleString('es-CL', {hour12:false});
-}
-setInterval(actualizarHora, 1000);
-actualizarHora();
-
 // Actualización continua de datos cada 60 segundos
 setInterval(() => {
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
@@ -1495,11 +1491,14 @@ function addDays(dateStr, days) {
   return d.toISOString().slice(0,10);
 }
 
+let ultimaClaveCarga = '';
 async function cargar() {
   const status = document.getElementById('status');
   const fecha = fechaInput.value;
   if (!fecha) { status.textContent = 'Selecciona una fecha.'; return; }
-  status.textContent = 'Cargando...';
+  const claveCarga = `${equipoId}|${fecha}|${turnoSelect.value}`;
+  if (!currentData.length || claveCarga !== ultimaClaveCarga) status.textContent = 'Cargando...';
+  ultimaClaveCarga = claveCarga;
   try {
     const turno = turnoSelect.value;
     let allResults = [];
@@ -1531,10 +1530,9 @@ async function cargar() {
     });
     agregarDiferenciales(allResults);
     currentData = allResults;
-    const fechaLabel = turno === 'TB' ? `${fecha} → ${addDays(fecha,1)}` : fecha;
-    status.textContent = `Datos del ${fechaLabel} · Turno ${turno} · ${currentData.length} registros`;
+    status.textContent = '';
     if (ultimo) {
-      document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false});
+      document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
     }
     renderSensorList();
     renderCurrentView();
