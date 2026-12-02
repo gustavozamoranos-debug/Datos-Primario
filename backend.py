@@ -41,8 +41,18 @@ async def root():
     return FileResponse("static/index.html")
 
 
+# Las subidas de la macro llegan varias por segundo: procesarlas a la vez satura Supabase
+# (timeouts al guardar crudos y resúmenes). Se atienden de a una, como antes, sin frenar las lecturas.
+_subida_lock = threading.Lock()
+
+
 @app.post("/api/upload")
 def upload_file(file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
+    with _subida_lock:
+        return _procesar_subida(file, files)
+
+
+def _procesar_subida(file, files):
     """Recibe uno ('file') o varios ('files') TXT, los procesa y guarda todo en Supabase en lote.
 
     Mandar varios archivos por envío reduce mucho el tiempo: el costo está en las idas y
