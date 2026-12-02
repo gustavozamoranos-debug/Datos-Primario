@@ -7,6 +7,8 @@ from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+import threading
 import shutil
 from datetime import datetime, date, timedelta
 from typing import List, Optional
@@ -17,6 +19,8 @@ import time
 from supabase import create_client, Client
 
 app = FastAPI(title="Procesador PI - Histórico Supabase")
+# Las respuestas JSON (crudos de 12 h, resúmenes) se comprimen: bajan 4 a 6 veces menos datos
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 # Configuración Supabase (usa variables de entorno en Render)
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
@@ -38,7 +42,7 @@ async def root():
 
 
 @app.post("/api/upload")
-async def upload_file(file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
+def upload_file(file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
     """Recibe uno ('file') o varios ('files') TXT, los procesa y guarda todo en Supabase en lote.
 
     Mandar varios archivos por envío reduce mucho el tiempo: el costo está en las idas y
@@ -318,7 +322,7 @@ def fila_crudos(data: dict, archivo: str):
 
 
 @app.get("/api/crudos")
-async def crudos(tags: str = None, prefijos: str = None):
+def crudos(tags: str = None, prefijos: str = None):
     """Datos crudos del último archivo subido por señal (últimas 12 h)."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
@@ -348,21 +352,46 @@ def _limites_calidad():
     return data
 
 
-@app.get("/api/calidad")
-async def api_calidad():
-    """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal (cache 60 s)."""
-    if not supabase:
-        raise HTTPException(status_code=500, detail="Supabase no configurado")
-    if time.time() - _calidad_cache["t"] < 60 and _calidad_cache["data"] is not None:
-        return JSONResponse(content=_calidad_cache["data"])
+def _calcular_calidad():
     filas = supabase.table("crudos_ultimo").select("tag,subido_en,puntos").execute().data or []
     data = calidad.evaluar_todo(filas, _limites_calidad())
     _calidad_cache.update(t=time.time(), data=data)
+    return data
+
+
+def _refrescar_calidad():
+    try:
+        _calcular_calidad()
+    except Exception as e:
+        print(f"WARN calidad: {type(e).__name__}: {e}")
+    finally:
+        _calidad_lock.release()
+
+
+_calidad_lock = threading.Lock()
+
+
+@app.get("/api/calidad")
+def api_calidad():
+    """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
+
+    Lee todos los crudos (~30 MB), así que no se hace esperar a la página: se entrega el último
+    resultado y, si tiene más de 60 s, se recalcula en segundo plano (solo uno a la vez)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    data = _calidad_cache["data"]
+    if data is None:
+        with _calidad_lock:
+            if _calidad_cache["data"] is None:
+                _calcular_calidad()
+        return JSONResponse(content=_calidad_cache["data"])
+    if time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
+        threading.Thread(target=_refrescar_calidad, daemon=True).start()
     return JSONResponse(content=data)
 
 
 @app.get("/api/resumen")
-async def resumen(fecha: str = None, prefijos: str = None):
+def resumen(fecha: str = None, prefijos: str = None):
     """Devuelve resúmenes desde Supabase filtrados por fecha y equipo (opcionales)"""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
@@ -389,7 +418,7 @@ HISTORICO_COLUMNAS = (
 
 
 @app.get("/api/historico")
-async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = None, prefijos: str = None):
+def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = None, prefijos: str = None):
     """Histórico horario entre dos fechas (por defecto, los últimos 7 días).
 
     - desde / hasta: fechas YYYY-MM-DD (ambas inclusive).
@@ -428,7 +457,7 @@ async def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: s
 
 
 @app.get("/api/alarmas_base")
-async def alarmas_base(desde_fecha: str, desde_hora: int = 0):
+def alarmas_base(desde_fecha: str, desde_hora: int = 0):
     """Resumen horario liviano de todas las áreas desde una fecha y hora (hora local de planta),
     para el panel general de alarmas y los avisos emergentes."""
     if not supabase:
@@ -444,13 +473,23 @@ async def alarmas_base(desde_fecha: str, desde_hora: int = 0):
         return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida") \
             .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
 
+    clave = (f0.isoformat(), desde_hora)
+    c = _alarmas_cache.get(clave)
+    if c and time.time() - c[0] < 30:
+        return JSONResponse(content=c[1])
     filas = [r for r in _dedup_latest(_fetch_all(q))
              if (r.get("fecha") or "") > f0.isoformat() or (r.get("hora") or 0) >= desde_hora]
-    return JSONResponse(content={"resultados": filas})
+    data = {"resultados": filas}
+    _alarmas_cache.clear()
+    _alarmas_cache[clave] = (time.time(), data)
+    return JSONResponse(content=data)
+
+
+_alarmas_cache = {}
 
 
 @app.get("/api/fechas")
-async def listar_fechas():
+def listar_fechas():
     """Devuelve las fechas únicas disponibles en la tabla resumenes"""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
