@@ -209,6 +209,14 @@ button.con-problemas { background: #4f46e5 !important; }
 .calidad-item b { font-size: 0.82rem; }
 .calidad-prob { color: #334155; margin-top: 2px; }
 .calidad-prob.hist { color: #94a3b8; }
+.fb-btns { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.fb-btns button { font-size: 0.72rem; padding: 1px 6px; border-radius: 4px; border: 1px solid #cbd5e1; background: #fff; color: #334155; cursor: pointer; }
+.fb-btns button.fb-real:hover { background: #fee2e2; border-color: #f87171; }
+.fb-btns button.fb-falso:hover { background: #dcfce7; border-color: #4ade80; }
+.fb-ok { font-size: 0.72rem; color: #b91c1c; font-weight: 600; margin-left: 6px; }
+.fb-lista { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; }
+.fb-lista summary { cursor: pointer; font-weight: 600; }
+.fb-lista table { margin-top: 6px; }
 .q-badge { display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 0 5px; border-radius: 4px; margin-left: 6px; vertical-align: 1px; cursor: help; }
 .q-crit { background: #e0e7ff; color: #3730a3; border: 1px solid #6366f1; }
 .q-warn { background: #fef9c3; color: #854d0e; border: 1px solid #eab308; }
@@ -3530,7 +3538,7 @@ function senalGlobal() {
     const eq = EQUIPOS.find(e => e.id === eqId);
     const info = infoSensorGlobal(tag);
     const actualizado = fechaUTC(q.subido_en);
-    out.push({ tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    out.push({ tag, tagOrig: q.tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
   });
   return out;
 }
@@ -3559,14 +3567,66 @@ function renderPanelSenal() {
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
     const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
     const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0))
-      .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div>`).join('');
+      .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}${botonesFeedback(a, p)}</div>`).join('');
     return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
       <td style="text-align:left;font-weight:600;">${a.short}</td>
       <td style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;">${probs}</td>
       <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>`;
   }, !!calidadGenerado);
-  setMainHTML(html + `</div>`);
+  setMainHTML(html + htmlListaNoReales() + `</div>`);
+}
+
+// ===== Retroalimentación: el usuario indica si cada problema es real o no =====
+// «No real» oculta ese tipo de problema en esa señal (se guarda en Supabase y se puede reactivar);
+// «Real» lo deja confirmado. Las respuestas quedan guardadas para ajustar el detector.
+let feedbackLista = [], fbAbierta = false;
+function jsStr(x) { return String(x).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+function escHtml(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function botonesFeedback(a, p) {
+  const tag = escHtml(jsStr(a.tagOrig || a.tag)), regla = escHtml(jsStr(p.regla));
+  const det = escHtml(jsStr(textoProblema(p)));
+  const no = `<button type="button" class="fb-falso" title="No es un problema real: deja de mostrarse en esta señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${p.nivel || ''}', '${det}', this)">No real</button>`;
+  if (p.confirmado) return `<span class="fb-ok" title="Confirmado como problema real">✔ Real</span><span class="fb-btns">${no}</span>`;
+  return `<span class="fb-btns"><button type="button" class="fb-real" title="Es un problema real de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">Real</button>${no}</span>`;
+}
+async function fbMarcar(tag, regla, veredicto, nivel, detalle, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    const res = await fetch('/api/calidad/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag, regla, veredicto, nivel, detalle }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Error');
+  } catch (e) {
+    alertaSuave('No se pudo guardar la respuesta: ' + e.message);
+  }
+  await Promise.all([cargarCalidad(), cargarFeedback()]);
+}
+function alertaSuave(txt) { console.warn(txt); const s = document.getElementById('status'); if (s) s.textContent = txt; }
+async function cargarFeedback() {
+  try {
+    const res = await fetch('/api/calidad/feedback');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    feedbackLista = data.feedback || [];
+  } catch (e) { console.warn('Retroalimentación:', e.message); }
+  if (viewMode === 'senal') renderPanelSenal();
+}
+function htmlListaNoReales() {
+  const noReales = feedbackLista.filter(f => f.veredicto === 'falso');
+  const reales = feedbackLista.filter(f => f.veredicto === 'real').length;
+  if (!noReales.length && !reales) return '';
+  const filas = noReales.map(f => {
+    const fecha = fechaUTC(f.creado_en);
+    return `<tr><td style="text-align:left;font-weight:600;">${escHtml(f.tag)}</td><td style="text-align:left;">${escHtml(REGLA_LABEL[f.regla] || f.regla)}</td>
+      <td style="text-align:left;white-space:normal;">${escHtml(f.detalle)}</td><td>${fecha ? horaActualizado(fecha) : ''}</td>
+      <td><button type="button" onclick="fbMarcar('${escHtml(jsStr(f.tag))}', '${escHtml(jsStr(f.regla))}', 'reactivar', '', '', this)" title="Volver a mostrar este tipo de problema en la señal">Reactivar</button></td></tr>`;
+  }).join('');
+  return `<details class="fb-lista" ${fbAbierta ? 'open' : ''} ontoggle="fbAbierta = this.open">
+    <summary>Marcados como «No real» (${noReales.length}) · confirmados como reales: ${reales}</summary>
+    ${noReales.length ? `<table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">Problema</th><th style="text-align:left;">Detalle al marcarlo</th><th>Marcado</th><th></th></tr></thead><tbody>${filas}</tbody></table>`
+      : '<p style="color:var(--muted);margin:6px 0;">Ninguno.</p>'}
+  </details>`;
 }
 
 // Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
@@ -3609,6 +3669,7 @@ depurarSeleccion();
 renderSensorList();
 cargarCalidad();
 setInterval(cargarCalidad, 60000);
+cargarFeedback();
 initPiTrend();
 cargarFechas();
 cargarAlarmasGlobal();

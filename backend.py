@@ -4,7 +4,7 @@ Recibe TXT, procesa y guarda histórico en Supabase
 """
 import os
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -409,6 +409,86 @@ def _refrescar_calidad():
 _calidad_lock = threading.Lock()
 
 
+# ===== Retroalimentación del usuario sobre los problemas de señal =====
+# Cada respuesta se guarda (tabla calidad_feedback, solo se agregan filas: queda el historial para
+# mejorar el detector). Vale la última respuesta por (tag, regla):
+#   falso     -> «No es problema»: ese tipo de problema deja de mostrarse en esa señal
+#   real      -> confirmado como problema real (se sigue mostrando, marcado como confirmado)
+#   reactivar -> deshace un «No es problema»
+VEREDICTOS = {"real", "falso", "reactivar"}
+_feedback_cache = {"t": 0.0, "data": None}
+
+
+def _feedback_vigente() -> dict:
+    """{(TAG, regla): última fila} (cache 30 s)."""
+    if time.time() - _feedback_cache["t"] < 30 and _feedback_cache["data"] is not None:
+        return _feedback_cache["data"]
+    try:
+        filas = _fetch_all(lambda: supabase.table("calidad_feedback").select("*").order("creado_en").order("id"))
+    except Exception as e:
+        print(f"WARN calidad_feedback: {type(e).__name__}: {e}")
+        return _feedback_cache["data"] or {}
+    data = {}
+    for f in filas:
+        data[((f.get("tag") or "").upper(), f.get("regla") or "")] = f
+    _feedback_cache.update(t=time.time(), data=data)
+    return data
+
+
+def _aplicar_feedback(data: dict) -> dict:
+    """Quita los problemas marcados «No es problema» y marca los confirmados; recalcula el estado."""
+    fb = _feedback_vigente()
+    if not fb or not data:
+        return data
+    senales = []
+    for s in data.get("senales") or []:
+        tag = (s.get("tag") or "").upper()
+        probs, descartados = [], []
+        for p in s.get("problemas") or []:
+            v = fb.get((tag, p.get("regla") or ""))
+            ver = v.get("veredicto") if v else None
+            if ver == "falso":
+                descartados.append(p)
+            else:
+                probs.append(dict(p, confirmado=True) if ver == "real" else p)
+        if descartados:
+            activos = [p for p in probs if p.get("activo")]
+            estado = ("crit" if any(p.get("nivel") == "crit" for p in activos)
+                      else "warn" if activos else "hist" if probs else "ok")
+            s = dict(s, problemas=probs, descartados=descartados, estado=estado)
+        elif any(p.get("confirmado") for p in probs):
+            s = dict(s, problemas=probs)
+        senales.append(s)
+    return dict(data, senales=senales)
+
+
+@app.post("/api/calidad/feedback")
+def calidad_feedback(datos: dict = Body(...)):
+    """Guarda la respuesta del usuario sobre un problema: {tag, regla, veredicto, nivel?, detalle?}."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    tag = str(datos.get("tag") or "").strip()
+    regla = str(datos.get("regla") or "").strip()
+    veredicto = str(datos.get("veredicto") or "").strip()
+    if not tag or not regla or veredicto not in VEREDICTOS or len(tag) > 100 or len(regla) > 40:
+        raise HTTPException(status_code=400, detail="Faltan tag, regla o veredicto (real, falso, reactivar)")
+    fila = dict(tag=tag.upper(), regla=regla, veredicto=veredicto,
+                nivel=str(datos.get("nivel") or "")[:20] or None, detalle=str(datos.get("detalle") or "")[:500] or None)
+    _ejecutar(supabase.table("calidad_feedback").insert(fila))
+    _feedback_cache.update(t=0.0)
+    return {"ok": True}
+
+
+@app.get("/api/calidad/feedback")
+def calidad_feedback_lista():
+    """Respuestas vigentes (última por señal y regla), para la lista de «No es problema»."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    vig = [f for f in _feedback_vigente().values() if f.get("veredicto") != "reactivar"]
+    vig.sort(key=lambda f: f.get("creado_en") or "", reverse=True)
+    return {"feedback": vig}
+
+
 @app.get("/api/calidad")
 def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
@@ -422,10 +502,10 @@ def api_calidad():
         with _calidad_lock:
             if _calidad_cache["data"] is None:
                 _calcular_calidad()
-        return JSONResponse(content=_calidad_cache["data"])
+        return JSONResponse(content=_aplicar_feedback(_calidad_cache["data"]))
     if time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_calidad, daemon=True).start()
-    return JSONResponse(content=data)
+    return JSONResponse(content=_aplicar_feedback(data))
 
 
 @app.get("/api/resumen")
