@@ -510,7 +510,7 @@ function textoAlarma(s) {
     ? `${fmt(a.valor)}${uni}`
     : '';
   const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
-  const hora = a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '';
+  const hora = a.horaEvento || (a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '');
   return { desc: desc || s.short, valor, limite, hora, uni };
 }
 function checkAndNotify(alerts) {
@@ -1370,7 +1370,10 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
   const recientes = r => [...r].sort((x, y) => (y.fecha + String(y.hora).padStart(2, '0')).localeCompare(x.fecha + String(x.hora).padStart(2, '0')));
   // (si el valor es un promedio de varias horas, la hora más reciente evaluada)
   const fila = recientes(evalRows.filter(r => r.maximo === peor.v || r.minimo === peor.v))[0] || recientes(evalRows)[0];
-  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, fecha: fila ? fila.fecha : null } };
+  // Hora exacta del evento cuando el valor es el máximo o mínimo de la hora
+  const ts = !fila ? null : fila.maximo === peor.v ? fila.maximo_ts : fila.minimo === peor.v ? fila.minimo_ts : null;
+  const horaMin = ts ? String(ts).replace('T', ' ').slice(11, 16) : null;
+  return { st: peor.st, alarma: { valor: peor.v, nivel: peor.nivel, limite: peor.limite, hora: fila ? fila.hora : null, horaEvento: horaMin, fecha: fila ? fila.fecha : null } };
 }
 
 function computeSensorStats() {
@@ -2705,15 +2708,15 @@ function renderPanelAlarmas() {
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
   const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th>Valor alarma</th><th>Límite</th><th>Valor actual</th>`;
+    <th>Valor alarma</th><th>Valor actual</th><th>Límite</th>`;
   html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
     const t = textoAlarma(a);
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
     return `<td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
       <td style="text-align:left;font-weight:600;">${a.short}</td>
       <td style="text-align:left;">${t.desc}</td>
-      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td><td>${t.limite}</td>
-      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td>`;
+      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td>
+      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td><td>${t.limite}</td>`;
   }, !!alarmasGlobalEn);
   setMainHTML(html + `</div>`);
 }
