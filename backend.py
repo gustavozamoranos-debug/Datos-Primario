@@ -10,6 +10,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 import threading
 import gc
+import json
+import re
+import zlib
+import base64
+import math
+from array import array
 import ctypes
 import httpx
 import shutil
@@ -108,11 +114,6 @@ def _procesar_subida(file, files):
     except Exception as e:
         print(f"WARN leyendo crudos previos: {type(e).__name__}: {e}")
         previos = {}
-    previos = {t: _con_pendiente(t, p) for t, p in previos.items()}
-    for _, d in datos:   # señales sin fila en la base pero con datos pendientes
-        t = (d.get("tag") or "").upper()
-        if t and t not in previos and t in _pendientes:
-            previos[t] = _con_pendiente(t, [])
     for nombre, data in datos:
         try:
             unido, primero = unir_con_previos(data, previos.get((data.get("tag") or "").upper()))
@@ -263,12 +264,15 @@ _EPOCH = datetime(1970, 1, 1)
 
 
 def _crudos_previos(tags) -> dict:
-    """Crudos guardados (últimas 12 h) de las señales del envío: TAG -> [[seg, valor], ...]."""
-    tags = sorted({t for t in tags if t})
-    if not supabase or not tags:
-        return {}
-    resp = _ejecutar(supabase.table("crudos_ultimo").select("tag,puntos").in_("tag", tags))
-    return {(r.get("tag") or "").upper(): r.get("puntos") or [] for r in (resp.data or [])}
+    """Crudos en memoria (últimas 12 h) de las señales del envío: TAG -> [[seg, valor], ...]."""
+    _asegurar_mem()
+    out = {}
+    with _mem_lock:
+        for t in {(t or "").upper() for t in tags if t}:
+            e = _mem.get(t)
+            if e:
+                out[t] = _puntos_de(e)
+    return out
 
 
 def unir_con_previos(data: dict, previos):
@@ -311,16 +315,22 @@ def procesar_desde(data: dict, primero):
     return res
 
 
-# ===== Escritura diferida de crudos_ultimo =====
-# Cada fila guarda 12 h de puntos (~70 kB): reescribirla en cada subida (cada señal llega cada
-# pocos minutos) gastaba el presupuesto de Disk IO de Supabase (~200 MB/h de WAL). Ahora cada
-# señal se escribe en la base como máximo cada CRUDOS_ESCRITURA_SEG; entre medio, los puntos
-# nuevos quedan en memoria (solo el tramo nuevo, unos minutos por señal) y se suman al leer.
-# Al apagarse el servicio se escriben los pendientes.
-CRUDOS_ESCRITURA_SEG = 20 * 60
-_pendientes = {}        # TAG -> {"puntos": [[seg, v], ...] tramo nuevo, "fila": metadatos de la última subida}
+# ===== Crudos de 12 h en memoria, con respaldo comprimido en crudos_ultimo =====
+# Cada señal tiene ~70 kB de puntos (12 h). Escribirlos en Supabase en cada subida gastaba el
+# ancho de banda de Render (lo que sale del servidor hacia Supabase se cobra: llegó a 400-600 MB/h)
+# y el Disk IO de Supabase. Ahora los crudos viven en la memoria del servidor (arreglos compactos,
+# ~16 bytes por punto) y la base es solo un respaldo para reiniciar: cada señal se escribe como
+# máximo cada CRUDOS_ESCRITURA_SEG, comprimida (columna puntos_z), y todas al apagar.
+# Si el servidor se cae sin apagarse bien no se pierde nada importante: la macro manda las 12 h
+# completas de cada señal cada hora.
+CRUDOS_ESCRITURA_SEG = 6 * 3600
+_mem = {}               # TAG -> {"meta": {tag, archivo, subido_en}, "t": array('q'), "v": array('d')}
+_sucios = set()         # señales con cambios aún no respaldados en la base
 _ult_escritura = {}     # TAG -> time.time() de la última escritura en la base
-_pend_lock = threading.Lock()
+_mem_lock = threading.RLock()
+_carga = {"ok": False, "t": 0.0, "inicio": time.time()}
+_carga_lock = threading.Lock()
+_NAN = float("nan")
 
 
 def _mezclar(base, tramo):
@@ -334,104 +344,174 @@ def _mezclar(base, tramo):
     return [p for p in pts if p[0] >= limite]
 
 
-def _con_pendiente(tag: str, puntos):
-    with _pend_lock:
-        pend = _pendientes.get((tag or "").upper())
-        tramo = list(pend["puntos"]) if pend else None
-    return _mezclar(puntos, tramo) if tramo else puntos
+def _entrada(meta: dict, puntos) -> dict:
+    ts = array("q", (int(p[0]) for p in puntos))
+    vs = array("d", (_NAN if p[1] is None else float(p[1]) for p in puntos))
+    return {"meta": {"tag": meta.get("tag"), "archivo": meta.get("archivo"), "subido_en": meta.get("subido_en")},
+            "t": ts, "v": vs}
 
 
-def _fila_completa(meta: dict, puntos) -> dict:
-    fila = dict(meta, puntos=puntos, n=len(puntos))
-    if puntos:
-        fila["desde"] = (_EPOCH + timedelta(seconds=puntos[0][0])).isoformat()
-        fila["hasta"] = (_EPOCH + timedelta(seconds=puntos[-1][0])).isoformat()
+def _puntos_de(e: dict, T: dict = None, V: dict = None) -> list:
+    """Puntos [(seg, valor|None), ...] de una entrada. T y V comparten instantes y valores repetidos
+    (el detector de calidad recorre ~1,5 M de puntos: así baja la memoria)."""
+    if T is None:
+        return [(t, None if v != v else v) for t, v in zip(e["t"], e["v"])]
+    return [(T.setdefault(t, t), None if v != v else V.setdefault(v, v)) for t, v in zip(e["t"], e["v"])]
+
+
+def _fila_de(e: dict, puntos=None) -> dict:
+    ts = e["t"]
+    fila = dict(e["meta"], n=len(ts), puntos=_puntos_de(e) if puntos is None else puntos)
+    if len(ts):
+        fila["desde"] = (_EPOCH + timedelta(seconds=ts[0])).isoformat()
+        fila["hasta"] = (_EPOCH + timedelta(seconds=ts[-1])).isoformat()
     return fila
 
 
-def _aplicar_pendientes(filas: list) -> list:
-    """Suma a las filas leídas de la base los puntos aún no escritos."""
-    with _pend_lock:
-        pend = {t: (list(p["puntos"]), p["fila"]) for t, p in _pendientes.items()}
-    if not pend:
-        return filas
-    out = []
-    for f in filas:
-        p = pend.get((f.get("tag") or "").upper())
-        if p and "puntos" in f:
-            cols = set(f)   # se devuelven las mismas columnas pedidas
-            completa = _fila_completa(dict(f, **p[1]), _mezclar(f.get("puntos"), p[0]))
-            f = {k: completa.get(k) for k in cols}
-        out.append(f)
+def _codificar(e: dict) -> str:
+    """Puntos -> JSON con tiempos en diferencias -> zlib -> base64 (~10 veces más chico)."""
+    ts, vs = e["t"], e["v"]
+    dt = [ts[0]] + [b - a for a, b in zip(ts, ts[1:])] if len(ts) else []
+    s = json.dumps({"dt": dt, "v": [None if v != v else v for v in vs]}, separators=(",", ":"))
+    return base64.b64encode(zlib.compress(s.encode(), 9)).decode()
+
+
+def _decodificar(z: str) -> list:
+    d = json.loads(zlib.decompress(base64.b64decode(z)))
+    t, out = 0, []
+    for a, v in zip(d.get("dt") or [], d.get("v") or []):
+        t += a
+        out.append((t, v))
     return out
 
 
-def _upsert_crudos(filas: list):
-    for i in range(0, len(filas), 20):
-        _ejecutar(supabase.table("crudos_ultimo").upsert(filas[i:i + 20], on_conflict="tag"))
+def _cargar_mem():
+    """Trae de la base el respaldo de los crudos (una vez al arrancar, en páginas chicas)."""
+    cargadas, inicio = {}, 0
+    while True:
+        q = supabase.table("crudos_ultimo").select("tag,archivo,subido_en,puntos,puntos_z")
+        pagina = _ejecutar(q.order("tag").range(inicio, inicio + 99)).data or []
+        for f in pagina:
+            tag = (f.get("tag") or "").upper()
+            pts = _decodificar(f["puntos_z"]) if f.get("puntos_z") else (f.get("puntos") or [])
+            if tag and pts:
+                cargadas[tag] = _entrada(f, pts)
+        if len(pagina) < 100:
+            break
+        inicio += 100
+    with _mem_lock:
+        for tag, e in cargadas.items():
+            actual = _mem.get(tag)
+            if actual is None:
+                _mem[tag] = e
+            else:   # llegaron subidas antes de terminar la carga: lo nuevo manda sobre el respaldo
+                _mem[tag] = _entrada(actual["meta"], _mezclar(_puntos_de(e), _puntos_de(actual)))
+    print(f"Crudos cargados desde la base: {len(cargadas)} señales")
+
+
+def _asegurar_mem():
+    """Carga el respaldo si aún no se cargó (si Supabase falla, reintenta cada 30 s)."""
+    if _carga["ok"] or not supabase:
+        return
+    with _carga_lock:
+        if _carga["ok"] or time.time() - _carga["t"] < 30:
+            return
+        _carga["t"] = time.time()
+        try:
+            _cargar_mem()
+            _carga["ok"] = True
+        except Exception as e:
+            print(f"WARN cargando crudos desde la base: {type(e).__name__}: {e}")
+        finally:
+            _liberar_memoria()
 
 
 def guardar_crudos(filas: list):
-    """Guarda los datos crudos de cada señal (una fila por tag con sus 12 h). Escribe en la base las
-    señales que no se escriben hace CRUDOS_ESCRITURA_SEG; las demás quedan pendientes en memoria."""
-    # Si llega dos veces el mismo tag en un envío, se queda el último
-    por_tag = {f["tag"].upper(): f for f in filas if f}
-    ahora = time.time()
-    escribir = []
-    with _pend_lock:
-        for tag, f in por_tag.items():
-            if ahora - _ult_escritura.get(tag, 0) >= CRUDOS_ESCRITURA_SEG:
-                escribir.append(f)
-                continue
-            # Tramo pendiente: desde el inicio del pendiente anterior (o el último punto ya escrito)
-            prev = _pendientes.get(tag)
-            desde = prev["puntos"][0][0] if prev and prev["puntos"] else f.get("_desde_nuevo")
-            pts = f["puntos"] if desde is None else [p for p in f["puntos"] if p[0] >= desde]
-            _pendientes[tag] = {"puntos": pts, "fila": {k: v for k, v in f.items() if k not in ("puntos", "_desde_nuevo")}}
-    if escribir:
-        _upsert_crudos([{k: v for k, v in f.items() if k != "_desde_nuevo"} for f in escribir])
-        with _pend_lock:
-            for f in escribir:
-                _ult_escritura[f["tag"].upper()] = ahora
-                _pendientes.pop(f["tag"].upper(), None)
+    """Guarda en memoria los crudos de cada señal (una fila por tag con sus 12 h)."""
+    with _mem_lock:
+        for f in filas:
+            if f and f.get("puntos"):
+                tag = f["tag"].upper()
+                _mem[tag] = _entrada(f, f["puntos"])
+                _sucios.add(tag)
 
 
-def _escribir_pendientes(solo_vencidos: bool, maximo: int = None):
-    """Escribe en la base los pendientes (todos, o los de señales sin escribir hace CRUDOS_ESCRITURA_SEG)."""
+def _escribir_respaldo(solo_vencidos: bool, maximo: int = None):
+    """Escribe en la base (comprimidos) los crudos con cambios: todos, o los que no se escriben
+    hace CRUDOS_ESCRITURA_SEG."""
+    if not supabase or not _carga["ok"]:
+        return   # sin el respaldo cargado se pisarían en la base las 12 h con un tramo corto
     ahora = time.time()
-    with _pend_lock:
-        tags = [t for t in _pendientes if not solo_vencidos or ahora - _ult_escritura.get(t, 0) >= CRUDOS_ESCRITURA_SEG]
-    tags = tags[:maximo] if maximo else tags
-    if not tags:
-        return
-    base = _crudos_previos(tags)
-    filas = []
-    with _pend_lock:
+    with _mem_lock:
+        tags = [t for t in _sucios
+                if not solo_vencidos or ahora - _ult_escritura.get(t, _carga["inicio"]) >= CRUDOS_ESCRITURA_SEG]
+        tags = tags[:maximo] if maximo else tags
+        filas = []
         for t in tags:
-            p = _pendientes.get(t)
-            if p:
-                filas.append(_fila_completa(p["fila"], _mezclar(base.get(t), p["puntos"])))
-    if filas:
-        _upsert_crudos(filas)
-        with _pend_lock:
-            for f in filas:
+            e = _mem.get(t)
+            if e:
+                filas.append(_fila_de(e, puntos=[]) | {"puntos_z": _codificar(e)})
+    for i in range(0, len(filas), 50):
+        lote = filas[i:i + 50]
+        _ejecutar(supabase.table("crudos_ultimo").upsert(lote, on_conflict="tag"))
+        with _mem_lock:
+            for f in lote:
                 _ult_escritura[f["tag"].upper()] = ahora
-                _pendientes.pop(f["tag"].upper(), None)
+                _sucios.discard(f["tag"].upper())
 
 
 def _escribir_vencidos():
-    """Señales que dejaron de llegar: sus pendientes se escriben igual pasado el plazo (de a 40 por subida)."""
-    _escribir_pendientes(True, 40)
+    """Respaldo gradual: de a 40 señales por subida."""
+    _escribir_respaldo(True, 40)
+
+
+def _cargar_al_iniciar():
+    _asegurar_mem()
+    # En un despliegue la instancia anterior respalda sus crudos al apagarse, después de que esta ya
+    # leyó la base: se vuelve a leer unos minutos después y se suma lo que faltaba (lo nuevo manda).
+    time.sleep(180)
+    try:
+        _cargar_mem()
+    except Exception as e:
+        print(f"WARN recargando crudos desde la base: {type(e).__name__}: {e}")
+    finally:
+        _liberar_memoria()
+
+
+@app.on_event("startup")
+def _al_iniciar():
+    if supabase:
+        threading.Thread(target=_cargar_al_iniciar, daemon=True).start()
 
 
 @app.on_event("shutdown")
 def _al_apagar():
     if supabase:
         try:
-            _escribir_pendientes(False)
-            print("Crudos pendientes escritos al apagar")
+            _escribir_respaldo(False)
+            print("Crudos respaldados al apagar")
         except Exception as e:
-            print(f"WARN crudos pendientes al apagar: {type(e).__name__}: {e}")
+            print(f"WARN respaldando crudos al apagar: {type(e).__name__}: {e}")
+
+
+def _crudos_mem(prefijos: str = None, lista=None, compactar: bool = False) -> list:
+    """Filas de crudos desde la memoria, filtradas como antes en la base (prefijos de tag o lista)."""
+    _asegurar_mem()
+    pref = [p.strip().upper() for p in (prefijos or "").split(",") if p.strip()]
+    # Igual que el filtro «ilike prefijo*» que se usaba en la base: «_» vale cualquier carácter
+    pref = [re.compile(re.escape(p).replace("_", ".")) for p in pref if p.replace("_", "").isalnum()]
+    quiero = {t.upper() for t in (lista or [])}
+    T, V = ({}, {}) if compactar else (None, None)
+    filas = []
+    with _mem_lock:
+        for tag in sorted(_mem):
+            if quiero and tag not in quiero:
+                continue
+            if pref and not any(p.match(tag) for p in pref):
+                continue
+            e = _mem[tag]
+            filas.append(_fila_de(e, _puntos_de(e, T, V) if compactar else None))
+    return filas
 
 
 def fila_crudos(data: dict, archivo: str):
@@ -477,7 +557,7 @@ def crudos(tags: str = None, prefijos: str = None):
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     lista = [t.strip() for t in (tags or "").split(",") if t.strip()]
-    filas = _crudos_por_paginas("tag,archivo,subido_en,desde,hasta,n,puntos", prefijos, lista)
+    filas = _crudos_mem(prefijos, lista)
     return JSONResponse(content={"crudos": filas})
 
 
@@ -499,30 +579,6 @@ def _limites_calidad():
     return data
 
 
-def _crudos_por_paginas(columnas: str, prefijos: str = None, lista=None, por_pagina: int = 100,
-                        compactar: bool = False):
-    """Lee crudos_ultimo en páginas chicas: de una vez (~30 MB) la consulta supera el statement timeout
-    de Supabase y falla (pasaba con la calidad de señal cada minuto).
-
-    compactar: cada punto pasa a una tupla y los instantes y valores repetidos se comparten (hay ~1,5 M
-    de puntos pero solo ~40 mil instantes y ~150 mil valores distintos). Baja ~120 MB la memoria del
-    detector de calidad, que con listas rozaba el límite de 512 MB de Render."""
-    filas, inicio = [], 0
-    T, V = {}, {}
-    while True:
-        q = _filtro_prefijos(supabase.table("crudos_ultimo").select(columnas), prefijos)
-        if lista:
-            q = q.in_("tag", lista)
-        pagina = _ejecutar(q.order("tag").range(inicio, inicio + por_pagina - 1)).data or []
-        if compactar:
-            for f in pagina:
-                f["puntos"] = [(T.setdefault(t, t), V.setdefault(v, v)) for t, v in (f.get("puntos") or [])]
-        filas.extend(pagina)
-        if len(pagina) < por_pagina:
-            return _aplicar_pendientes(filas)
-        inicio += por_pagina
-
-
 def _liberar_memoria():
     """Devuelve al sistema la memoria ya liberada (evita que el proceso crezca hasta el límite)."""
     gc.collect()
@@ -533,7 +589,7 @@ def _liberar_memoria():
 
 
 def _calcular_calidad():
-    filas = _crudos_por_paginas("tag,subido_en,puntos", compactar=True)
+    filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
     del filas
     _calidad_cache.update(t=time.time(), data=data)

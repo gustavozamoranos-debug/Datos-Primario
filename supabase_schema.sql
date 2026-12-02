@@ -40,5 +40,7 @@ CREATE TABLE IF NOT EXISTS crudos_ultimo (
     desde TIMESTAMP,
     hasta TIMESTAMP,
     n INTEGER,
-    puntos JSONB NOT NULL DEFAULT '[]'::jsonb  -- [[epoch_seg_hora_local, valor|null], ...]
+    puntos JSONB NOT NULL DEFAULT '[]'::jsonb,  -- [[epoch_seg_hora_local, valor|null], ...] (formato antiguo)
+    puntos_z TEXT   -- respaldo comprimido: base64(zlib(JSON {"dt": [t0, Δt...], "v": [valor|null...]}))
 );
+-- Migración: ALTER TABLE crudos_ultimo ADD COLUMN IF NOT EXISTS puntos_z TEXT;
