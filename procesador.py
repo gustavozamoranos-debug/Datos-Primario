@@ -41,6 +41,8 @@ UMBRAL_CARGA_RIPIOS_DEFECTO = (32.0, 40.0)
 VENTANA_PARTIDA = 60   # s que dura la partida tras arrancar o salir de vacío
 MOTOR_DETENIDO = 1.0   # % de corriente: bajo esto (o sin dato / Bad) el motor está detenido
 _RE_CORRIENTE_RIPIOS = re.compile(r"^(S220[A-Z0-9]+?)(?:_M\d+)?:II$")
+# Corriente de harneros secundarios / terciarios (ej. S140SN001:II, S145:SN010_AI)
+_RE_CORRIENTE_HARNERO = re.compile(r"^S14[05]:?SN\d+[:_](II|AI)$")
 
 
 # Señales con contador de eventos sobre su alarma (racha de puntos seguidos > límite = 1 evento)
@@ -103,7 +105,11 @@ def _detenido(p) -> bool:
     return p.get("is_bad") or v is None or v < MOTOR_DETENIDO
 
 
-def eventos_corriente_ripios(points: list, tag: str) -> dict:
+def es_corriente_harnero(tag: str) -> bool:
+    return bool(_RE_CORRIENTE_HARNERO.match(tag.upper()))
+
+
+def eventos_corriente_ripios(points: list, tag: str, umbrales=None) -> dict:
     """Por hora (fecha, hora): arranques, detenciones con carga / en vacío, eventos sobre 100 %
     de partida / con carga, y máximo de los puntos en partida / fuera de partida.
     - Arranque: de detenido a funcionando (cuenta en la hora del primer punto andando).
@@ -119,7 +125,7 @@ def eventos_corriente_ripios(points: list, tag: str) -> dict:
       más estable que esperar a que la corriente deje de subir.
       Máximo de partida: el mayor valor alcanzado en las partidas; máximo sin partida: el
       mayor del resto de los puntos con el motor andando."""
-    vacio, carga = umbrales_carga_ripios(tag)
+    vacio, carga = umbrales or umbrales_carga_ripios(tag)
     out = defaultdict(lambda: {"arranques": 0, "detenciones_con_carga": 0, "detenciones_vacio": 0,
                                "sobre_100_sin": 0, "sobre_100_con": 0,
                                "maximo_partida": None, "maximo_sin_partida": None})
@@ -341,6 +347,13 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                 tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
 
     eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
+    # Harneros: los peaks de partida son normales; se separa el máximo de partida (60 s tras
+    # arrancar desde detenido, más si sigue >= 100 %) del máximo en operación
+    partidas_harnero = None
+    if es_corriente_harnero(tag):
+        partidas_harnero = eventos_corriente_ripios(points, tag, (MOTOR_DETENIDO, MOTOR_DETENIDO + 0.01))
+        for key in partidas_harnero:
+            by_date_hour.setdefault(key, [])
     sobre_alarma = conteo_sobre(points, CONTEO_SOBRE[tag]) if tag in CONTEO_SOBRE else None
     peaks_torq = peaks_torque(points) if _RE_TORQUE_RIPIOS.match(tag) else None
     if peaks_torq:
@@ -445,6 +458,11 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
 
         if eventos_ripios is not None:
             hora_data.update(eventos_ripios.get((fecha, h), {}))
+        if partidas_harnero is not None:
+            e = partidas_harnero.get((fecha, h), {})
+            hora_data["maximo_partida"] = e.get("maximo_partida")
+            hora_data["maximo_sin_partida"] = e.get("maximo_sin_partida")
+            hora_data["arranques"] = e.get("arranques", 0)
         if _RE_TORQUE_RIPIOS.match(tag):
             hora_data.update(extremos_signo(vals))
             hora_data.update(peaks_torq.get((fecha, h), {}))
