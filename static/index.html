@@ -224,6 +224,9 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-celda .fb-btns { margin-left: 0; gap: 3px; flex-direction: column; align-items: center; }
 .fb-celda .fb-btns button { padding: 1px 3px; font-size: 0.8rem; }
 .fb-celda .fb-ok { margin-left: 0; }
+.fb-btns button.fb-elegido { box-shadow: 0 0 0 2px currentColor inset; }
+.fb-btns button.fb-real.fb-elegido { color: #22c55e; }
+.fb-btns button.fb-senal.fb-elegido { color: #e11d1d; }
 .fb-lista { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; }
 .fb-lista summary { cursor: pointer; font-weight: 600; }
 .fb-lista table { margin-top: 6px; }
@@ -3609,7 +3612,9 @@ function botonesFeedback(a, p) {
   const tag = escHtml(jsStr(a.tagOrig || a.tag)), regla = escHtml(jsStr(p.regla));
   const det = escHtml(jsStr(textoProblema(p)));
   const no = `<button type="button" class="fb-falso" title="No es un problema real: deja de mostrarse en esta señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${p.nivel || ''}', '${det}', this)">👎</button>`;
-  if (p.confirmado) return `<span class="fb-btns"><span class="fb-ok" title="${p.regla === 'manual' ? 'Enviado desde el panel de alarmas; 👎 lo devuelve' : 'Confirmado como problema real'}">👍</span>${no}</span>`;
+  // Ya respondido: queda solo la opción elegida; un clic sobre ella la deshace
+  if (p.regla === 'manual') return `<span class="fb-btns"><button type="button" class="fb-senal fb-elegido" title="Enviado desde el panel de alarmas. Clic para devolverlo a alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'reactivar', '', '', this)">${ICO_ALERTA}</button></span>`;
+  if (p.confirmado) return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmado como problema real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
   return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}</span>`;
 }
 // Alarmas: misma retroalimentación (regla «alarma_H», «alarma_HH», …). «No real» oculta esa alarma
@@ -3639,7 +3644,7 @@ function botonesFeedbackAlarma(a) {
   const nivel = escHtml(jsStr((a.alarma && a.alarma.nivel) || ''));
   const no = `<button type="button" class="fb-falso" title="No real: oculta esta alarma de este sensor por ${FB_ALARMA_HORAS} h" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${nivel}', '${det}', this)">👎</button>`;
   const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', 'warn', '${det}', this)">${ICO_ALERTA}</button>`;
-  if (f && f.veredicto === 'real') return `<span class="fb-btns"><span class="fb-ok" title="Confirmada como alarma real">👍</span>${no}${senal}</span>`;
+  if (f && f.veredicto === 'real') return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmada como alarma real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
   return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}</span>`;
 }
 async function fbMarcar(tag, regla, veredicto, nivel, detalle, btn) {
