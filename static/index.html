@@ -130,6 +130,7 @@
 .view-banner { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
 button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 button.con-alarmas { background: #dc2626 !important; }
+button.con-problemas { background: #4f46e5 !important; }
 .card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
 .panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
 .pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
@@ -145,7 +146,9 @@ button.con-alarmas { background: #dc2626 !important; }
 .pa-eq table.hours-table th:first-child, .pa-eq table.hours-table td:first-child { width: 1%; white-space: nowrap; padding: 4px 8px; }
 .pa-eq table.hours-table td, .pa-eq table.hours-table th { padding: 4px 6px; }
 .pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
-.pa-eq table.hours-table td:nth-child(4), .pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
+.pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
+.panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
+.pa-sub { font-size: 0.72rem; color: var(--muted); font-weight: normal; }
 .pa-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.85rem; }
 .pa-bar select { padding: 4px 6px; border: 1px solid #9ca3af; border-radius: 4px; font-family: inherit; }
 .pa-bar button { font-size: 0.78rem; padding: 4px 10px; background: white; color: var(--text); border: 1px solid var(--border); }
@@ -237,6 +240,7 @@ button.con-alarmas { background: #dc2626 !important; }
     <button id="btnFechas" type="button">Listar fechas</button>
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
+    <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
   </div>
   <div class="info">Último: <span id="ultimo">-</span> · Ahora: <span id="horaActual">-</span></div>
 </header>
@@ -352,6 +356,7 @@ function setView(mode) {
   summaryMode = mode === 'resumen';
   document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
   document.getElementById('btnAlarmas').classList.toggle('view-active', mode === 'alarmas');
+  document.getElementById('btnSenal').classList.toggle('view-active', mode === 'senal');
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
   renderSensorList();
@@ -387,6 +392,7 @@ function setMainHTML(html) {
 function renderCurrentView() {
   if (viewMode === 'resumen') renderResumenTurno();
   else if (viewMode === 'alarmas') renderPanelAlarmas();
+  else if (viewMode === 'senal') renderPanelSenal();
   else renderMultiDetail();
 }
 
@@ -535,7 +541,7 @@ let showAlerts = false;
 
 /* ===== Detector de problemas de señal ===== */
 let calidadData = {};          // tag -> { estado, problemas }
-let calidadGenerado = null;
+let calidadGenerado = null, calidadError = '';
 let showCalidad = false;
 let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
@@ -551,8 +557,11 @@ async function cargarCalidad() {
     (data.senales || []).forEach(x => { out[canonTag(x.tag || '').toUpperCase()] = x; });
     calidadData = out;
     calidadGenerado = data.generado;
+    calidadError = '';
     renderSensorList();
-  } catch (e) { console.warn('Calidad de señal:', e.message); }
+  } catch (e) { calidadError = e.message; console.warn('Calidad de señal:', e.message); }
+  actualizarBotonSenal();
+  if (viewMode === 'senal') renderPanelSenal();
 }
 function calidadDe(tag) {
   const t = (tag || '').toUpperCase();
@@ -1111,7 +1120,9 @@ function agregarDiferenciales(filas) {
     filas.filter(r => (r.tag || '').toUpperCase() === m1.toUpperCase()).forEach(r1 => {
       const r2 = idx[m2.toUpperCase() + '|' + r1.fecha + '|' + r1.hora];
       if (!r2 || r1.promedio == null || r2.promedio == null) return;
-      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: Math.abs(r1.promedio - r2.promedio), final: Math.abs(r1.promedio - r2.promedio), n: Math.min(r1.n || 0, r2.n || 0) });
+      const fin = r1.final != null && r2.final != null ? Math.abs(r1.final - r2.final) : Math.abs(r1.promedio - r2.promedio);
+      const fp = [r1.fecha_proceso, r2.fecha_proceso].filter(Boolean).sort().pop();
+      filas.push({ tag, fecha: r1.fecha, hora: r1.hora, promedio: Math.abs(r1.promedio - r2.promedio), final: fin, n: Math.min(r1.n || 0, r2.n || 0), fecha_proceso: fp });
     });
   });
   return filas;
@@ -2553,7 +2564,11 @@ async function cargarAlarmasGlobal() {
       const info = infoSensorGlobal(tag);
       const eqId = equipoIdDeTag(tag);
       const eq = EQUIPOS.find(e => e.id === eqId);
-      out.push({ tag, st, alarma, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+      const procs = rows.map(r => r.fecha_proceso).filter(Boolean).sort();
+      const actualizado = procs.length ? fechaUTC(procs[procs.length - 1]) : null;
+      const ultFila = [...rows].sort((x, y) => (x.fecha + String(x.hora).padStart(2, '0')).localeCompare(y.fecha + String(y.hora).padStart(2, '0'))).pop();
+      const actual = ultFila ? (ultFila.final != null ? ultFila.final : ultFila.promedio) : null;
+      out.push({ tag, st, alarma, actualizado, actual, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
     });
     alarmasGlobal = out;
     alarmasGlobalEn = new Date();
@@ -2570,20 +2585,29 @@ async function cargarAlarmasGlobal() {
   if (viewMode === 'alarmas') renderPanelAlarmas();
 }
 
-let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado
-function paToggleEq(eqId) { paAbiertos[eqId] = !paAbiertos[eqId]; localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); renderPanelAlarmas(); }
-function paTodos(abrir) {
-  [...new Set(alarmasGlobal.map(a => a.eqId))].forEach(id => { paAbiertos[id] = abrir; });
-  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); renderPanelAlarmas();
+let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado (por panel)
+function paLista(panel) { return panel === 'senal' ? senalGlobal() : alarmasGlobal; }
+function paRender(panel) { if (panel === 'senal') renderPanelSenal(); else renderPanelAlarmas(); }
+function paToggleEq(panel, eqId) {
+  const k = panel + ':' + eqId; paAbiertos[k] = !paAbiertos[k];
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); paRender(panel);
 }
-// Abre el equipo con todos sus sensores en alarma seleccionados y graficados
-function verAlarmasEquipo(eqId) {
-  const tags = alarmasGlobal.filter(a => a.eqId === eqId)
+function paTodos(panel, abrir) {
+  [...new Set(paLista(panel).map(a => a.eqId))].forEach(id => { paAbiertos[panel + ':' + id] = abrir; });
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos)); paRender(panel);
+}
+// Tag tal como aparece en la estructura del equipo actual
+function tagReal(t) {
+  const r = Object.values(STRUCTURE).flatMap(c => c.sensors).find(x => x.tag.toUpperCase() === canonTag(t).toUpperCase());
+  return r ? r.tag : t;
+}
+// Abre el equipo con todos sus sensores afectados seleccionados y graficados
+function verEquipoEnGrafico(panel, eqId) {
+  const tags = paLista(panel).filter(a => a.eqId === eqId)
     .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1)).map(a => a.tag);
   if (!tags.length) return;
   if (eqId && eqId !== equipoId) setEquipo(eqId);
-  const todos = Object.values(STRUCTURE).flatMap(c => c.sensors);
-  const reales = tags.map(t => { const r = todos.find(x => x.tag.toUpperCase() === canonTag(t).toUpperCase()); return r ? r.tag : t; });
+  const reales = tags.map(tagReal);
   reales.forEach(t => {
     selectedTags.add(t);
     const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
@@ -2593,61 +2617,58 @@ function verAlarmasEquipo(eqId) {
   piTrazas = reales.slice(0, PI_MAX_TRAZAS);
   piGuardar();
   setView('tabla');
-  const dur = document.getElementById('piDur'); if (dur) dur.value = String(ventanaHoras);
-  piRapido(Math.max(ventanaHoras, 1));
+  const horas = panel === 'senal' ? PI_MAX_HORAS : ventanaHoras;
+  const dur = document.getElementById('piDur'); if (dur) dur.value = String(horas);
+  piRapido(Math.max(horas, 1));
   const pt = document.getElementById('piTrend');
   if (pt) pt.scrollIntoView({ block: 'start' });
 }
 
-function renderPanelAlarmas() {
-  const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
-  let html = `<div class="card"><h2>Panel general de alarmas</h2>
-    <div class="pa-bar">
-      <label>Monitorear alarmas de las últimas:
-        <select onchange="setVentana(this.value)">
-          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
-        </select>
-      </label>
-      <button type="button" onclick="paTodos(true)">Desplegar todos</button>
-      <button type="button" onclick="paTodos(false)">Contraer todos</button>
-      <span style="color:var(--muted);">Actualizado a las ${fmtH(alarmasGlobalEn)}</span>
-    </div>
-    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. Haz clic en un equipo para desplegar sus alarmas,
-    en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla del sensor.</p>`;
-  if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
-  if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
+// Fecha guardada en UTC (con o sin zona) a Date
+function fechaUTC(txt) {
+  if (!txt) return null;
+  let t = String(txt).replace(' ', 'T').replace(/\+00(:00)?$/, 'Z');
+  if (!/(Z|[+-]\d\d:?\d\d)$/.test(t)) t += 'Z';
+  const d = new Date(t);
+  return isNaN(d) ? null : d;
+}
+// Hora local corta; con fecha si no es de hoy
+function horaActualizado(d) {
+  if (!d || isNaN(d)) return '-';
+  const h = d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return fechaLocalStr(d) === fechaLocalStr(new Date()) ? h : `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${h}`;
+}
+
+// Estructura común: áreas lado a lado, equipos desplegables, filas que llevan al sensor
+function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
   const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
-  html += `<div class="pa-areas">`;
+  const palabra = panel === 'senal' ? ['problema', 'problemas'] : ['alarma', 'alarmas'];
+  const etq = panel === 'senal' ? [['crítico', 'críticos'], ['advertencia', 'advertencias']] : [['crítica', 'críticas'], ['alerta', 'alertas']];
+  const vacio = panel === 'senal' ? '✓ Sin problemas de señal' : '✓ Sin alarmas presentes';
+  let html = `<div class="pa-areas">`;
   AREAS.forEach(area => {
-    const lista = alarmasGlobal.filter(a => a.area === area.id);
-    html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${lista.length} alarma${lista.length === 1 ? '' : 's'}</span></h3>`;
-    if (alarmasGlobalEn && !lista.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">✓ Sin alarmas presentes</p>`;
-    const eqs = [...new Set(lista.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
+    const deArea = lista.filter(a => a.area === area.id);
+    html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${deArea.length} ${palabra[deArea.length === 1 ? 0 : 1]}</span></h3>`;
+    if (cargado && !deArea.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">${vacio}</p>`;
+    const eqs = [...new Set(deArea.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
     eqs.forEach(eqId => {
       const eq = EQUIPOS.find(e => e.id === eqId);
-      const items = lista.filter(a => a.eqId === eqId)
+      const items = deArea.filter(a => a.eqId === eqId)
         .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1) || x.short.localeCompare(y.short));
       const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
       const nCrit = items.filter(a => a.st === 'crit').length, nWarn = items.length - nCrit;
-      const abierto = !!paAbiertos[eqId];
+      const abierto = !!paAbiertos[panel + ':' + eqId];
       const idJs = String(eqId).replace(/'/g, "\\'");
-      html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${idJs}')">
+      html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
           <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
-          ${nCrit ? `<span class="pa-crit">${nCrit} crítica${nCrit === 1 ? '' : 's'}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} alerta${nWarn === 1 ? '' : 's'}</span>` : ''}
+          ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}
           <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
-          ${eqId ? `<button type="button" onclick="event.stopPropagation(); verAlarmasEquipo('${idJs}')" title="Graficar todos los sensores con alarma de este equipo">Ver en gráfico</button>` : ''}
+          ${eqId ? `<button type="button" onclick="event.stopPropagation(); verEquipoEnGrafico('${panel}', '${idJs}')" title="Graficar todos los sensores afectados de este equipo">Ver en gráfico</button>` : ''}
         </div>`;
       if (abierto) {
-        html += `<table class="hours-table panel-alarmas"><thead><tr><th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th>
-          <th style="text-align:left;">Descripción</th><th>Valor</th><th>Límite</th><th>Hora</th></tr></thead><tbody>`;
+        html += `<table class="hours-table panel-alarmas ${panel}"><thead><tr>${cabecera}</tr></thead><tbody>`;
         items.forEach(a => {
-          const t = textoAlarma(a);
-          const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
-          html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla de ${a.tag}">
-            <td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
-            <td style="text-align:left;font-weight:600;">${a.short}</td>
-            <td style="text-align:left;">${t.desc}</td>
-            <td style="${color}font-weight:600;">${t.valor}</td><td>${t.limite}</td><td>${t.hora}</td></tr>`;
+          html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">${fila(a)}</tr>`;
         });
         html += `</tbody></table>`;
       }
@@ -2655,7 +2676,92 @@ function renderPanelAlarmas() {
     });
     html += `</div>`;
   });
-  setMainHTML(html + `</div></div>`);
+  return html + `</div>`;
+}
+function fmtValor(v) { const n = Number(v); return n.toFixed(Math.abs(n) < 1 && n !== 0 ? 2 : 1).replace('.', ','); }
+// Color del valor actual según sus propios límites
+function colorActual(tag, v) {
+  if (v == null) return '';
+  const d = detalleAlarma(tag, v);
+  return d.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : d.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : 'font-weight:600;';
+}
+function htmlBarraPanel(panel, selector, actualizado) {
+  return `<div class="pa-bar">${selector}
+      <button type="button" onclick="paTodos('${panel}', true)">Desplegar todos</button>
+      <button type="button" onclick="paTodos('${panel}', false)">Contraer todos</button>
+      <span style="color:var(--muted);">Actualizado a las ${actualizado}</span>
+    </div>`;
+}
+
+function renderPanelAlarmas() {
+  const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
+  const selector = `<label>Monitorear alarmas de las últimas:
+        <select onchange="setVentana(this.value)">
+          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+        </select></label>`;
+  let html = `<div class="card"><h2>Panel general de alarmas</h2>${htmlBarraPanel('alarmas', selector, fmtH(alarmasGlobalEn))}
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización.
+    Haz clic en un equipo para desplegar sus alarmas, en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
+  if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
+  const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
+    <th>Valor alarma</th><th>Límite</th><th>Valor actual</th>`;
+  html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
+    const t = textoAlarma(a);
+    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+    return `<td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
+      <td style="text-align:left;font-weight:600;">${a.short}</td>
+      <td style="text-align:left;">${t.desc}</td>
+      <td style="${color}font-weight:600;">${t.valor}<div class="pa-sub">${t.hora}</div></td><td>${t.limite}</td>
+      <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td>`;
+  }, !!alarmasGlobalEn);
+  setMainHTML(html + `</div>`);
+}
+
+// ===== Panel de problemas de señal (todas las áreas) =====
+function senalGlobal() {
+  const out = [];
+  Object.values(calidadData).forEach(q => {
+    if (!q || (q.estado !== 'crit' && q.estado !== 'warn')) return;
+    const tag = canonTag(q.tag);
+    const eqId = equipoIdDeTag(tag);
+    if (!eqId) return;
+    const eq = EQUIPOS.find(e => e.id === eqId);
+    const info = infoSensorGlobal(tag);
+    const actualizado = fechaUTC(q.subido_en);
+    out.push({ tag, st: q.estado, problemas: q.problemas || [], actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+  });
+  return out;
+}
+function actualizarBotonSenal() {
+  const b = document.getElementById('btnSenal');
+  if (!b) return;
+  const l = senalGlobal();
+  b.textContent = l.length ? `Problemas de señal (${l.length})` : 'Problemas de señal';
+  b.classList.toggle('con-problemas', l.length > 0);
+}
+function renderPanelSenal() {
+  const gen = calidadGenerado ? new Date(calidadGenerado) : null;
+  let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', '', horaActualizado(gen))}
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos (últimas 12 h).
+    • activo en la última hora · ◦ ocurrió antes. «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
+  if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
+  const cab = `<th style="text-align:left;">Estado</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
+    <th style="text-align:left;min-width:160px;">Problema</th><th>Valor actual</th>`;
+  html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
+    const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+    const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+    const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+    const probs = [...a.problemas].sort((x, y) => (y.activo ? 1 : 0) - (x.activo ? 1 : 0))
+      .map(p => `<div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div>`).join('');
+    return `<td style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : 'Advertencia'}</td>
+      <td style="text-align:left;font-weight:600;">${a.short}</td>
+      <td style="text-align:left;">${desc || a.short}</td>
+      <td style="text-align:left;white-space:normal;">${probs}</td>
+      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>`;
+  }, !!calidadGenerado);
+  setMainHTML(html + `</div>`);
 }
 
 // Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
@@ -2670,7 +2776,14 @@ function irASensor(tag) {
   const cat = Object.keys(STRUCTURE).find(k => STRUCTURE[k].sensors.some(x => x.tag === t));
   if (cat) expandedCats[cat] = true;
   enfocarTag = t;
+  // El gráfico se abre con el sensor afectado
+  if (!piTrazas) piTrazas = [];
+  if (!piTrazas.some(x => x && x.toUpperCase() === t.toUpperCase())) {
+    piTrazas = [t, ...piTrazas.filter(Boolean)].slice(0, PI_MAX_TRAZAS);
+    piGuardar();
+  }
   setView('tabla');
+  dibujarPI();
 }
 function enfocarSensorPendiente() {
   if (!enfocarTag) return;
@@ -2683,6 +2796,7 @@ function enfocarSensorPendiente() {
 }
 
 document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
+document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
 setInterval(cargarAlarmasGlobal, 60000);
 
 initEquipos();

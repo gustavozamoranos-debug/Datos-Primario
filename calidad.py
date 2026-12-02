@@ -14,7 +14,7 @@ Reglas:
 
 Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_ultimo).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import re
 from bisect import bisect_right
 from statistics import median
@@ -437,5 +437,11 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
         activos = [p for p in probs if p["activo"]]
         # crit/warn: problema en la última hora; hist: hubo problemas en las 12 h pero no ahora
         estado = "crit" if any(p["nivel"] == "crit" for p in activos) else ("warn" if activos else ("hist" if probs else "ok"))
-        salida.append(dict(tag=tag, estado=estado, problemas=probs))
+        # Último valor conocido de la señal (hora de planta, igual que los problemas)
+        ultimo = None
+        for t_, v_ in reversed((fila or {}).get("puntos") or []):
+            if v_ is not None:
+                ultimo = dict(t=(datetime(1970, 1, 1) + timedelta(seconds=t_)).isoformat(), v=v_)
+                break
+        salida.append(dict(tag=tag, estado=estado, problemas=probs, subido_en=(fila or {}).get("subido_en"), ultimo=ultimo))
     return dict(generado=ahora_utc.isoformat(), senales=salida)
