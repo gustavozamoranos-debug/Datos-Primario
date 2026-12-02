@@ -3281,6 +3281,9 @@ function equipoIdDeTag(tag) {
   const t = canonTag(tag || '').toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) return rip[3];
+  // Chancadores secundarios/terciarios, correas de chancado y tambores
+  const pl = PLANTA_INFO[t];
+  if (pl && EQUIPOS.find(e => e.id === pl[3])) return pl[3];
   const h = t.match(/^(S14[05]SN\d+)/);
   if (h && EQUIPOS.find(e => e.id === h[1])) return h[1];
   if (t.startsWith('S110') || t.startsWith('C120')) return 'primario';
