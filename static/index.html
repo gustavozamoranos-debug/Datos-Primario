@@ -3640,12 +3640,16 @@ function setVentanaSenal(v) {
   actualizarBotonSenal(); renderPanelSenal();
 }
 // Problemas de señal ocurridos dentro de la ventana elegida (1, 4, 8 o 12 h)
-function senalGlobal() {
+// «Sin datos» (no llegó el archivo o la señal no está) es un problema de la carga de datos de la
+// página, no de la planta: va en su propia sección al fondo y no cuenta en el panel de señal.
+function esProblemaDatos(p) { return p && p.regla === 'sin_datos'; }
+function senalGlobal(soloDatos = false) {
   const out = [];
   const desde = Date.now() - ventanaSenal * 3600e3;
   Object.values(calidadData).forEach(q => {
     if (!q || q.estado === 'ok') return;
-    const enVentana = (q.problemas || []).filter(p => p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde);
+    const enVentana = (q.problemas || []).filter(p => (p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde)
+      && esProblemaDatos(p) === soloDatos);
     if (!enVentana.length) return;
     const activos = enVentana.filter(p => p.activo);
     const st = !activos.length ? 'hist' : activos.some(p => p.nivel === 'crit') ? 'crit' : 'warn';
@@ -3673,7 +3677,7 @@ function renderPanelSenal() {
           ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaSenal === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
         </select></label>`;
   let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', selector, horaActualizado(gen))}
-    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes y falta de datos.
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes. Los archivos que no llegan se listan aparte, al fondo, en «Problemas de datos».
     • activo en la última hora · ◦ ocurrió antes en la ventana («Resuelto» si ya no está activo). «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
@@ -3697,7 +3701,23 @@ function renderPanelSenal() {
       <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
       <td class="fb-celda">${botonesFeedback(a, probs[0])}</td>` + probs.slice(1).map(p => `</tr>${tr}${celdaProb(p)}`).join('');
   }, !!calidadGenerado);
-  setMainHTML(html + htmlListaNoReales() + `</div>`);
+  setMainHTML(html + htmlListaNoReales() + `</div>` + htmlProblemasDatos());
+}
+// Sección al fondo: señales cuyo archivo no llega (problema de la página o de la macro, no de la planta)
+function htmlProblemasDatos() {
+  const l = senalGlobal(true).filter(a => a.st !== 'hist').sort((x, y) => x.short.localeCompare(y.short));
+  if (!l.length) return '';
+  const filas = l.map(a => {
+    const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+    const desc = (m ? m[1] : a.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+    return `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tag)}">
+      <td style="text-align:left;font-weight:600;">${a.short}</td><td style="text-align:left;">${desc || a.short}</td>
+      <td style="text-align:left;white-space:normal;">${a.problemas.map(p => textoProblema(p)).join('<br>')}</td>
+      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td></tr>`;
+  }).join('');
+  return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · archivos que no llegan a la página; no son fallas de la planta</summary>
+    <p style="color:var(--muted);margin:8px 0;font-size:0.85rem;">Señales sin archivo nuevo hace más de 30 min o que no aparecen en los datos. Suele ser la macro de PI o un reinicio del servidor; se corrige sola cuando llega el siguiente archivo.</p>
+    <table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th><th style="text-align:left;">Problema</th><th>Valor actual</th></tr></thead><tbody>${filas}</tbody></table></details></div>`;
 }
 
 // ===== Retroalimentación: el usuario indica si cada problema es real o no =====
