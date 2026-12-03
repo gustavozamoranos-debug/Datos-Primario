@@ -323,6 +323,9 @@ def umbrales_carga_motor(tag_corriente: Optional[str]):
     t = tag_corriente.upper()
     if es_corriente_ripios(t):
         return umbrales_carga_ripios(t)
+    if es_corriente_harnero(t):
+        # harneros: en vacío hasta 38 %; el SN010 anda siempre más alto, vacío hasta 41 % (Gustavo, 03-12-2026)
+        return (41.0, 41.01) if re.search(r"SN0?10[:_]", t) else (38.0, 38.01)
     return UMBRALES_CARGA_MOTOR.get(t)
 
 
