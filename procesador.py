@@ -343,6 +343,9 @@ UMBRALES_CARGA_CORREAS = [
     (re.compile(r"140:?CV0*6(?!\d)"), (43.0, 43.01)),   # sin corriente en PI aún
     (re.compile(r"140:?CV0*7(?!\d)"), (41.0, 41.01)),
     (re.compile(r"140:?CV0*8(?!\d)"), (38.0, 38.01)),
+    (re.compile(r"147:?CV0*13(?!\d)"), (45.0, 45.01)),
+    (re.compile(r"147:?CV0*14(?!\d)"), (30.0, 30.01)),
+    (re.compile(r"147:?CV0*15(?!\d)"), (31.0, 31.01)),
 ]
 
 
