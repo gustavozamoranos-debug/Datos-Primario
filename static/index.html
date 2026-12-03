@@ -632,7 +632,7 @@ function esConteo(campo) {
 // Sensores con promedio con carga / sin carga (según la corriente del motor de su equipo): se
 // muestran solo si los datos los traen
 const TAGS_CON_CARGA = new Set();
-const CAMPOS_CARGA = [['promedio_con_carga', 'Promedio con carga'], ['promedio_sin_carga', 'Promedio sin carga']];
+const CAMPOS_CARGA = [['promedio_con_carga', 'Promedio con carga'], ['promedio_sin_carga', 'Promedio en vacío']];
 function registrarConCarga(rows) {
   rows.forEach(r => {
     const t = (r.tag || '').toUpperCase();
@@ -647,9 +647,10 @@ function registrarConCarga(rows) {
 function getFieldsForTag(tag) {
   const campos = camposBase(tag);
   if (!TAGS_CON_CARGA.has(tag.toUpperCase()) || campos.some(([c]) => c === 'promedio_con_carga' || c === 'promedio_sin_carga')) return campos;
+  // Con datos de carga basta con «Promedio con carga» y «Promedio en vacío» (reemplazan al promedio)
   const i = campos.findIndex(([c]) => c === 'promedio');
   if (i < 0) return campos;
-  return [...campos.slice(0, i + 1), ...CAMPOS_CARGA, ...campos.slice(i + 1)];
+  return [...campos.slice(0, i), ...CAMPOS_CARGA, ...campos.slice(i + 1)];
 }
 
 function camposBase(tag) {
@@ -2554,8 +2555,11 @@ function renderMultiDetail() {
         const key = fechaKey + '_' + h;
         const row = byHour[key];
         const v = row?.[campo];
+        // Promedio con carga / en vacío: sin valor (o 0 en horas calculadas antes del cambio) = no hubo ese estado
+        const sinEstado = (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') && (v == null || v === 0);
+        if (row && row.n && (sinEstado || (v == null && campo.startsWith('promedio'))))
+          return '<td title="El equipo no estuvo en ese estado en la hora (o estuvo detenido)" style="color:#9ca3af">—</td>';
         if (v == null || v === '') {
-          if (row && campo.startsWith('promedio') && row.n) return '<td title="Equipo detenido o sin ese estado en la hora" style="color:#9ca3af">—</td>';
           return '<td>0,0</td>';
         }
 
@@ -2704,7 +2708,7 @@ function formatDuracion(seg) {
 function agregarCampo(campo, rows) {
   const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora, fecha: r.fecha }))
     .filter(x => x.v != null && x.v !== 0 && x.v !== '');
-  if (!vals.length) return { valor: '0,0', horaStr: '-', raw: null };
+  if (!vals.length) return { valor: (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') ? '—' : '0,0', horaStr: '-', raw: null };
   if (campo.startsWith('tiempo_') || esConteo(campo)) {
     const total = vals.reduce((a, x) => a + Number(x.v), 0);
     return { valor: campo.startsWith('tiempo_') ? formatDuracion(total) : String(Math.round(total)), horaStr: '', raw: total, suma: true };
