@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from collections import defaultdict
+from bisect import bisect_right
 
 # Señales digitales que solo se activan en caso de falla (normalmente DETENIDO).
 DIGITALES_FALLA = {"S110CR001041:RUN", "S110CR001041:RUN_BBA", "S110CR001:LAL016"}
@@ -297,7 +298,55 @@ def clasificar_punto(value: Optional[float], is_bad: bool, prev_values: list = N
     return "VACIO"
 
 
-def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
+# Umbrales de carga (vacío hasta, con carga desde) de la corriente del motor de cada equipo que no
+# es de Ripios. Con el motor bajo UMBRAL_DETENIDO el equipo está detenido.
+UMBRALES_CARGA_MOTOR = {
+    "S110CR001:II": (38.999, 39.0),   # chancador primario: con carga desde 39 %
+}
+_EPOCH = datetime(1970, 1, 1)
+
+
+def umbrales_carga_motor(tag_corriente: Optional[str]):
+    if not tag_corriente:
+        return None
+    t = tag_corriente.upper()
+    if es_corriente_ripios(t):
+        return umbrales_carga_ripios(t)
+    return UMBRALES_CARGA_MOTOR.get(t)
+
+
+def _estado_motor_fn(motor: Optional[list], umbrales, umbral_det: float):
+    """f(instante) -> 'det' (detenido), 'carga', 'vacio', 'op' (andando, sin clasificar) o None (sin dato).
+    Vale el último valor del motor a esa hora (PI registra por cambio)."""
+    if not motor:
+        return None
+    ts = [m[0] for m in motor]
+    vs = [m[1] for m in motor]
+
+    def f(dt):
+        i = bisect_right(ts, (dt - _EPOCH).total_seconds()) - 1
+        if i < 0 or vs[i] is None:
+            return None
+        v = vs[i]
+        if v <= umbral_det:
+            return "det"
+        if umbrales:
+            if v >= umbrales[1]:
+                return "carga"
+            if v <= umbrales[0]:
+                return "vacio"
+        return "op"
+    return f
+
+
+def _prom(vals):
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, umbrales=None,
+                          umbral_det: float = 5.0) -> Dict[str, Any]:
+    """motor: corriente del motor del equipo [[seg, valor], ...] para calcular los promedios solo con
+    el equipo operando (y separar con carga / sin carga si hay umbrales)."""
     points = [p for p in data["points"] if p["time"] is not None]
     if not points:
         return {"tag": data["tag"], "archivo": data["file"], "horas": {}}
@@ -379,6 +428,7 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
     for key in tiempos:
         by_date_hour.setdefault(key, [])
 
+    estado_motor = _estado_motor_fn(motor, umbrales, umbral_det)
     for (fecha, h), pts in sorted(by_date_hour.items()):
         
         vals = [p["value"] for p in pts if p["value"] is not None]
@@ -423,9 +473,36 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                 if hora_data["minimo_ts"] is None and pv == min_val:
                     hora_data["minimo_ts"] = pt["time"].strftime("%Y-%m-%dT%H:%M:%S")
 
+        # Promedios solo con el equipo operando (todos los sensores salvo la corriente del primario,
+        # que tiene su propio cálculo abajo); con carga / sin carga si el motor tiene umbrales.
+        if estado_motor and not is_corriente:
+            op, con, sin, hay_dato = [], [], [], False
+            for p in pts:
+                v = p.get("value")
+                if v is None:
+                    continue
+                e = estado_motor(p["time"])
+                if e is None:
+                    op.append(v)   # sin dato del motor: se considera operando, como antes
+                    continue
+                hay_dato = True
+                if e == "det":
+                    continue
+                op.append(v)
+                if e == "carga":
+                    con.append(v)
+                elif e == "vacio":
+                    sin.append(v)
+            if hay_dato:
+                hora_data["promedio"] = _prom(op)
+                if umbrales:
+                    hora_data["promedio_con_carga"] = _prom(con)
+                    hora_data["promedio_sin_carga"] = _prom(sin)
+
         if is_corriente and len(pts) >= 2:
             vals_carga = [v for v in vals if v is not None and v > 39]
-            vals_sin = [v for v in vals if v is not None and v <= 42]
+            # sin carga: se excluyen los tramos detenidos
+            vals_sin = [v for v in vals if v is not None and umbral_det < v <= 42]
             if vals_carga:
                 hora_data["promedio"] = round(sum(vals_carga) / len(vals_carga), 2)
             if vals_sin:

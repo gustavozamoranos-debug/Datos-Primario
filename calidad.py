@@ -664,3 +664,34 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 break
         salida.append(dict(tag=tag, estado=estado, problemas=probs, subido_en=(fila or {}).get("subido_en"), ultimo=ultimo))
     return dict(generado=ahora_utc.isoformat(), senales=salida)
+
+
+# ===== Motor de cada sensor (para los promedios horarios en operación) =====
+def corriente_del_equipo(tag: str, tags_disponibles) -> Optional[str]:
+    """Tag de la corriente del motor del equipo del sensor (la misma que usa el detector)."""
+    eq = _equipo(tag)
+    if eq == "PRIMARIO":
+        return TAG_CORRIENTE
+    cands = sorted(t for t in tags_disponibles if _equipo(t) == eq and _es_corriente(t))
+    # si hay varias (motores M1/M2), primero la que termina en :II
+    cands.sort(key=lambda t: (not t.upper().endswith(":II"), t))
+    return cands[0] if cands else None
+
+
+def motor_de(tag: str, tags_disponibles, obtener) -> Optional[List[list]]:
+    """Corriente efectiva del motor del equipo del sensor: [[seg, valor], ...] con Bad Input = 0 y,
+    si el equipo no tiene corriente propia, el estado de la línea que lo alimenta (detenida = 0).
+    obtener(tag) -> puntos crudos de ese tag (o []). None si no hay cómo saber si opera."""
+    eq = _equipo(tag)
+    corr = corriente_del_equipo(tag, tags_disponibles)
+    propia = (obtener(corr) or []) if corr else []
+    linea = LINEA_DE.get(eq)
+    if not linea:
+        return [[t, 0 if v is None else v] for t, v in propia] or None
+    por_tag = {t.upper(): {"puntos": obtener(t) or []} for t, _ in INDICADORES_LINEA.get(linea, [])}
+    tiempos = set(p[0] for p in propia)
+    for f in por_tag.values():
+        tiempos.update(p[0] for p in f["puntos"])
+    if not tiempos:
+        return None
+    return _corriente_efectiva(propia, _linea_parada_fn(linea, por_tag), sorted(tiempos))

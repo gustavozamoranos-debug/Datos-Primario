@@ -629,7 +629,30 @@ function esConteo(campo) {
   return campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_') || campo.startsWith('detenciones_');
 }
 
+// Sensores con promedio con carga / sin carga (según la corriente del motor de su equipo): se
+// muestran solo si los datos los traen
+const TAGS_CON_CARGA = new Set();
+const CAMPOS_CARGA = [['promedio_con_carga', 'Promedio con carga'], ['promedio_sin_carga', 'Promedio sin carga']];
+function registrarConCarga(rows) {
+  rows.forEach(r => {
+    const t = (r.tag || '').toUpperCase();
+    if (r.promedio_con_carga == null || TAGS_CON_CARGA.has(t)) return;
+    TAGS_CON_CARGA.add(t);
+    // si ya se eligieron las columnas visibles del tag, se suman las nuevas
+    const vis = visibleVarsByTag[r.tag] || visibleVarsByTag[t];
+    if (vis) CAMPOS_CARGA.forEach(([, l]) => vis.add(l));
+  });
+}
+
 function getFieldsForTag(tag) {
+  const campos = camposBase(tag);
+  if (!TAGS_CON_CARGA.has(tag.toUpperCase()) || campos.some(([c]) => c === 'promedio_con_carga' || c === 'promedio_sin_carga')) return campos;
+  const i = campos.findIndex(([c]) => c === 'promedio');
+  if (i < 0) return campos;
+  return [...campos.slice(0, i + 1), ...CAMPOS_CARGA, ...campos.slice(i + 1)];
+}
+
+function camposBase(tag) {
   const t = tag.toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) {
@@ -2268,6 +2291,7 @@ async function cargar() {
       if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
     });
     agregarDiferenciales(allResults);
+    registrarConCarga(allResults);
     currentData = allResults;
     status.textContent = '';
     if (ultimo) {
@@ -2499,7 +2523,10 @@ function renderMultiDetail() {
         const key = fechaKey + '_' + h;
         const row = byHour[key];
         const v = row?.[campo];
-        if (v == null || v === '') return '<td>0,0</td>';
+        if (v == null || v === '') {
+          if (row && campo.startsWith('promedio') && row.n) return '<td title="Equipo detenido o sin ese estado en la hora" style="color:#9ca3af">—</td>';
+          return '<td>0,0</td>';
+        }
 
         let display;
         if (campo.startsWith('tiempo_')) {
@@ -2976,6 +3003,7 @@ async function piCargar() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     if (eqAlCargar !== equipoId) return;
     (data.resultados || []).forEach(r => { r.tag = canonTag(r.tag); });
+    registrarConCarga(data.resultados || []);
     piCache = { desde: dDesde, hasta: dHasta, data: agregarDiferenciales(data.resultados || []), cargadoEn: Date.now() };
   } catch (e) {
     document.getElementById('piNote').textContent = 'Error al cargar la tendencia: ' + e.message;
