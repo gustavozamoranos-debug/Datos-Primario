@@ -221,7 +221,7 @@ def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
             "fecha_proceso": ahora,
             "n": datos.get("n"),
             "promedio": datos.get("promedio"),
-            "promedio_sin_carga": datos.get("promedio_sin_carga", 0),
+            "promedio_sin_carga": datos.get("promedio_sin_carga"),
             "promedio_con_carga": datos.get("promedio_con_carga"),
             "maximo": datos.get("maximo"),
             "minimo": datos.get("minimo"),
