@@ -326,7 +326,21 @@ def umbrales_carga_motor(tag_corriente: Optional[str]):
     if es_corriente_harnero(t):
         # harneros: en vacío hasta 38 %; el SN010 anda siempre más alto, vacío hasta 41 % (Gustavo, 03-12-2026)
         return (41.0, 41.01) if re.search(r"SN0?10[:_]", t) else (38.0, 38.01)
-    return UMBRALES_CARGA_MOTOR.get(t)
+    if t in UMBRALES_CARGA_MOTOR:
+        return UMBRALES_CARGA_MOTOR[t]
+    for patron, umbrales in UMBRALES_CARGA_CORREAS:
+        if patron.search(t):
+            return umbrales
+    return None
+
+
+# Correas de chancado: vacío hasta el valor (Gustavo, 03-12-2026). Se buscan por el nombre de la
+# corriente del motor; las 130-CV-003/004 aún no tienen corriente en PI (quedan listas para cuando llegue).
+UMBRALES_CARGA_CORREAS = [
+    (re.compile(r"130:?CV0*2(?!\d)"), (43.0, 43.01)),
+    (re.compile(r"130:?CV0*3(?!\d)"), (31.0, 31.01)),
+    (re.compile(r"1[34]0:?CV0*4(?!\d)"), (42.0, 42.01)),
+]
 
 
 def _estado_motor_fn(motor: Optional[list], umbrales, umbral_det: float):
