@@ -679,6 +679,9 @@ function camposBase(tag) {
   const pl = PLANTA_INFO[t];
   if (pl) {
     const cat = pl[4];
+    // Correas de chancado: arranques y detenciones con carga / en vacío (parar con carga es anormal)
+    if (cat === 'corriente' && /^(130|140|147)CV/.test(pl[3])) return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'],
+      ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'], ['n','Cantidad de datos']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];

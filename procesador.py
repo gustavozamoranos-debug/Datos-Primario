@@ -334,6 +334,17 @@ def umbrales_carga_motor(tag_corriente: Optional[str]):
     return None
 
 
+def umbral_correa(tag: str):
+    """Umbrales de carga si el tag es la corriente del motor de una correa de chancado."""
+    t = tag.upper()
+    if not re.search(r"[:_](II|AI)$", t):
+        return None
+    for patron, umbrales in UMBRALES_CARGA_CORREAS:
+        if patron.search(t):
+            return umbrales
+    return None
+
+
 # Correas de chancado: vacío hasta el valor (Gustavo, 03-12-2026). Se buscan por el nombre de la
 # corriente del motor; las 130-CV-003/004 aún no tienen corriente en PI (quedan listas para cuando llegue).
 UMBRALES_CARGA_CORREAS = [
@@ -442,6 +453,12 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
                 tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
 
     eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
+    # Correas de chancado (130/140/147): arranques y detenciones con carga / en vacío. Lo normal
+    # es que la correa quede un rato en vacío antes de parar; parar con carga es anormal.
+    umb_correa = umbral_correa(tag) if eventos_ripios is None else None
+    if umb_correa:
+        eventos_ripios = {k: {c: e[c] for c in ("arranques", "detenciones_con_carga", "detenciones_vacio")}
+                          for k, e in eventos_corriente_ripios(points, tag, umb_correa).items()}
     # Harneros: los peaks de partida son normales; se separa el máximo de partida (60 s tras
     # arrancar desde detenido, más si sigue >= 100 %) del máximo en operación
     partidas_harnero = None
