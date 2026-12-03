@@ -629,7 +629,30 @@ function esConteo(campo) {
   return campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_') || campo.startsWith('detenciones_');
 }
 
+// Sensores con promedio con carga / sin carga (según la corriente del motor de su equipo): se
+// muestran solo si los datos los traen
+const TAGS_CON_CARGA = new Set();
+const CAMPOS_CARGA = [['promedio_con_carga', 'Promedio con carga'], ['promedio_sin_carga', 'Promedio sin carga']];
+function registrarConCarga(rows) {
+  rows.forEach(r => {
+    const t = (r.tag || '').toUpperCase();
+    if (r.promedio_con_carga == null || TAGS_CON_CARGA.has(t)) return;
+    TAGS_CON_CARGA.add(t);
+    // si ya se eligieron las columnas visibles del tag, se suman las nuevas
+    const vis = visibleVarsByTag[r.tag] || visibleVarsByTag[t];
+    if (vis) CAMPOS_CARGA.forEach(([, l]) => vis.add(l));
+  });
+}
+
 function getFieldsForTag(tag) {
+  const campos = camposBase(tag);
+  if (!TAGS_CON_CARGA.has(tag.toUpperCase()) || campos.some(([c]) => c === 'promedio_con_carga' || c === 'promedio_sin_carga')) return campos;
+  const i = campos.findIndex(([c]) => c === 'promedio');
+  if (i < 0) return campos;
+  return [...campos.slice(0, i + 1), ...CAMPOS_CARGA, ...campos.slice(i + 1)];
+}
+
+function camposBase(tag) {
   const t = tag.toUpperCase();
   const rip = RIPIOS_INFO[t];
   if (rip) {
@@ -656,6 +679,9 @@ function getFieldsForTag(tag) {
   const pl = PLANTA_INFO[t];
   if (pl) {
     const cat = pl[4];
+    // Correas de chancado: arranques y detenciones con carga / en vacío (parar con carga es anormal)
+    if (cat === 'corriente' && /^(130|140|147)CV/.test(pl[3])) return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'],
+      ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'], ['n','Cantidad de datos']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
@@ -844,6 +870,26 @@ function nombreEquipoDeTag(tag) {
   if (h) return `Harnero ${h[1] === '140' ? 'secundario' : 'terciario'} ${h[1]}-SN-${h[2].padStart(3, '0')}`;
   if (t.startsWith('S110') || t.startsWith('C120')) return 'Chancador primario';
   return equipoActual().label;
+}
+
+// Corriente en vacío de referencia de los chancadores secundarios y terciarios (%, Gustavo 03-12-2026):
+// el «Promedio sin carga» alarma (advertencia) si se aleja más de VACIO_TOL puntos de la referencia.
+const VACIO_REF = {
+  'S140CR002:AI': 41.7, 'S140CR003:AI': 41.8, 'S140:CR004_AI': 43.5,
+  'S145CR006:AI': 31.9, 'S145CR007:AI': 31.7, 'S145CR008:AI': 31.6, 'S145CR009:AI': 32.2,
+  'S145:CR010_AI': 34.3, 'S145:CR011_AI': 32.6,
+};
+const VACIO_TOL = 3;
+function alarmaVacio(tag, v) {
+  const ref = VACIO_REF[(tag || '').toUpperCase()];
+  if (ref == null || v == null || v === 0) return { st: 'ok' };
+  if (Math.abs(v - ref) <= VACIO_TOL) return { st: 'ok' };
+  return { st: 'warn', nivel: v > ref ? 'Sobre ref. vacío' : 'Bajo ref. vacío', limite: ref };
+}
+// Estado de un campo: el promedio sin carga de los chancadores se compara con su referencia de vacío
+function estadoCampo(tag, campo, valor) {
+  if (campo === 'promedio_sin_carga' && VACIO_REF[(tag || '').toUpperCase()] != null) return alarmaVacio(tag, valor).st;
+  return getStatus(tag, valor);
 }
 
 function getStatus(tag, valor, tipo = "promedio") {
@@ -2131,6 +2177,14 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
   const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
                       vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
     .filter(v => v != null).map(v => ({ v, ...detalleAlarma(tag, v) }));
+  // Chancadores: promedio sin carga lejos de su corriente en vacío de referencia
+  if (VACIO_REF[(tag || '').toUpperCase()] != null) {
+    const vSin = evalRows.map(r => r.promedio_sin_carga).filter(v => v != null && v !== 0);
+    if (vSin.length) {
+      const m = vSin.reduce((a, b) => a + b, 0) / vSin.length;
+      candidatos.push({ v: Math.round(m * 10) / 10, ...alarmaVacio(tag, m) });
+    }
+  }
   // La peor condición manda (crítico sobre advertencia) y queda su valor y límite para el aviso
   const peor = candidatos.find(c => c.st === 'crit') || candidatos.find(c => c.st === 'warn');
   if (!peor) return { st: 'ok', alarma: null };
@@ -2268,6 +2322,7 @@ async function cargar() {
       if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
     });
     agregarDiferenciales(allResults);
+    registrarConCarga(allResults);
     currentData = allResults;
     status.textContent = '';
     if (ultimo) {
@@ -2499,7 +2554,10 @@ function renderMultiDetail() {
         const key = fechaKey + '_' + h;
         const row = byHour[key];
         const v = row?.[campo];
-        if (v == null || v === '') return '<td>0,0</td>';
+        if (v == null || v === '') {
+          if (row && campo.startsWith('promedio') && row.n) return '<td title="Equipo detenido o sin ese estado en la hora" style="color:#9ca3af">—</td>';
+          return '<td>0,0</td>';
+        }
 
         let display;
         if (campo.startsWith('tiempo_')) {
@@ -2513,7 +2571,7 @@ function renderMultiDetail() {
         }
 
         const isValueField = !campo.startsWith('tiempo_') && !esConteo(campo);
-        const st = isValueField ? getStatus(tag, Number(v)) : 'ok';
+        const st = isValueField ? estadoCampo(tag, campo, Number(v)) : 'ok';
         let style = '';
         if (st === 'crit') {
           style = 'background:#FFC7CE;color:#9C0006;font-weight:600;';
@@ -2753,7 +2811,7 @@ function renderResumenTurno() {
     if (rows.length) visibleFields.forEach(([campo, label]) => {
       const ag = agregarCampo(campo, rows);
       const isValueField = !ag.suma && ag.raw != null;
-      const st = isValueField ? getStatus(s.tag, ag.raw) : 'ok';
+      const st = isValueField ? estadoCampo(s.tag, campo, ag.raw) : 'ok';
       const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
@@ -2976,6 +3034,7 @@ async function piCargar() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     if (eqAlCargar !== equipoId) return;
     (data.resultados || []).forEach(r => { r.tag = canonTag(r.tag); });
+    registrarConCarga(data.resultados || []);
     piCache = { desde: dDesde, hasta: dHasta, data: agregarDiferenciales(data.resultados || []), cargadoEn: Date.now() };
   } catch (e) {
     document.getElementById('piNote').textContent = 'Error al cargar la tendencia: ' + e.message;

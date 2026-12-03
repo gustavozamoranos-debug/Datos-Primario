@@ -22,7 +22,7 @@ import shutil
 from datetime import datetime, date, timedelta
 from typing import List, Optional
 
-from procesador import procesar_tag_completo, parse_pi_txt
+from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
 import time
 from supabase import create_client, Client
@@ -117,7 +117,7 @@ def _procesar_subida(file, files):
     for nombre, data in datos:
         try:
             unido, primero = unir_con_previos(data, previos.get((data.get("tag") or "").upper()))
-            resultados.append(procesar_desde(unido, primero))
+            resultados.append(procesar_desde(unido, primero, **_motor_para(unido)))
             fila = fila_crudos(unido, nombre)
             if fila:
                 if primero is not None:
@@ -222,6 +222,7 @@ def _filas_resultado(resultado: dict, ahora: str, filas: list, parciales: list):
             "n": datos.get("n"),
             "promedio": datos.get("promedio"),
             "promedio_sin_carga": datos.get("promedio_sin_carga", 0),
+            "promedio_con_carga": datos.get("promedio_con_carga"),
             "maximo": datos.get("maximo"),
             "minimo": datos.get("minimo"),
             "final": datos.get("final"),
@@ -327,11 +328,39 @@ def unir_con_previos(data: dict, previos):
     return {**data, "points": sorted(viejos + nuevos, key=lambda p: p["time"])}, primero
 
 
-def procesar_desde(data: dict, primero):
+def _motor_para(data: dict) -> dict:
+    """Corriente del motor del equipo del sensor (de los crudos en memoria) y sus umbrales de carga,
+    para que los promedios horarios cuenten solo la operación. Si el sensor es la propia corriente,
+    se usan sus puntos recién subidos."""
+    tag = (data.get("tag") or "").upper()
+    try:
+        with _mem_lock:
+            disponibles = list(_mem.keys())
+        if tag not in disponibles:
+            disponibles.append(tag)
+        corr = calidad.corriente_del_equipo(tag, disponibles)
+        propios = [(int((p["time"] - _EPOCH).total_seconds()), None if p.get("is_bad") else p.get("value"))
+                   for p in data.get("points", []) if p.get("time") is not None]
+
+        def obtener(t):
+            t = (t or "").upper()
+            if t == tag:
+                return propios
+            with _mem_lock:
+                e = _mem.get(t)
+                return _puntos_de(e) if e else []
+        return {"motor": calidad.motor_de(tag, disponibles, obtener),
+                "umbrales": umbrales_carga_motor(corr), "umbral_det": calidad.UMBRAL_DETENIDO}
+    except Exception as e:
+        print(f"WARN motor de {tag}: {type(e).__name__}: {e}")
+        return {}
+
+
+def procesar_desde(data: dict, primero, **motor):
     """Resumen horario solo de las horas desde la del primer punto nuevo. Se procesan además
     10 min previos como contexto (arranques, peaks sin carga), pero esa hora no se guarda."""
     if primero is None:
-        return procesar_tag_completo(data)
+        return procesar_tag_completo(data, **motor)
     hora0 = primero.replace(minute=0, second=0, microsecond=0)
     ctx = hora0 - timedelta(minutes=10)
     # Contexto: los 10 min previos y, además, al menos los 5 últimos puntos antes de la hora
@@ -341,7 +370,7 @@ def procesar_desde(data: dict, primero):
     if len(previos) < 5:
         previos = antes[-5:]
     sub = {**data, "points": previos + [p for p in data["points"] if p["time"] >= hora0]}
-    res = procesar_tag_completo(sub)
+    res = procesar_tag_completo(sub, **motor)
     desde = (hora0.date().isoformat(), hora0.hour)
     res["registros"] = [r for r in res.get("registros", []) if (r.get("fecha"), r.get("hora")) >= desde]
     return res
@@ -771,7 +800,7 @@ def resumen(fecha: str = None, prefijos: str = None):
 
 
 HISTORICO_COLUMNAS = (
-    "id,tag,fecha,hora,fecha_proceso,n,promedio,promedio_sin_carga,maximo,minimo,final,inicio,"
+    "id,tag,fecha,hora,fecha_proceso,n,promedio,promedio_sin_carga,promedio_con_carga,maximo,minimo,final,inicio,"
     "arranques,sobre_100_sin,sobre_100_con,sobre_150_sin,sobre_150_con,sobre_180_sin,sobre_180_con,"
     "tiempo_con_carga,tiempo_sin_carga,tiempo_detenido,tiempo_sobre_100,tiempo_sobre_150,tiempo_sobre_180,"
     "maximo_ts,minimo_ts,detenciones_con_carga,detenciones_vacio,maximo_partida,maximo_sin_partida,sobre_alarma,"
@@ -832,7 +861,7 @@ def alarmas_base(desde_fecha: str, desde_hora: int = 0):
         raise HTTPException(status_code=400, detail="Solo para los últimos días")
 
     def q():
-        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida") \
+        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,promedio_sin_carga,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida") \
             .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
 
     clave = (f0.isoformat(), desde_hora)

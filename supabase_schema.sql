@@ -44,3 +44,6 @@ CREATE TABLE IF NOT EXISTS crudos_ultimo (
     puntos_z TEXT   -- respaldo comprimido: base64(zlib(JSON {"dt": [t0, Δt...], "v": [valor|null...]}))
 );
 -- Migración: ALTER TABLE crudos_ultimo ADD COLUMN IF NOT EXISTS puntos_z TEXT;
+
+-- Promedio horario con el motor del equipo con carga (el sin carga usa promedio_sin_carga)
+ALTER TABLE resumenes ADD COLUMN IF NOT EXISTS promedio_con_carga DOUBLE PRECISION;

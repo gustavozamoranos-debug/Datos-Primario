@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from collections import defaultdict
+from bisect import bisect_right
 
 # Señales digitales que solo se activan en caso de falla (normalmente DETENIDO).
 DIGITALES_FALLA = {"S110CR001041:RUN", "S110CR001041:RUN_BBA", "S110CR001:LAL016"}
@@ -297,7 +298,100 @@ def clasificar_punto(value: Optional[float], is_bad: bool, prev_values: list = N
     return "VACIO"
 
 
-def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
+# Umbrales de carga (vacío hasta, con carga desde) de la corriente del motor de cada equipo que no
+# es de Ripios. Con el motor bajo UMBRAL_DETENIDO el equipo está detenido.
+UMBRALES_CARGA_MOTOR = {
+    "S110CR001:II": (38.999, 39.0),   # chancador primario: con carga desde 39 %
+    # chancadores secundarios: en vacío hasta el valor, con carga sobre él (Gustavo, 03-12-2026)
+    "S140CR002:AI": (43.0, 43.01),
+    "S140CR003:AI": (43.0, 43.01),
+    "S140:CR004_AI": (44.0, 44.01),
+    # chancadores terciarios (Gustavo, 03-12-2026)
+    "S145CR006:AI": (34.0, 34.01),
+    "S145CR007:AI": (34.0, 34.01),
+    "S145CR008:AI": (34.0, 34.01),
+    "S145CR009:AI": (35.0, 35.01),
+    "S145:CR010_AI": (36.0, 36.01),
+    "S145:CR011_AI": (35.0, 35.01),
+}
+_EPOCH = datetime(1970, 1, 1)
+
+
+def umbrales_carga_motor(tag_corriente: Optional[str]):
+    if not tag_corriente:
+        return None
+    t = tag_corriente.upper()
+    if es_corriente_ripios(t):
+        return umbrales_carga_ripios(t)
+    if es_corriente_harnero(t):
+        # harneros: en vacío hasta 38 %; el SN010 anda siempre más alto, vacío hasta 41 % (Gustavo, 03-12-2026)
+        return (41.0, 41.01) if re.search(r"SN0?10[:_]", t) else (38.0, 38.01)
+    if t in UMBRALES_CARGA_MOTOR:
+        return UMBRALES_CARGA_MOTOR[t]
+    for patron, umbrales in UMBRALES_CARGA_CORREAS:
+        if patron.search(t):
+            return umbrales
+    return None
+
+
+def umbral_correa(tag: str):
+    """Umbrales de carga si el tag es la corriente del motor de una correa de chancado."""
+    t = tag.upper()
+    if not re.search(r"[:_](II|AI)$", t):
+        return None
+    for patron, umbrales in UMBRALES_CARGA_CORREAS:
+        if patron.search(t):
+            return umbrales
+    return None
+
+
+# Correas de chancado: vacío hasta el valor (Gustavo, 03-12-2026). Se buscan por el nombre de la
+# corriente del motor; las 130-CV-003/004 aún no tienen corriente en PI (quedan listas para cuando llegue).
+UMBRALES_CARGA_CORREAS = [
+    (re.compile(r"130:?CV0*2(?!\d)"), (43.0, 43.01)),
+    (re.compile(r"130:?CV0*3(?!\d)"), (31.0, 31.01)),
+    (re.compile(r"1[34]0:?CV0*4(?!\d)"), (42.0, 42.01)),
+    (re.compile(r"140:?CV0*6(?!\d)"), (43.0, 43.01)),   # sin corriente en PI aún
+    (re.compile(r"140:?CV0*7(?!\d)"), (41.0, 41.01)),
+    (re.compile(r"140:?CV0*8(?!\d)"), (38.0, 38.01)),
+    (re.compile(r"147:?CV0*13(?!\d)"), (45.0, 45.01)),
+    (re.compile(r"147:?CV0*14(?!\d)"), (30.0, 30.01)),
+    (re.compile(r"147:?CV0*15(?!\d)"), (31.0, 31.01)),
+]
+
+
+def _estado_motor_fn(motor: Optional[list], umbrales, umbral_det: float):
+    """f(instante) -> 'det' (detenido), 'carga', 'vacio', 'op' (andando, sin clasificar) o None (sin dato).
+    Vale el último valor del motor a esa hora (PI registra por cambio)."""
+    if not motor:
+        return None
+    ts = [m[0] for m in motor]
+    vs = [m[1] for m in motor]
+
+    def f(dt):
+        i = bisect_right(ts, (dt - _EPOCH).total_seconds()) - 1
+        if i < 0 or vs[i] is None:
+            return None
+        v = vs[i]
+        if v <= umbral_det:
+            return "det"
+        if umbrales:
+            if v >= umbrales[1]:
+                return "carga"
+            if v <= umbrales[0]:
+                return "vacio"
+        return "op"
+    return f
+
+
+def _prom(vals):
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, umbrales=None,
+                          umbral_det: float = 5.0) -> Dict[str, Any]:
+    """motor: corriente del motor del equipo [[seg, valor], ...] para calcular los promedios solo con
+    el equipo operando (y separar con carga / sin carga si hay umbrales)."""
     points = [p for p in data["points"] if p["time"] is not None]
     if not points:
         return {"tag": data["tag"], "archivo": data["file"], "horas": {}}
@@ -359,6 +453,12 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                 tiempos[(p2["time"].date().isoformat(), p2["time"].hour)]["arranques"] += 1
 
     eventos_ripios = eventos_corriente_ripios(points, tag) if es_corriente_ripios(tag) else None
+    # Correas de chancado (130/140/147): arranques y detenciones con carga / en vacío. Lo normal
+    # es que la correa quede un rato en vacío antes de parar; parar con carga es anormal.
+    umb_correa = umbral_correa(tag) if eventos_ripios is None else None
+    if umb_correa:
+        eventos_ripios = {k: {c: e[c] for c in ("arranques", "detenciones_con_carga", "detenciones_vacio")}
+                          for k, e in eventos_corriente_ripios(points, tag, umb_correa).items()}
     # Harneros: los peaks de partida son normales; se separa el máximo de partida (60 s tras
     # arrancar desde detenido, más si sigue >= 100 %) del máximo en operación
     partidas_harnero = None
@@ -379,6 +479,7 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
     for key in tiempos:
         by_date_hour.setdefault(key, [])
 
+    estado_motor = _estado_motor_fn(motor, umbrales, umbral_det)
     for (fecha, h), pts in sorted(by_date_hour.items()):
         
         vals = [p["value"] for p in pts if p["value"] is not None]
@@ -423,9 +524,36 @@ def procesar_tag_completo(data: Dict[str, Any]) -> Dict[str, Any]:
                 if hora_data["minimo_ts"] is None and pv == min_val:
                     hora_data["minimo_ts"] = pt["time"].strftime("%Y-%m-%dT%H:%M:%S")
 
+        # Promedios solo con el equipo operando (todos los sensores salvo la corriente del primario,
+        # que tiene su propio cálculo abajo); con carga / sin carga si el motor tiene umbrales.
+        if estado_motor and not is_corriente:
+            op, con, sin, hay_dato = [], [], [], False
+            for p in pts:
+                v = p.get("value")
+                if v is None:
+                    continue
+                e = estado_motor(p["time"])
+                if e is None:
+                    op.append(v)   # sin dato del motor: se considera operando, como antes
+                    continue
+                hay_dato = True
+                if e == "det":
+                    continue
+                op.append(v)
+                if e == "carga":
+                    con.append(v)
+                elif e == "vacio":
+                    sin.append(v)
+            if hay_dato:
+                hora_data["promedio"] = _prom(op)
+                if umbrales:
+                    hora_data["promedio_con_carga"] = _prom(con)
+                    hora_data["promedio_sin_carga"] = _prom(sin)
+
         if is_corriente and len(pts) >= 2:
             vals_carga = [v for v in vals if v is not None and v > 39]
-            vals_sin = [v for v in vals if v is not None and v <= 42]
+            # sin carga: se excluyen los tramos detenidos
+            vals_sin = [v for v in vals if v is not None and umbral_det < v <= 42]
             if vals_carga:
                 hora_data["promedio"] = round(sum(vals_carga) / len(vals_carga), 2)
             if vals_sin:
