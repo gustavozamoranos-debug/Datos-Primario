@@ -2761,11 +2761,11 @@ function tablaPeaksTurno(clavesTurno) {
   const sinLista = filas.some(r => r.peaks == null && ((r.sobre_100_sin || 0) + (r.sobre_100_con || 0) + (r.sobre_150_sin || 0) +
     (r.sobre_150_con || 0) + (r.sobre_180_sin || 0) + (r.sobre_180_con || 0)) > 0);
   const fmt = v => v.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  let h = `<div class="peaks-card"><h2>Peaks de corriente &ge; 100 %</h2>`;
+  let h = `<div class="peaks-card"><h3 style="margin:16px 0 8px;font-size:1rem;">Peaks de corriente &ge; 100 % · <span style="font-weight:normal;color:var(--muted);">${peaks.length} en el turno</span></h3>`;
   const nCrit = peaks.filter(p => p.v >= 125).length, nWarn = peaks.filter(p => p.v >= 115 && p.v < 125).length;
   const sel = `<label style="white-space:nowrap;">Mostrar <select onchange="setPeaksMax(this.value)" style="font-size:0.8rem;padding:1px 4px;">
     ${[5, 10, 20, 50, 0].map(n => `<option value="${n}" ${peaksMax === n ? 'selected' : ''}>${n ? 'los ' + n + ' mayores' : 'todos'}</option>`).join('')}</select></label>`;
-  h += `<div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">${peaks.length} peak${peaks.length !== 1 ? 's' : ''} en el turno (<span class="peak-leyenda peak-crit">&ge; 125: ${nCrit}</span> <span class="peak-leyenda peak-warn">&ge; 115: ${nWarn}</span>) · ${sel}</div>`;
+  const pie = `<div style="color:var(--muted);font-size:0.8rem;margin-top:6px;"><span class="peak-leyenda peak-crit">&ge; 125: ${nCrit}</span> <span class="peak-leyenda peak-warn">&ge; 115: ${nWarn}</span> · ${sel}</div>`;
   if (!peaks.length) {
     h += `<p style="color:var(--muted);">Sin peaks sobre 100 % en este turno.</p>`;
   } else {
@@ -2777,6 +2777,7 @@ function tablaPeaksTurno(clavesTurno) {
     });
     h += `</tbody></table>`;
     if (peaksMax && peaks.length > peaksMax) h += `<div style="color:var(--muted);font-size:0.75rem;margin-top:4px;">Se muestran ${peaksMax} de ${peaks.length}. <a href="#" onclick="event.preventDefault(); setPeaksMax(0)">Ver todos</a></div>`;
+    h += pie;
   }
   if (sinLista) h += `<div style="color:var(--muted);font-size:0.75rem;margin-top:6px;">Hay horas con peaks procesadas antes de esta función; aparecerán cuando PI vuelva a enviarlas.</div>`;
   return h + `</div>`;
@@ -2809,10 +2810,11 @@ function renderResumenTurno() {
     const dot = s.st === 'crit' ? 'status-crit' : s.st === 'warn' ? 'status-warn' : 'status-ok';
     dibujados++;
 
-    html += `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
-    // Corriente del chancador: la tabla de peaks va justo al lado de su resumen
+    const titulo = `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
+    // Corriente del chancador: la tabla de peaks va justo al lado de su resumen, con los títulos
+    // y las cabeceras de ambas tablas a la misma altura
     const conPeaks = equipoId === 'primario' && tag === 'S110CR001:II';
-    if (conPeaks) html += `<div class="resumen-con-peaks">`;
+    html += conPeaks ? `<div class="resumen-con-peaks"><div>${titulo}` : titulo;
     html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
     if (!rows.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
@@ -2827,7 +2829,7 @@ function renderResumenTurno() {
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
     html += '</tbody></table>';
-    if (conPeaks) html += tablaPeaksTurno(clavesTurno) + `</div>`;
+    if (conPeaks) html += `</div>` + tablaPeaksTurno(clavesTurno) + `</div>`;
   });
   if (!dibujados) {
     html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
