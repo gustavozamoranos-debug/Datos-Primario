@@ -302,6 +302,10 @@ def clasificar_punto(value: Optional[float], is_bad: bool, prev_values: list = N
 # es de Ripios. Con el motor bajo UMBRAL_DETENIDO el equipo está detenido.
 UMBRALES_CARGA_MOTOR = {
     "S110CR001:II": (38.999, 39.0),   # chancador primario: con carga desde 39 %
+    # chancadores secundarios: en vacío hasta el valor, con carga sobre él (Gustavo, 03-12-2026)
+    "S140CR002:AI": (43.0, 43.01),
+    "S140CR003:AI": (43.0, 43.01),
+    "S140:CR004_AI": (44.0, 44.01),
 }
 _EPOCH = datetime(1970, 1, 1)
 
