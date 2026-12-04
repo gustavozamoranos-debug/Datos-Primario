@@ -582,7 +582,7 @@ let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
   fija: 'Señal fija', bad: 'Bad Input', rango: 'Fuera de rango', saturacion: 'Saturada',
   cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos', perdida_pi: 'Pérdida de señal en PI',
-  manual: 'Enviado desde alarmas'
+  manual: 'Enviado desde alarmas', uph_sin_ajuste: 'UPH sin ajuste de setting'
 };
 async function cargarCalidad() {
   try {
@@ -3655,6 +3655,20 @@ function setVentanaSenal(v) {
 // «Sin datos» (no llegó el archivo o la señal no está) es un problema de la carga de datos de la
 // página, no de la planta: va en su propia sección al fondo y no cuenta en el panel de señal.
 function esProblemaDatos(p) { return p && (p.regla === 'sin_datos' || p.regla === 'perdida_pi'); }
+// UPH de chancadores secundarios y terciarios: cada activación sin ajuste del setting llega por separado;
+// se juntan en una fila con el contador de activaciones anormales de la ventana y la hora de cada una.
+function juntarUph(probs) {
+  const uph = probs.filter(p => p.regla === 'uph_sin_ajuste');
+  if (!uph.length) return;
+  uph.sort((a, b) => (a.desde || '').localeCompare(b.desde || ''));
+  const n = uph.length;
+  const lista = uph.map(p => horaCorta(p.desde) + (p.valor != null ? ` (${p.valor} %)` : '')).join(', ');
+  const junto = { ...uph[n - 1], activo: uph.some(p => p.activo), desde: null, hasta: uph[n - 1].hasta, n,
+    detalle: `${n} ${n === 1 ? 'activación anormal' : 'activaciones anormales'} en ${ventanaSenal === 1 ? 'la última hora' : 'las últimas ' + ventanaSenal + ' h'}: ${lista}` };
+  const i = probs.indexOf(uph[0]);
+  for (let k = probs.length - 1; k >= 0; k--) if (probs[k].regla === 'uph_sin_ajuste') probs.splice(k, 1);
+  probs.splice(Math.min(i, probs.length), 0, junto);
+}
 function senalGlobal(soloDatos = false) {
   const out = [];
   const desde = Date.now() - ventanaSenal * 3600e3;
@@ -3663,6 +3677,7 @@ function senalGlobal(soloDatos = false) {
     const enVentana = (q.problemas || []).filter(p => (p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde)
       && esProblemaDatos(p) === soloDatos);
     if (!enVentana.length) return;
+    juntarUph(enVentana);
     const activos = enVentana.filter(p => p.activo);
     const st = !activos.length ? 'hist' : activos.some(p => p.nivel === 'crit') ? 'crit' : 'warn';
     const tag = canonTag(q.tag);
@@ -3689,7 +3704,7 @@ function renderPanelSenal() {
           ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaSenal === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
         </select></label>`;
   let html = `<div class="card"><h2>Panel de problemas de señal</h2>${htmlBarraPanel('senal', selector, horaActualizado(gen))}
-    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes. Los archivos que no llegan se listan aparte, al fondo, en «Problemas de datos».
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Señales fijas, Bad Input, fuera de rango, saturación, picos, oscilación, pares redundantes, activaciones de la UPH de chancadores sin ajuste del setting. Los archivos que no llegan se listan aparte, al fondo, en «Problemas de datos».
     • activo en la última hora · ◦ ocurrió antes en la ventana («Resuelto» si ya no está activo). «Valor actual» es el último valor recibido con su hora. Haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (calidadError) html += `<p style="color:#b91c1c;">No se pudo cargar la calidad de señal: ${calidadError}</p>`;
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
@@ -3719,6 +3734,8 @@ function renderPanelSenal() {
 // Límites de alarma del sensor (H, HH, L, LL y trip) según UMBRALES, para la columna «Límite»
 function limitesSensor(a, uni) {
   const u = UMBRALES[a.tag] || UMBRALES[a.tagOrig];
+  // UPH de chancadores secundarios y terciarios: lo normal es 0 %; solo se activa al ajustar el setting
+  if (!u && /^14[05]_CH\d_L\d[_:]CR\d+01_AI$/i.test(a.tag)) return `Normal 0 %<br>Activa solo con<br>ajuste de setting`;
   if (!u) return '-';
   const un = uni ? ' ' + uni : '';
   const partes = [['LL', u.alarma_bajo_bajo], ['L', u.alarma_baja], ['H', u.alarma_alta], ['HH', u.alarma_alta_alta], ['Trip', u.trip]]

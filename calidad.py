@@ -153,7 +153,7 @@ def _equipo_chancador_suelto(tag: str):
     m = re.match(r"^S14[05]:(?!CV|SN|CR)[A-Z]+(\d{3})", t)
     if m and int(m.group(1)) // 50 < len(_CR_POR_BLOQUE):
         return _chancador(_CR_POR_BLOQUE[int(m.group(1)) // 50])
-    m = (re.match(r"^14[05]_CH\d_L\d_CR0*(\d+?)01_AI$", t) or re.match(r"^A?14[05]CR(\d{3})", t)
+    m = (re.match(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$", t) or re.match(r"^A?14[05]CR(\d{3})", t)
          or re.match(r"^S14[05]:CR0*(\d+?)0\d_RUN$", t))
     if m:
         return _chancador(int(m.group(1)))
@@ -199,9 +199,68 @@ def _es_corriente(tag: str) -> bool:
     return _equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI")
 
 
+# Corriente de la unidad hidráulica (UPH) de chancadores secundarios y terciarios
+# (140_CH2_L1:CR00201_AI ... 145_CH3_L3:CR01101_AI): normalmente en 0; solo se activa al ajustar el setting.
+_RE_UPH = re.compile(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$")
+UPH_ON = 10                  # % de corriente: sobre esto la UPH está activada
+UPH_VENTANA_SEG = 30         # segundos antes y después de la activación en que se busca un cambio de setting (en los datos el ajuste llega a los 5-20 s)
+UPH_CAMBIO_SETTING = 0.2     # mm: cambio mínimo del setting para considerar que hubo ajuste
+
+
+def _uph_chancador(tag: str) -> Optional[int]:
+    m = _RE_UPH.match(tag.upper())
+    return int(m.group(1)) if m else None
+
+
+def _tag_setting(n: int, tags) -> Optional[str]:
+    """Tag del setting (ZI) del chancador n entre los disponibles (S140CR002:ZI016, S145CR007:ZI266, ...)."""
+    pref = f"S14{0 if n <= 4 else 5}CR{n:03d}:ZI"
+    return next((t for t in sorted(tags) if t.startswith(pref)), None)
+
+
+def evaluar_uph(puntos: List[list], setting: List[list], ref_fin: float) -> List[dict]:
+    """Activaciones de la UPH sin un ajuste del setting cerca: una por activación (regla uph_sin_ajuste)."""
+    activo_desde = ref_fin - 3600
+    validos = [(t, v) for t, v in puntos if v is not None]
+    # Agrupar puntos sobre UPH_ON separados por menos de 5 min en una sola activación
+    activaciones, ini, fin, vmax = [], None, None, 0.0
+    for t, v in validos:
+        if v > UPH_ON:
+            if ini is not None and t - fin <= 300:
+                fin, vmax = t, max(vmax, v)
+            else:
+                if ini is not None:
+                    activaciones.append((ini, fin, vmax))
+                ini, fin, vmax = t, t, v
+    if ini is not None:
+        activaciones.append((ini, fin, vmax))
+    set_v = [(t, v) for t, v in (setting or []) if v is not None]
+    probs = []
+    for a, b, vmax in activaciones:
+        w0, w1 = a - UPH_VENTANA_SEG, b + UPH_VENTANA_SEG
+        antes = [v for t, v in set_v if t <= w0]
+        dentro = [v for t, v in set_v if w0 < t <= w1]
+        # Valor vigente al inicio de la ventana y los que llegan dentro (el setting se guarda solo al cambiar)
+        vals = antes[-1:] + dentro
+        if not antes or set_v[-1][0] < b:
+            continue   # sin datos del setting que cubran la activación: no se puede juzgar
+        if max(vals) - min(vals) >= UPH_CAMBIO_SETTING:
+            continue   # hubo ajuste del setting: activación normal
+        hora = datetime.fromtimestamp(a, tz=timezone.utc).strftime("%H:%M")
+        probs.append(dict(regla="uph_sin_ajuste", nivel="warn",
+                          detalle=f"UPH activada a las {hora} ({vmax:.0f} %) sin ajuste del setting (se mantuvo en {vals[-1]:g} mm)",
+                          desde=_fmt(a), hasta=_fmt(b), activo=b >= activo_desde, valor=round(vmax),
+                          limite=f"activarse solo con cambio de setting ≥ {UPH_CAMBIO_SETTING:g} mm (±{UPH_VENTANA_SEG} s)"))
+    return probs
+
+
 def _defecto_por_tipo(tag: str) -> dict:
     """Límites por defecto para tags sin configuración (ej. harneros), según el tipo de sensor."""
     sen = _sensor(tag)
+    if _uph_chancador(tag):
+        # UPH en 0 es lo normal: no se evalúa señal fija ni picos (sus activaciones van en uph_sin_ajuste)
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=120, detectar_picos=False, detectar_fija=False)
     if _equipo_ripios(tag):
         # Ripios: digitales (funcionando / alarmas) y analógicas sin límites aún definidos
         if re.search(r"RUN|LAL|PSH|TSH", tag.upper()):
@@ -656,6 +715,10 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
         else:
             puntos = fila.get("puntos") or []
             probs = evaluar_tag(tag, puntos, lim, corr_de(tag), ref_fin, umbral_de(tag))
+            n_uph = _uph_chancador(tag)
+            if n_uph:
+                ts = _tag_setting(n_uph, por_tag)
+                probs += evaluar_uph(puntos, (por_tag.get(ts) or {}).get("puntos") or [] if ts else [], ref_fin)
             # 8. Sin datos nuevos: el archivo no se sube hace rato
             subido = fila.get("subido_en")
             if subido:
