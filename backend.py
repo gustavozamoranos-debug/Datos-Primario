@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.middleware.gzip import GZipMiddleware
 import threading
 import gc
@@ -14,6 +14,7 @@ import json
 import re
 import zlib
 import base64
+import hashlib
 import math
 from array import array
 import ctypes
@@ -61,9 +62,23 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
+# Versión de la página: hash del index.html publicado. La página la trae incrustada y consulta
+# /api/version cada pocos minutos; si cambió (hubo un despliegue con cambios en la página), avisa
+# al usuario que recargue.
+with open("static/index.html", encoding="utf-8") as _f:
+    _INDEX_HTML = _f.read()
+VERSION_PAGINA = hashlib.sha1(_INDEX_HTML.encode("utf-8")).hexdigest()[:12]
+_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA)
+
+
 @app.get("/")
 async def root():
-    return FileResponse("static/index.html")
+    return HTMLResponse(_INDEX_SERVIDO, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/version")
+def api_version():
+    return JSONResponse({"version": VERSION_PAGINA}, headers={"Cache-Control": "no-store"})
 
 
 # Las subidas de la macro llegan varias por segundo: procesarlas a la vez satura Supabase
