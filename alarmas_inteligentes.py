@@ -228,6 +228,9 @@ VIB_FACTOR = 2.5          # el peak debe ser al menos 2,5 veces la mediana de la
 VIB_SENSORES_MIN = 2      # sensores con peak a la vez
 VIB_JUNTAR_SEG = 120      # peaks separados por menos de esto son el mismo evento
 VIB_BASE_SEG = 1800       # ventana previa para la mediana de cada sensor
+VIB_DESPUES_SEG = 360     # ventana posterior (1-6 min) para la mediana de cada sensor
+OTRO_CR_SEG = 600         # salto de anillo en otro chancador hasta 10 min antes: se menciona
+CARGA_RECIENTE_SEG = 900  # alimentador partido hace menos de esto: el evento fue al recibir carga
 MOTOR_PREVIO_SEG = 300    # el chancador debe venir operando al menos 5 min (no es la partida)
 UPH_ON = 10.0             # %: UPH activada
 EVENTOS_MAX = 3           # eventos más recientes que se informan por chancador
@@ -283,8 +286,11 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         for t, v in pts:
             if v is None or v < VIB_PICO:
                 continue
+            # Nivel de referencia: el mayor entre la mediana previa y la de los minutos siguientes, para que un
+            # cambio de nivel sostenido (ej. al empezar a recibir carga) no cuente como peak
             base = _mediana([x for _, x in _en(pts, t - VIB_BASE_SEG, t - 60)])
-            if base is None or v < VIB_FACTOR * max(base, 2.0):
+            despues = _mediana([x for _, x in _en(pts, t + 60, t + VIB_DESPUES_SEG)])
+            if base is None or v < VIB_FACTOR * max(base, despues or 0, 2.0):
                 continue
             peaks.append((t, tag))
     if not peaks:
@@ -340,14 +346,26 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             ff = _valor_fn(fp)
             fb = _mediana([v for _, v in _en(fp, t_ini - 600, t_ini - 60)])
             fe, fd = ff(t_peak), ff(t_fin + 180)
+            # Partida del alimentador (paso de detenido a entregando) en los minutos previos al evento
+            partida = None
+            for t, v in _en(fp, t_peak - CARGA_RECIENTE_SEG, t_peak)[::-1]:
+                if v <= FEEDER_ON:
+                    break
+                partida = t
+            if partida is not None and (ff(partida - 30) or 0) > FEEDER_ON:
+                partida = None
             feeders.append(dict(tag=ft, nombre=ft.split(":")[0][1:].replace("FE", "-FE-"), puntos=fp,
                                 antes=round(fb, 1) if fb is not None else None, evento=round(fe, 1) if fe is not None else None,
-                                despues=round(fd, 1) if fd is not None else None))
+                                despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None))
         nivel = "crit" if any(d["max"] is not None and d["max"] >= VIB_H for d in det) else "warn"
         # Texto (formato de los reportes de la planta)
-        sens = ", ".join(f"{d['sensor']} {fmt(d['max'])} [%]" + (" con Bad input momentáneo" if d["bad"] else "")
+        sens = ", ".join(f"{d['sensor']} Bad input momentáneo" if d["max"] is None else
+                         f"{d['sensor']} {fmt(d['max'])} [%]" + (" con Bad input momentáneo" if d["bad"] else "")
                          for d in det if d["max"] is not None or d["bad"])
-        texto = f"{eq[1:]}: Anillo de rebote presenta peak de vibración en sensores: {sens}."
+        carga = next((f for f in feeders if f["partida"]), None)
+        texto = (f"{eq[1:]}: Anillo de rebote presenta peak de vibración"
+                 + (f" al comenzar a recibir carga (alimentador {carga['nombre']} parte a las {carga['partida'][11:16]})" if carga else "")
+                 + f" en sensores: {sens}.")
         if m_max is not None:
             texto += f" Corriente de motor alcanza {fmt(m_max)} [%]"
             if m_base:
@@ -384,7 +402,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         eventos.append(dict(texto=texto, series=series, t_seg=t_peak, tipo="anillo_rebote", equipo=eq, tag=tag_peak, nivel=nivel,
                             valor=round(v_peak, 1), t=_iso(t_peak), limite_h=VIB_H, sensores=det, n_peak=len(con_peak),
                             motor_max=round(m_max, 1) if m_max is not None else None, motor_base=round(m_base, 1) if m_base else None,
-                            setting=round(setting, 2) if setting is not None else None, uph=uph_act,
+                            setting=round(setting, 2) if setting is not None else None, uph=uph_act, al_recibir_carga=bool(carga),
                             uph_max=round(uph_max, 1) if uph_max is not None else None, alimentadores=feeders, g_desde=a, g_hasta=b))
     return eventos[-EVENTOS_MAX:]
 
@@ -400,9 +418,18 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
             a = None
         if a:
             out.append(a)
+    anillo = []
     for eq, pref in CHANCADORES_ANILLO.items():
         try:
-            out.extend(evaluar_anillo(eq, pref, CHANCADORES_FILTRO[eq]["motor"], por_tag))
+            anillo.extend(evaluar_anillo(eq, pref, CHANCADORES_FILTRO[eq]["motor"], por_tag))
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma anillo {eq}: {type(e).__name__}: {e}")
-    return out
+    # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
+    for a in anillo:
+        previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
+                         key=lambda b: b["t_seg"])
+        if previos:
+            a["previos"] = [dict(equipo=b["equipo"][1:], t=b["t"]) for b in previos]
+            lista = ", ".join(f"{b['equipo'][1:]} ({b['t'][11:16]})" for b in previos)
+            a["texto"] = a["texto"].replace(": Anillo de rebote presenta", f": Posterior a salto de anillo en {lista}, anillo de rebote presenta", 1)
+    return out + anillo
