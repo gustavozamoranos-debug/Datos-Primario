@@ -203,7 +203,7 @@ def _es_corriente(tag: str) -> bool:
 # (140_CH2_L1:CR00201_AI ... 145_CH3_L3:CR01101_AI): normalmente en 0; solo se activa al ajustar el setting.
 _RE_UPH = re.compile(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$")
 UPH_ON = 10                  # % de corriente: sobre esto la UPH está activada
-UPH_VENTANA_MIN = 2          # minutos antes y después de la activación en que se busca un cambio de setting (en los datos el ajuste llega a los 5-15 s)
+UPH_VENTANA_SEG = 30         # segundos antes y después de la activación en que se busca un cambio de setting (en los datos el ajuste llega a los 5-20 s)
 UPH_CAMBIO_SETTING = 0.2     # mm: cambio mínimo del setting para considerar que hubo ajuste
 
 
@@ -237,7 +237,7 @@ def evaluar_uph(puntos: List[list], setting: List[list], ref_fin: float) -> List
     set_v = [(t, v) for t, v in (setting or []) if v is not None]
     probs = []
     for a, b, vmax in activaciones:
-        w0, w1 = a - UPH_VENTANA_MIN * 60, b + UPH_VENTANA_MIN * 60
+        w0, w1 = a - UPH_VENTANA_SEG, b + UPH_VENTANA_SEG
         antes = [v for t, v in set_v if t <= w0]
         dentro = [v for t, v in set_v if w0 < t <= w1]
         # Valor vigente al inicio de la ventana y los que llegan dentro (el setting se guarda solo al cambiar)
@@ -250,7 +250,7 @@ def evaluar_uph(puntos: List[list], setting: List[list], ref_fin: float) -> List
         probs.append(dict(regla="uph_sin_ajuste", nivel="warn",
                           detalle=f"UPH activada a las {hora} ({vmax:.0f} %) sin ajuste del setting (se mantuvo en {vals[-1]:g} mm)",
                           desde=_fmt(a), hasta=_fmt(b), activo=b >= activo_desde, valor=round(vmax),
-                          limite=f"activarse solo con cambio de setting ≥ {UPH_CAMBIO_SETTING:g} mm (±{UPH_VENTANA_MIN} min)"))
+                          limite=f"activarse solo con cambio de setting ≥ {UPH_CAMBIO_SETTING:g} mm (±{UPH_VENTANA_SEG} s)"))
     return probs
 
 
