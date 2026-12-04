@@ -257,6 +257,10 @@ def evaluar_uph(puntos: List[list], setting: List[list], ref_fin: float) -> List
 def _defecto_por_tipo(tag: str) -> dict:
     """Límites por defecto para tags sin configuración (ej. harneros), según el tipo de sensor."""
     sen = _sensor(tag)
+    if re.match(r"^S14[05](CR\d{3})?:PIT\d{2}0(_R)?$", tag.upper()):
+        # Presión de entrada de aceite de lubricación de chancadores secundarios y terciarios
+        return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=60, detectar_picos=True, picos_con_baja_corriente=False)
     if _uph_chancador(tag):
         # UPH en 0 es lo normal: no se evalúa señal fija ni picos (sus activaciones van en uph_sin_ajuste)
         return dict(tipo="analogica", rango_min=None, rango_max=None, max_cambio_min=None, tol_fija=0.05,
@@ -395,6 +399,23 @@ def _valor_en(puntos: List[list], t: float):
     return v
 
 
+BAJA_CORRIENTE_FRAC = 0.7     # la corriente bajó si cae bajo 70 % de su mediana de la media hora previa
+BAJA_CORRIENTE_SEG = 180      # ventana alrededor del pico en que se busca la baja de corriente
+
+
+def _corriente_baja(corriente: List[list], t: float) -> bool:
+    """True si la corriente del motor bajó cerca del instante t respecto de su nivel normal previo."""
+    previa = [v for tc, v in corriente if v is not None and t - 1800 <= tc < t - BAJA_CORRIENTE_SEG and v > UMBRAL_DETENIDO]
+    cerca = [v for tc, v in corriente if v is not None and abs(tc - t) <= BAJA_CORRIENTE_SEG]
+    if not cerca:
+        # señal guardada solo al cambiar: vale el último valor antes de t
+        antes = [v for tc, v in corriente if v is not None and tc <= t]
+        cerca = antes[-1:]
+    if not previa or not cerca:
+        return False
+    return min(cerca) < BAJA_CORRIENTE_FRAC * median(previa)
+
+
 def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[List[list]],
                 ref_fin: float, umbral: float = UMBRAL_OPERANDO) -> List[dict]:
     """Devuelve la lista de problemas de una señal. `ref_fin`: instante más reciente entre todas las señales."""
@@ -530,6 +551,10 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
             add("oscilacion", "crit", f"señal oscilando entre extremos ({max(por_hora.values())} saltos grandes en una hora)",
                 min(malas) * 3600, (max(malas) + 1) * 3600,
                 f"< {SALTOS_OSC_HORA} saltos de > 40 % del rango por hora")
+    # Presión de entrada de aceite de chancadores: sube de golpe cuando baja la corriente del motor
+    # (chancador en vacío o descargando). Esos picos son normales y no se cuentan.
+    if picos and lim.get("picos_con_baja_corriente") is False and corriente:
+        picos = [pk for pk in picos if not _corriente_baja(corriente, pk[0])]
     if picos and not any(p["regla"] == "oscilacion" for p in probs):
         picos.sort()
         peor = max(picos, key=lambda p: abs(p[1] - p[2]))
