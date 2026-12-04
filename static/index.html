@@ -2169,8 +2169,9 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
     const on = new Set(filasCorr.filter(r => r.minimo != null && r.minimo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
     evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora));
   }
-  // Corriente de harneros: los peaks de partida son normales, se evalúa el máximo sin partida
-  const sinPartida = corrienteHarnero(tag) === tag;
+  // Corrientes de motor (harneros, chancadores, correas, tambores…): los peaks de partida son
+  // normales, se evalúa el máximo sin partida (las horas procesadas antes de separarlo usan el máximo)
+  const sinPartida = /[:_](II|AI)$/i.test(tag || '');
   const maxDe = r => (sinPartida && (r.maximo_partida != null || r.maximo_sin_partida != null)) ? r.maximo_sin_partida : r.maximo;
   const vMax = evalRows.map(maxDe).filter(v => v != null);
   const vMin = evalRows.map(r => r.minimo).filter(v => v != null);
