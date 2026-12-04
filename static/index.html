@@ -2797,7 +2797,8 @@ function renderResumenTurno() {
     ' <button onclick="setView(\'tabla\')" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button></h2>';
   html += bannerVista(vista, 'Mostrando');
 
-  let dibujados = 0;
+  let dibujados = 0, peaksHtml = '';
+  const inicioSensores = html.length;
   vista.tags.forEach(s => {
     // Solo datos del turno seleccionado
     const rows = currentData.filter(r => rowMatchesSensor(s, r.tag) && clavesTurno.has(r.fecha + '_' + r.hora));
@@ -2811,10 +2812,10 @@ function renderResumenTurno() {
     dibujados++;
 
     const titulo = `<h3 style="margin:16px 0 8px;font-size:1rem;"><span class="status-dot ${dot}"></span>${s.short} · <span style="font-weight:normal;color:var(--muted);">${s.desc}</span></h3>`;
-    // Corriente del chancador: la tabla de peaks va justo al lado de su resumen, con los títulos
-    // y las cabeceras de ambas tablas a la misma altura
+    // Corriente del chancador: la tabla de peaks va en una columna propia a la derecha, en paralelo
+    // a todos los resúmenes (así su largo no separa los resúmenes entre sí)
     const conPeaks = equipoId === 'primario' && tag === 'S110CR001:II';
-    html += conPeaks ? `<div class="resumen-con-peaks"><div>${titulo}` : titulo;
+    html += titulo;
     html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
     if (!rows.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
@@ -2829,8 +2830,9 @@ function renderResumenTurno() {
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
     html += '</tbody></table>';
-    if (conPeaks) html += `</div>` + tablaPeaksTurno(clavesTurno) + `</div>`;
+    if (conPeaks) peaksHtml = tablaPeaksTurno(clavesTurno);
   });
+  if (peaksHtml) html = html.slice(0, inicioSensores) + `<div class="resumen-con-peaks"><div>${html.slice(inicioSensores)}</div>${peaksHtml}</div>`;
   if (!dibujados) {
     html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
   }
