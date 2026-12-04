@@ -3695,7 +3695,7 @@ function renderPanelSenal() {
   if (!calidadGenerado && !calidadError) html += `<p>Cargando…</p>`;
   // Anchos: «Problema» se lleva la mayor parte; las columnas cortas se ajustan a su contenido
   const cab = `<th style="text-align:left;width:1%;">Estado</th><th style="text-align:left;width:1%;">Sensor</th><th style="text-align:left;width:28%;">Descripción</th>
-    <th style="text-align:left;min-width:100px;width:62%;">Problema</th><th style="text-align:left;width:10%;" title="Límites de alarma del sensor (H, HH, L, LL)">Límite</th><th style="width:1%;">Valor actual</th><th style="width:1%;" title="👍 real · 👎 no real · triángulo: es una alarma de proceso">¿Real?</th>`;
+    <th style="text-align:left;min-width:100px;width:62%;">Problema</th><th style="width:1%;">Valor actual</th><th style="text-align:left;width:10%;" title="Límites de alarma del sensor (H, HH, L, LL)">Límite</th><th style="width:1%;" title="👍 real · 👎 no real · triángulo: es una alarma de proceso">¿Real?</th>`;
   html += htmlPanelAgrupado('senal', senalGlobal(), cab, a => {
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : a.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;' : 'background:#f1f5f9;color:#475569;';
     const m = (a.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
@@ -3710,8 +3710,8 @@ function renderPanelSenal() {
       <td${rs} style="text-align:left;font-weight:600;">${a.short}</td>
       <td${rs} style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;"><div class="calidad-prob ${probs[0].activo ? '' : 'hist'}">${probs[0].activo ? '•' : '◦'} ${textoProblema(probs[0])}</div></td>
-      <td${rs} style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(probs))}">${limitesSensor(a, m && m[2])}</td>
       <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
+      <td${rs} style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(probs))}">${limitesSensor(a, m && m[2])}</td>
       <td class="fb-celda">${botonesFeedback(a, probs[0])}</td>` + probs.slice(1).map(p => `</tr>${tr}${celdaProb(p)}`).join('');
   }, !!calidadGenerado);
   setMainHTML(html + htmlListaNoReales() + `</div>` + htmlProblemasDatos());
@@ -3740,12 +3740,12 @@ function htmlProblemasDatos() {
     return `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tag)}">
       <td style="text-align:left;font-weight:600;">${a.short}</td><td style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;">${a.problemas.map(p => textoProblema(p)).join('<br>')}</td>
-      <td style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(a.problemas))}">${limitesSensor(a, m && m[2])}</td>
-      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td></tr>`;
+      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
+      <td style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(a.problemas))}">${limitesSensor(a, m && m[2])}</td></tr>`;
   }).join('');
   return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · datos que no llegan o se cortaron en PI; no son fallas de la planta</summary>
     <p style="color:var(--muted);margin:8px 0;font-size:0.85rem;">Señales sin archivo nuevo hace más de 30 min, que no aparecen en los datos, o que quedaron fijas a la vez que muchas otras (pérdida de señal en PI). Son problemas de la recolección de datos, no de los sensores.</p>
-    <table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th><th style="text-align:left;">Problema</th><th style="text-align:left;">Límite</th><th>Valor actual</th></tr></thead><tbody>${filas}</tbody></table></details></div>`;
+    <table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th><th style="text-align:left;">Problema</th><th>Valor actual</th><th style="text-align:left;">Límite</th></tr></thead><tbody>${filas}</tbody></table></details></div>`;
 }
 
 // ===== Retroalimentación: el usuario indica si cada problema es real o no =====
