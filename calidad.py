@@ -203,7 +203,7 @@ def _es_corriente(tag: str) -> bool:
 # (140_CH2_L1:CR00201_AI ... 145_CH3_L3:CR01101_AI): normalmente en 0; solo se activa al ajustar el setting.
 _RE_UPH = re.compile(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$")
 UPH_ON = 10                  # % de corriente: sobre esto la UPH está activada
-UPH_VENTANA_MIN = 10         # minutos antes y después de la activación en que se busca un cambio de setting
+UPH_VENTANA_MIN = 2          # minutos antes y después de la activación en que se busca un cambio de setting (en los datos el ajuste llega a los 5-15 s)
 UPH_CAMBIO_SETTING = 0.2     # mm: cambio mínimo del setting para considerar que hubo ajuste
 
 
@@ -240,9 +240,9 @@ def evaluar_uph(puntos: List[list], setting: List[list], ref_fin: float) -> List
         w0, w1 = a - UPH_VENTANA_MIN * 60, b + UPH_VENTANA_MIN * 60
         antes = [v for t, v in set_v if t <= w0]
         dentro = [v for t, v in set_v if w0 < t <= w1]
-        despues = [v for t, v in set_v if t > w1]
-        vals = antes[-1:] + dentro + despues[:1]
-        if len(vals) < 2 or not set_v or set_v[-1][0] < b:
+        # Valor vigente al inicio de la ventana y los que llegan dentro (el setting se guarda solo al cambiar)
+        vals = antes[-1:] + dentro
+        if not antes or set_v[-1][0] < b:
             continue   # sin datos del setting que cubran la activación: no se puede juzgar
         if max(vals) - min(vals) >= UPH_CAMBIO_SETTING:
             continue   # hubo ajuste del setting: activación normal
