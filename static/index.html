@@ -3835,7 +3835,7 @@ function renderPanelSenal() {
       <td${rs} style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;"><div class="calidad-prob ${probs[0].activo ? '' : 'hist'}">${probs[0].activo ? '•' : '◦'} ${textoProblema(probs[0])}</div></td>
       <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
-      <td${rs} style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(probs))}">${limitesSensor(a, m && m[2])}</td>
+      <td${rs} style="text-align:left;white-space:nowrap;" title="${escHtml(tituloLimites(probs))}">${limitesSensor(a, m && m[2])}</td>
       <td class="fb-celda">${botonesFeedback(a, probs[0])}</td>` + probs.slice(1).map(p => `</tr>${tr}${celdaProb(p)}`).join('');
   }, !!calidadGenerado);
   setMainHTML(html + htmlListaNoReales() + `</div>` + htmlProblemasDatos());
@@ -3867,7 +3867,7 @@ function htmlProblemasDatos() {
       <td style="text-align:left;font-weight:600;">${a.short}</td><td style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;">${a.problemas.map(p => textoProblema(p)).join('<br>')}</td>
       <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
-      <td style="text-align:left;white-space:nowrap;font-size:0.85rem;" title="${escHtml(tituloLimites(a.problemas))}">${limitesSensor(a, m && m[2])}</td></tr>`;
+      <td style="text-align:left;white-space:nowrap;" title="${escHtml(tituloLimites(a.problemas))}">${limitesSensor(a, m && m[2])}</td></tr>`;
   }).join('');
   return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · datos que no llegan o se cortaron en PI; no son fallas de la planta</summary>
     <p style="color:var(--muted);margin:8px 0;font-size:0.85rem;">Señales sin archivo nuevo hace más de 30 min, que no aparecen en los datos, o que quedaron fijas a la vez que muchas otras (pérdida de señal en PI). Son problemas de la recolección de datos, no de los sensores.</p>
