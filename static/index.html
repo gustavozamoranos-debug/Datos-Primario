@@ -581,7 +581,7 @@ let showCalidad = false;
 let filtroCalidad = localStorage.getItem('filtroCalidad') === '1';
 const REGLA_LABEL = {
   fija: 'Señal fija', bad: 'Bad Input', rango: 'Fuera de rango', saturacion: 'Saturada',
-  cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos',
+  cambio_brusco: 'Cambio brusco', picos: 'Picos', oscilacion: 'Oscilación', par: 'Difiere de su par', sin_datos: 'Sin datos', perdida_pi: 'Pérdida de señal en PI',
   manual: 'Enviado desde alarmas'
 };
 async function cargarCalidad() {
@@ -3654,7 +3654,7 @@ function setVentanaSenal(v) {
 // Problemas de señal ocurridos dentro de la ventana elegida (1, 4, 8 o 12 h)
 // «Sin datos» (no llegó el archivo o la señal no está) es un problema de la carga de datos de la
 // página, no de la planta: va en su propia sección al fondo y no cuenta en el panel de señal.
-function esProblemaDatos(p) { return p && p.regla === 'sin_datos'; }
+function esProblemaDatos(p) { return p && (p.regla === 'sin_datos' || p.regla === 'perdida_pi'); }
 function senalGlobal(soloDatos = false) {
   const out = [];
   const desde = Date.now() - ventanaSenal * 3600e3;
@@ -3727,8 +3727,8 @@ function htmlProblemasDatos() {
       <td style="text-align:left;white-space:normal;">${a.problemas.map(p => textoProblema(p)).join('<br>')}</td>
       <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td></tr>`;
   }).join('');
-  return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · archivos que no llegan a la página; no son fallas de la planta</summary>
-    <p style="color:var(--muted);margin:8px 0;font-size:0.85rem;">Señales sin archivo nuevo hace más de 30 min o que no aparecen en los datos. Suele ser la macro de PI o un reinicio del servidor; se corrige sola cuando llega el siguiente archivo.</p>
+  return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · datos que no llegan o se cortaron en PI; no son fallas de la planta</summary>
+    <p style="color:var(--muted);margin:8px 0;font-size:0.85rem;">Señales sin archivo nuevo hace más de 30 min, que no aparecen en los datos, o que quedaron fijas a la vez que muchas otras (pérdida de señal en PI). Son problemas de la recolección de datos, no de los sensores.</p>
     <table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th><th style="text-align:left;">Problema</th><th>Valor actual</th></tr></thead><tbody>${filas}</tbody></table></details></div>`;
 }
 
