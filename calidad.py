@@ -348,9 +348,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     validos = [(t, v) for t, v in puntos if v is not None]
     activo_desde = ref_fin - 3600   # un problema es "activo" si ocurrió en la última hora
 
-    def add(regla, nivel, detalle, desde, hasta):
+    def add(regla, nivel, detalle, desde, hasta, limite=None):
         probs.append(dict(regla=regla, nivel=nivel, detalle=detalle, desde=_fmt(desde), hasta=_fmt(hasta),
-                          activo=hasta >= activo_desde))
+                          activo=hasta >= activo_desde, limite=limite))
 
     # 2. Bad Input / DETENIDO. En digitales (solo se activan en falla) y equipos de respaldo
     # estar DETENIDO es lo normal, así que no se marca. Tampoco cuentan los Bad Input con el
@@ -366,7 +366,8 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if pct >= BAD_PCT_WARN or pct_h >= BAD_PCT_WARN:
             ultimos_malos = [p[0] for p in malos_pts]
             add("bad", nivel, f"{pct:.0f}% de datos Bad Input/DETENIDO en 12 h ({pct_h:.0f}% en la última hora)",
-                ultimos_malos[0], ultimos_malos[-1])
+                ultimos_malos[0], ultimos_malos[-1],
+                f"< {BAD_PCT_WARN:g} % Bad (crítico ≥ {BAD_PCT_CRIT:g} % en la última hora)")
 
     if lim.get("tipo") == "digital" or not validos:
         return probs
@@ -376,10 +377,10 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     # 3. Negativos / fuera de rango
     neg = [(t, v) for t, v in validos if v < 0 and (rmin is None or v < rmin)]
     if neg:
-        add("rango", "crit", f"{len(neg)} valores negativos (mín {min(v for _, v in neg):.2f})", neg[0][0], neg[-1][0])
+        add("rango", "crit", f"{len(neg)} valores negativos (mín {min(v for _, v in neg):.2f})", neg[0][0], neg[-1][0], "≥ 0")
     fuera = [(t, v) for t, v in validos if (rmin is not None and v < rmin and v >= 0) or (rmax is not None and v > rmax)]
     if fuera:
-        add("rango", "warn", f"{len(fuera)} valores fuera del rango {rmin}–{rmax}", fuera[0][0], fuera[-1][0])
+        add("rango", "warn", f"{len(fuera)} valores fuera del rango {rmin}–{rmax}", fuera[0][0], fuera[-1][0], f"{rmin:g} – {rmax:g}" if rmin is not None and rmax is not None else (f"≤ {rmax:g}" if rmax is not None else f"≥ {rmin:g}"))
 
     # 4. Saturación: pegado en el máximo de la señal en 12 h, cuando ese máximo es plano y largo
     vmax = max(v for _, v in validos)
@@ -394,7 +395,7 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
                 dur += t_sig - t
         if dur >= 60:
             add("saturacion", "crit", f"señal pegada en el tope del instrumento ({rmax}) por {dur/60:.0f} min",
-                en_tope[0][0], en_tope[-1][0])
+                en_tope[0][0], en_tope[-1][0], f"< {rmax:g} (tope del instrumento)")
 
     # 1. Señal fija (con el equipo operando)
     if lim.get("detectar_fija") is False:
@@ -431,7 +432,8 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if op_seg < fija_seg:
             continue   # detenido la mayor parte del tramo: es normal que no cambie
         extra = f" ({op_seg/60:.0f} min con el equipo operando)" if frac is not None and frac < 0.95 else ""
-        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b)
+        add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b,
+            f"variar > {tol:g} en {fija_seg/60:.0f} min")
 
     # 5. Picos: cambio imposible por minuto y/o Hampel
     max_cambio = _num(lim.get("max_cambio_min"))
@@ -445,7 +447,7 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         peor = max(bruscos, key=lambda b: b[1])
         add("cambio_brusco", "warn",
             f"{len(bruscos)} cambios más rápidos que lo físicamente posible (peor: {peor[1]:.1f} en {peor[2]:.0f} s; límite {max_cambio}/min)",
-            bruscos[0][0], bruscos[-1][0])
+            bruscos[0][0], bruscos[-1][0], f"≤ {max_cambio:g} por min")
     picos = []
     if lim.get("detectar_picos", True) and len(validos) >= 7:
         k = 3
@@ -467,12 +469,13 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         malas = [h for h, c in por_hora.items() if c >= SALTOS_OSC_HORA]
         if malas:
             add("oscilacion", "crit", f"señal oscilando entre extremos ({max(por_hora.values())} saltos grandes en una hora)",
-                min(malas) * 3600, (max(malas) + 1) * 3600)
+                min(malas) * 3600, (max(malas) + 1) * 3600,
+                f"< {SALTOS_OSC_HORA} saltos de > 40 % del rango por hora")
     if picos and not any(p["regla"] == "oscilacion" for p in probs):
         picos.sort()
         peor = max(picos, key=lambda p: abs(p[1] - p[2]))
         add("picos", "warn", f"{len(picos)} picos anómalos (peor: {peor[1]:.1f} cuando lo normal era {peor[2]:.1f})",
-            picos[0][0], picos[-1][0])
+            picos[0][0], picos[-1][0], f"desvío < {0.10 * span:.1f} de la mediana local")
 
     return probs
 
@@ -499,7 +502,8 @@ def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[lis
     if d > tol:
         return dict(regla="par", nivel="warn",
                     detalle=f"difiere {d:.1f} de su par {par_tag.split(':')[-1]} (tolerancia {tol})",
-                    desde=_fmt(ini), hasta=_fmt(fin), activo=ref_fin is None or fin >= ref_fin - 3600)
+                    desde=_fmt(ini), hasta=_fmt(fin), activo=ref_fin is None or fin >= ref_fin - 3600,
+                    limite=f"± {tol:g} de su par")
     return None
 
 
@@ -648,7 +652,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
         probs: List[dict] = []
         if not fila:
             probs.append(dict(regla="sin_datos", nivel="crit", detalle="no hay datos de esta señal",
-                              desde=None, hasta=None, activo=True))
+                              desde=None, hasta=None, activo=True, limite=None))
         else:
             puntos = fila.get("puntos") or []
             probs = evaluar_tag(tag, puntos, lim, corr_de(tag), ref_fin, umbral_de(tag))
@@ -663,7 +667,8 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                     if minutos > SIN_DATOS_MIN:
                         probs.append(dict(regla="sin_datos", nivel="crit",
                                           detalle=f"sin archivo nuevo hace {minutos:.0f} min",
-                                          desde=None, hasta=None, activo=True))
+                                          desde=None, hasta=None, activo=True,
+                                          limite=f"archivo nuevo cada ≤ {SIN_DATOS_MIN} min"))
                 except ValueError:
                     pass
             par = lim.get("par")
