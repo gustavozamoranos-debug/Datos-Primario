@@ -17,11 +17,11 @@ from math import exp, log
 from typing import Dict, List, Optional
 
 # Señales de cada chancador: PDIT del filtro, corriente del motor (%), bombas de lubricación (A) y
-# temperatura del aceite del tanque (°C; el CR004 no la tiene en PI)
+# temperatura del aceite del tanque (°C)
 CHANCADORES_FILTRO = {
     "S140CR002": dict(pdit="S140CR002:PDIT013", motor="S140CR002:AI", bombas=["S140CR002021:II", "S140CR002022:II"], tanque="S140CR002:TIT015"),
     "S140CR003": dict(pdit="S140CR003:PDIT063", motor="S140CR003:AI", bombas=["S140CR003021:II", "S140CR003022:II"], tanque="S140CR003:TIT065"),
-    "S140CR004": dict(pdit="S140:PDIT113", motor="S140:CR004_AI", bombas=["S140CR004021:II", "S140CR004022:II"], tanque=None),
+    "S140CR004": dict(pdit="S140:PDIT113", motor="S140:CR004_AI", bombas=["S140CR004021:II", "S140CR004022:II"], tanque="S140:TIT115"),
     "S145CR006": dict(pdit="S145CR006:PDIT163", motor="S145CR006:AI", bombas=["S145CR006021:II", "S145CR006022:II"], tanque="S145CR006:TIT165"),
     "S145CR007": dict(pdit="S145CR007:PDIT213", motor="S145CR007:AI", bombas=["S145CR007021:II", "S145CR007022:II"], tanque="S145CR007:TIT215"),
     "S145CR008": dict(pdit="S145CR008:PDIT263", motor="S145CR008:AI", bombas=["S145CR008021:II", "S145CR008022:II"], tanque="S145CR008:TIT265"),
@@ -32,12 +32,13 @@ CHANCADORES_FILTRO = {
 FILTRO_H, FILTRO_HH = 450.0, 500.0     # kPa: alarma y alarma alta-alta del PDIT
 MOTOR_ON = 5.0                         # % de corriente: sobre esto el chancador está operando
 BOMBA_ON = 2.0                         # A: sobre esto la bomba de lubricación está funcionando
-PARTIDA_MIN = 20                       # min que se descartan tras la partida (la presión se acomoda)
+PARTIDA_MIN = 10                       # min que se descartan tras la partida (la presión se acomoda)
 TRAMO_MAX_H = 3.0                      # h: tramo más reciente que se usa para la tendencia
-TRAMO_MIN_MIN = 30                     # min: tramo mínimo con el chancador operando para estimar
+TRAMO_MIN_MIN = 20                     # min: tramo mínimo con el chancador operando para estimar
 TASA_MIN = 3.0                         # kPa/h: bajo esto la presión se considera estable
 R2_MIN = 0.6                           # ajuste mínimo para confiar en la tendencia
-ETA_CRIT_H, ETA_WARN_H = 4.0, 24.0     # h hasta H: crítico / advertencia
+ETA_CRIT_H, ETA_WARN_H = 4.0, 12.0     # h hasta H: crítico / advertencia
+PDIT_MIN_WARN = 150.0                  # kPa: bajo esto la extrapolación es poco confiable (solo se avisa si es crítico)
 ACEITE_FRIO = 30.0                     # °C: aceite frío, la presión diferencial sube por viscosidad
 
 
@@ -138,6 +139,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
     eta_h, eta_hh = eta(FILTRO_H), eta(FILTRO_HH)
     if eta_h is None or eta_h > ETA_WARN_H:
         return None
+    if eta_h > ETA_CRIT_H and p_fin < PDIT_MIN_WARN:
+        return None
     nivel = "crit" if eta_h <= ETA_CRIT_H else "warn"
     # Contexto: chancador, bombas de lubricación y aceite del tanque
     bombas = []
@@ -155,7 +158,37 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
     if tanque is not None and tanque < ACEITE_FRIO:
         notas.append(f"aceite frío ({tanque:.0f} °C): la presión puede estar alta por viscosidad")
     hora = lambda h: _iso(t_fin + h * 3600) if h is not None else None
-    return dict(tipo="filtro_saturacion", equipo=eq, tag=cfg["pdit"], nivel=nivel, valor=round(p_fin, 1), t=_iso(t_fin),
+    # Texto para el operador (formato de los reportes de la planta)
+    n_cr = eq[1:4] + eq[4:]   # S140CR003 -> 140CR003
+    sensor = cfg["pdit"].split(":")[-1]
+    txt_bombas = ", ".join(f"bomba {20 + b['n']} en {b['amp']:.1f} [A]".replace(".", ",") for b in bombas if b["on"]) or "ninguna bomba funcionando"
+    fmt = lambda v: f"{v:.1f}".replace(".", ",")
+    a_las = lambda h: f" (≈ {_iso(t_fin + h * 3600)[11:16]})" if h and h > 0 else ""
+    dur = lambda h: "ya superado" if h <= 0 else (f"{max(1, round(h * 60))} min" if h < 1 else f"{fmt(h)} h")
+    texto = (f"{n_cr}: Sensor {sensor} de presión diferencial de filtro presenta tendencia en alza "
+             f"({fmt(tasa)} kPa/h), actualmente en {fmt(p_fin)} [kPa] con el chancador en operación ({fmt(m_fin)} %). "
+             f"Corriente de {txt_bombas}"
+             + (f"; aceite del tanque en {fmt(tanque)} [°C]" if tanque is not None else "") + ". "
+             f"Alcanzaría H ({FILTRO_H:.0f} kPa) en {dur(eta_h)}{a_las(eta_h)}"
+             + (f" y HH ({FILTRO_HH:.0f} kPa) en {dur(eta_hh)}{a_las(eta_hh)}" if eta_hh is not None else "")
+             + ". Programar detención para cambio de filtros.")
+    if notas:
+        texto += " Ojo: " + "; ".join(notas) + "."
+    # Series para el gráfico: promedios de 5 min de las últimas 12 h de cada sensor involucrado
+    def serie_5min(tag):
+        pts = (por_tag.get((tag or "").upper()) or {}).get("puntos") or []
+        cajas: Dict[int, list] = {}
+        for t, v in pts:
+            if v is not None and t_fin - 12 * 3600 <= t <= t_fin:
+                cajas.setdefault(int(t // 300), []).append(v)
+        return [[k * 300 + 150, round(sum(c) / len(c), 1)] for k, c in sorted(cajas.items())]
+    series = [dict(tag=cfg["pdit"], nombre=f"{sensor} [kPa]", eje="kPa", puntos=serie_5min(cfg["pdit"])),
+              dict(tag=cfg["motor"], nombre="Corriente chancador [%]", eje="otro", puntos=serie_5min(cfg["motor"]))]
+    for b in bombas:
+        series.append(dict(tag=b["tag"], nombre=f"Bomba {20 + b['n']} [A]", eje="otro", puntos=serie_5min(b["tag"])))
+    if cfg.get("tanque"):
+        series.append(dict(tag=cfg["tanque"], nombre=f"{cfg['tanque'].split(':')[-1]} aceite tanque [°C]", eje="otro", puntos=serie_5min(cfg["tanque"])))
+    return dict(texto=texto, series=series, t_seg=t_fin, tipo="filtro_saturacion", equipo=eq, tag=cfg["pdit"], nivel=nivel, valor=round(p_fin, 1), t=_iso(t_fin),
                 tasa=round(tasa, 1), modelo=modelo, r2=round(r2, 2), desde=_iso(serie[0][0]),
                 eta_h=round(eta_h, 2), eta_hh=round(eta_hh, 2) if eta_hh is not None else None,
                 hora_h=hora(eta_h), hora_hh=hora(eta_hh), limite_h=FILTRO_H, limite_hh=FILTRO_HH,
