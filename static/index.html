@@ -3467,6 +3467,20 @@ async function cargarAlarmasGlobal() {
       const actual = ultFila ? (ultFila.final != null ? ultFila.final : ultFila.promedio) : null;
       out.push({ tag, st, alarma, actualizado, actual, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
     });
+    // Alarmas inteligentes (varios sensores): saturación de filtros de lubricación de chancadores
+    try {
+      const ri = await fetch('/api/alarmas_inteligentes');
+      const di = ri.ok ? await ri.json() : { alarmas: [] };
+      (di.alarmas || []).forEach(x => {
+        const tag = canonTag(x.tag);
+        const eqId = equipoIdDeTag(tag);
+        if (!eqId) return;
+        const info = infoSensorGlobal(tag);
+        const eq = EQUIPOS.find(e => e.id === eqId);
+        out.push({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Tendencia', valor: x.valor, horaEvento: horaCorta(x.t), limite: x.limite_h },
+          actual: x.valor, actualizado: null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+      });
+    } catch (e) { console.warn('alarmas inteligentes', e); }
     // Sensores enviados por el usuario desde el panel de problemas de señal
     enviadasAAlarmas().forEach(f => {
       const tag = canonTag(f.tag);
@@ -3633,6 +3647,7 @@ function renderPanelAlarmas() {
   const cab = `<th style="text-align:left;">Nivel</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
     <th>Valor alarma</th><th>Valor actual</th><th>Límite</th><th title="👍 real · 👎 no real · engranaje: es un problema de señal">¿Real?</th>`;
   html += htmlPanelAgrupado('alarmas', alarmasGlobal, cab, a => {
+    if (a.intel) return filaAlarmaInteligente(a);
     const t = textoAlarma(a);
     const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
     return `<td style="${color}font-weight:700;text-align:left;">${(a.alarma && a.alarma.nivel) || ''}</td>
@@ -3643,6 +3658,39 @@ function renderPanelAlarmas() {
       <td class="fb-celda">${botonesFeedbackAlarma(a)}</td>`;
   }, !!alarmasGlobalEn);
   setMainHTML(html + htmlListaNoReales(true) + `</div>`);
+}
+
+// Fila de una alarma inteligente (varios sensores). Por ahora: saturación del filtro de lubricación
+// de chancadores, con la tendencia del PDIT y en cuánto llegaría a H y HH.
+function durTexto(h) {
+  if (h == null) return '-';
+  if (h <= 0) return 'ya superado';
+  return h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${fmtValor(h)} h`;
+}
+function horaPrevista(iso, h) {
+  if (!iso) return '';
+  return h >= 12 ? `${iso.slice(8, 10)}-${iso.slice(5, 7)} ${iso.slice(11, 16)}` : iso.slice(11, 16);
+}
+function filaAlarmaInteligente(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const bombas = (x.bombas || []).map(b => `Bomba ${b.n}: ${b.on ? fmtValor(b.amp) + ' A' : 'detenida'}`).join(' · ');
+  const ctx = [`Chancador ${fmtValor(x.motor)} %`, bombas, x.tanque != null ? `Aceite tanque ${fmtValor(x.tanque)} °C` : ''].filter(Boolean).join(' · ');
+  const notas = (x.notas || []).map(n => `<div style="color:#b91c1c;">⚠ ${escHtml(n)}</div>`).join('');
+  const fl = v => Math.round(v);
+  const eta = (lim, h, iso) => `${lim} ${fl(lim === 'H' ? x.limite_h : x.limite_hh)} en ${durTexto(h)}${h > 0 ? ` (${horaPrevista(iso, h)})` : ''}`;
+  const desc = `<b>Filtro de lubricación saturándose</b>`;
+  // El detalle va en una fila completa debajo, para que no estire la tabla
+  const detalle = `<div title="Tendencia ${x.modelo} del PDIT con el chancador operando, desde las ${horaCorta(x.desde)} (ajuste R² ${x.r2})">Sube <b>${fmtValor(x.tasa)} kPa/h</b> · llega a <b>${eta('H', x.eta_h, x.hora_h)}</b> · ${eta('HH', x.eta_hh, x.hora_hh)}. Programar cambio de filtros.</div>
+    <div class="pa-sub" style="text-align:left;">${ctx}</div>${notas}`;
+  return `<td style="${color}font-weight:700;text-align:left;" title="Alarma que combina varios sensores">Tendencia</td>
+    <td style="text-align:left;font-weight:600;">${a.short}</td>
+    <td style="text-align:left;white-space:normal;">${desc}</td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} kPa<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>${fmtValor(x.valor)} kPa<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>H ${fl(x.limite_h)}<br>HH ${fl(x.limite_hh)} kPa</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;${color.replace(/color:[^;]*;/, '')}">${detalle}</td>`;
 }
 
 // ===== Panel de problemas de señal (todas las áreas) =====

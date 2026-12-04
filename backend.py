@@ -24,6 +24,7 @@ from typing import List, Optional
 
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
+import alarmas_inteligentes
 import time
 from supabase import create_client, Client
 
@@ -657,6 +658,11 @@ def _liberar_memoria():
 def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
+    try:
+        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas)
+    except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
+        print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
+        data["alarmas_inteligentes"] = []
     del filas
     _calidad_cache.update(t=time.time(), data=data)
     _liberar_memoria()
@@ -784,6 +790,23 @@ def api_calidad():
     if time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_calidad, daemon=True).start()
     return JSONResponse(content=_aplicar_feedback(data))
+
+
+@app.get("/api/alarmas_inteligentes")
+def api_alarmas_inteligentes():
+    """Alarmas que combinan varios sensores (ej. saturación de filtros de chancadores). Se calculan
+    junto con la calidad de señal, sobre los crudos en memoria."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    data = _calidad_cache["data"]
+    if data is None:
+        with _calidad_lock:
+            if _calidad_cache["data"] is None:
+                _calcular_calidad()
+        data = _calidad_cache["data"]
+    elif time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
+        threading.Thread(target=_refrescar_calidad, daemon=True).start()
+    return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or []})
 
 
 @app.get("/api/resumen")
