@@ -301,6 +301,22 @@ def _detenido_fn(corriente: Optional[List[list]]):
     return f
 
 
+def _fin_operacion(corriente: Optional[List[list]], ref_fin: float) -> float:
+    """ref_fin si el equipo sigue operando (o no se conoce su motor); si está detenido, el instante
+    en que se detuvo (primer punto de la última racha con corriente <= UMBRAL_DETENIDO)."""
+    if not corriente:
+        return ref_fin
+    validos = [(t, v) for t, v in corriente if v is not None]
+    if not validos or validos[-1][1] > UMBRAL_DETENIDO:
+        return ref_fin
+    parada = validos[-1][0]
+    for t, v in reversed(validos):
+        if v > UMBRAL_DETENIDO:
+            break
+        parada = t
+    return min(parada, ref_fin)
+
+
 def _solo_operando(puntos: List[list], corriente: Optional[List[list]]) -> List[list]:
     """Quita los puntos tomados con el equipo detenido (corriente <= UMBRAL_DETENIDO)."""
     if not corriente or not puntos:
@@ -388,8 +404,12 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     tol = float(lim.get("tol_fija") or 0.05)
     fija_seg = float(lim.get("fija_min") or 60) * 60
     tramos = []
-    ancla_t, ancla_v = validos_fija[0] if validos_fija else (ref_fin, None)
-    for t, v in (validos_fija[1:] + [(ref_fin, None)] if validos_fija else []):
+    # El último tramo fijo termina al final de los datos, o cuando se detuvo el equipo si está
+    # detenido ahora: un valor que no cambia con el equipo parado no es falla, y si no se corta
+    # ahí el problema aparecería como «activo» horas después de la última operación.
+    fin_fija = _fin_operacion(corriente, ref_fin)
+    ancla_t, ancla_v = validos_fija[0] if validos_fija else (fin_fija, None)
+    for t, v in (validos_fija[1:] + [(max(fin_fija, validos_fija[-1][0]), None)] if validos_fija else []):
         if v is None or abs(v - ancla_v) > tol:
             fin = t
             if fin - ancla_t >= fija_seg:
@@ -457,7 +477,8 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     return probs
 
 
-def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[list], tol: float) -> Optional[dict]:
+def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[list], tol: float,
+                ref_fin: Optional[float] = None) -> Optional[dict]:
     """7. Compara dos sensores redundantes minuto a minuto durante la última hora común."""
     if not puntos or not par_puntos:
         return None
@@ -478,7 +499,7 @@ def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[lis
     if d > tol:
         return dict(regla="par", nivel="warn",
                     detalle=f"difiere {d:.1f} de su par {par_tag.split(':')[-1]} (tolerancia {tol})",
-                    desde=_fmt(ini), hasta=_fmt(fin), activo=True)
+                    desde=_fmt(ini), hasta=_fmt(fin), activo=ref_fin is None or fin >= ref_fin - 3600)
     return None
 
 
@@ -650,7 +671,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
             if par and not propia and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
                 p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
                                 _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),
-                                float(lim.get("tol_par") or 5))
+                                float(lim.get("tol_par") or 5), ref_fin)
                 if p:
                     probs.append(p)
         activos = [p for p in probs if p["activo"]]
