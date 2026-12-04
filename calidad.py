@@ -638,7 +638,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
 
     def umbral_de(t):
         return UMBRAL_OPERANDO if _equipo(t) == "PRIMARIO" else UMBRAL_OPERANDO_HARNERO
-    salida = []
+    salida, por_senal = [], []
     tags = sorted(set(LIMITES_DEFECTO) | set(por_tag))
     for tag in tags:
         lim = limites_para(tag, tabla_limites)
@@ -674,6 +674,9 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                                 float(lim.get("tol_par") or 5), ref_fin)
                 if p:
                     probs.append(p)
+        por_senal.append((tag, fila, probs))
+    _marcar_perdida_pi([pr for _, _, pr in por_senal])
+    for tag, fila, probs in por_senal:
         activos = [p for p in probs if p["activo"]]
         # crit/warn: problema en la última hora; hist: hubo problemas en las 12 h pero no ahora
         estado = "crit" if any(p["nivel"] == "crit" for p in activos) else ("warn" if activos else ("hist" if probs else "ok"))
@@ -685,6 +688,27 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                 break
         salida.append(dict(tag=tag, estado=estado, problemas=probs, subido_en=(fila or {}).get("subido_en"), ultimo=ultimo))
     return dict(generado=ahora_utc.isoformat(), senales=salida)
+
+
+# Pérdida de señal en PI: cuando PI deja de recibir datos de muchos sensores a la vez, todos
+# quedan planos en el mismo tramo. Eso no es una falla de cada sensor sino un problema de datos.
+PERDIDA_PI_MIN_SENALES = 8     # señales fijas en el mismo tramo para considerarlo pérdida de PI
+PERDIDA_PI_TOL_SEG = 10 * 60   # tolerancia en el inicio y el fin del tramo
+
+
+def _seg(s: str) -> float:
+    return (datetime.fromisoformat(s) - datetime(1970, 1, 1)).total_seconds()
+
+
+def _marcar_perdida_pi(listas: List[List[dict]]) -> None:
+    fijas = [p for probs in listas for p in probs if p.get("regla") == "fija" and p.get("desde") and p.get("hasta")]
+    tramos = [(_seg(p["desde"]), _seg(p["hasta"])) for p in fijas]
+    for p, (a, b) in zip(fijas, tramos):
+        juntas = sum(1 for a2, b2 in tramos if abs(a2 - a) <= PERDIDA_PI_TOL_SEG and abs(b2 - b) <= PERDIDA_PI_TOL_SEG)
+        if juntas >= PERDIDA_PI_MIN_SENALES:
+            p["regla"] = "perdida_pi"
+            p["nivel"] = "warn"
+            p["detalle"] = f"{p['detalle']} — {juntas} señales quedaron fijas en el mismo tramo"
 
 
 # ===== Motor de cada sensor (para los promedios horarios en operación) =====
