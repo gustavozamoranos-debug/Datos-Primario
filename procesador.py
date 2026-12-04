@@ -118,6 +118,14 @@ def _detenido(p) -> bool:
     return p.get("is_bad") or v is None or v < MOTOR_DETENIDO
 
 
+_RE_CORRIENTE_MOTOR = re.compile(r"[:_](II|AI)$")
+
+
+def es_corriente_motor(tag: str) -> bool:
+    """Corriente de motor (% de nominal): tags terminados en II / AI."""
+    return bool(_RE_CORRIENTE_MOTOR.search(tag.upper()))
+
+
 def es_corriente_harnero(tag: str) -> bool:
     return bool(_RE_CORRIENTE_HARNERO.match(tag.upper()))
 
@@ -466,6 +474,14 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
         partidas_harnero = eventos_corriente_ripios(points, tag, (MOTOR_DETENIDO, MOTOR_DETENIDO + 0.01))
         for key in partidas_harnero:
             by_date_hour.setdefault(key, [])
+    # Resto de las corrientes de motor (chancadores, correas, bombas…): igual que en el primario,
+    # un peak es de partida si el motor venía detenido (o en vacío, si se conocen sus umbrales);
+    # se separa el máximo de partida del máximo en operación para no alarmar por la partida.
+    partidas_motor = None
+    # (los ripios ya traen sus máximos de partida en eventos_ripios; las correas de chancado no)
+    if partidas_harnero is None and (eventos_ripios is None or umb_correa) and es_corriente_motor(tag):
+        umb = umbrales_carga_motor(tag) or (MOTOR_DETENIDO, MOTOR_DETENIDO + 0.01)
+        partidas_motor = eventos_corriente_ripios(points, tag, umb)
     sobre_alarma = conteo_sobre(points, CONTEO_SOBRE[tag]) if tag in CONTEO_SOBRE else None
     peaks_torq = peaks_torque(points) if _RE_TORQUE_RIPIOS.match(tag) else None
     if peaks_torq:
@@ -598,6 +614,10 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
 
         if eventos_ripios is not None:
             hora_data.update(eventos_ripios.get((fecha, h), {}))
+        if partidas_motor is not None:
+            e = partidas_motor.get((fecha, h), {})
+            hora_data["maximo_partida"] = e.get("maximo_partida")
+            hora_data["maximo_sin_partida"] = e.get("maximo_sin_partida")
         if partidas_harnero is not None:
             e = partidas_harnero.get((fecha, h), {})
             hora_data["maximo_partida"] = e.get("maximo_partida")
