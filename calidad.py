@@ -380,12 +380,46 @@ def _fin_operacion(corriente: Optional[List[list]], ref_fin: float) -> float:
     return min(parada, ref_fin)
 
 
-def _solo_operando(puntos: List[list], corriente: Optional[List[list]]) -> List[list]:
-    """Quita los puntos tomados con el equipo detenido (corriente <= UMBRAL_DETENIDO)."""
+def _solo_operando(puntos: List[list], corriente: Optional[List[list]], margen: float = 0) -> List[list]:
+    """Quita los puntos tomados con el equipo detenido (corriente <= UMBRAL_DETENIDO). Con `margen`
+    (s) también los primeros segundos tras cada partida y los puntos anteriores al primer dato de
+    corriente (no se sabe si el equipo andaba)."""
     if not corriente or not puntos:
         return puntos
     detenido = _detenido_fn(corriente)
-    return [p for p in puntos if not detenido(p[0])]
+    if not margen:
+        return [p for p in puntos if not detenido(p[0])]
+    t_corr = next((t for t, v in corriente if v is not None), None)
+    if t_corr is None:
+        return puntos
+    # Partidas: paso de detenido a operando
+    partidas, prev = [], None
+    for t, v in corriente:
+        if v is None:
+            continue
+        if prev is not None and prev <= UMBRAL_DETENIDO < v:
+            partidas.append(t)
+        prev = v
+    out = []
+    for p in puntos:
+        t = p[0]
+        if t < t_corr or detenido(t):
+            continue
+        k = bisect_right(partidas, t) - 1
+        if k >= 0 and t - partidas[k] < margen:
+            continue
+        out.append(p)
+    return out
+
+
+# Harneros: vibración y temperatura se acomodan en los primeros minutos tras la partida (de ~0 al
+# nivel de operación, del aceite frío al tibio). Esos minutos no se evalúan como problema de señal.
+MARGEN_PARTIDA_HARNERO = 300
+_RE_HARNERO_VIT_TIT = re.compile(r"^S14[05]_?SN\d{3}[:_](VIT|TIT|TT)")
+
+
+def _margen_partida(tag: str) -> float:
+    return MARGEN_PARTIDA_HARNERO if _RE_HARNERO_VIT_TIT.match(tag.upper()) else 0
 
 
 def _valor_en(puntos: List[list], t: float):
@@ -422,7 +456,7 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
     probs: List[dict] = []
     # Con el equipo detenido (motor sin corriente) los problemas de señal no son relevantes:
     # el equipo puede estar intervenido o desconectado. Se evalúan solo los puntos en operación.
-    puntos = _solo_operando(puntos, corriente)
+    puntos = _solo_operando(puntos, corriente, _margen_partida(tag))
     if not puntos:
         return probs
     validos = [(t, v) for t, v in puntos if v is not None]

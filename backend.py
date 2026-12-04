@@ -904,7 +904,7 @@ def alarmas_base(desde_fecha: str, desde_hora: int = 0):
         raise HTTPException(status_code=400, detail="Solo para los últimos días")
 
     def q():
-        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,promedio_sin_carga,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida") \
+        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,promedio_sin_carga,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida,arranques,detenciones_con_carga,detenciones_vacio") \
             .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
 
     clave = (f0.isoformat(), desde_hora)
