@@ -384,7 +384,9 @@ def procesar_desde(data: dict, primero, **motor):
 # máximo cada CRUDOS_ESCRITURA_SEG, comprimida (columna puntos_z), y todas al apagar.
 # Si el servidor se cae sin apagarse bien no se pierde nada importante: la macro manda las 12 h
 # completas de cada señal cada hora.
-CRUDOS_ESCRITURA_SEG = 6 * 3600
+# Cada señal con cambios se respalda a lo más una vez por hora (todo el respaldo comprimido pesa
+# ~4 MB). El respaldo al apagar no siempre alcanza a terminar antes de que Render corte el proceso.
+CRUDOS_ESCRITURA_SEG = 3600
 _mem = {}               # TAG -> {"meta": {tag, archivo, subido_en}, "t": array('q'), "v": array('d')}
 _sucios = set()         # señales con cambios aún no respaldados en la base
 _ult_escritura = {}     # TAG -> time.time() de la última escritura en la base
@@ -549,10 +551,13 @@ def _al_iniciar():
 def _al_apagar():
     if supabase:
         try:
+            t0 = time.time()
+            n = len(_sucios)
+            print(f"Respaldando {n} señales al apagar…", flush=True)
             _escribir_respaldo(False)
-            print("Crudos respaldados al apagar")
+            print(f"Crudos respaldados al apagar ({n} señales, {time.time() - t0:.1f} s)", flush=True)
         except Exception as e:
-            print(f"WARN respaldando crudos al apagar: {type(e).__name__}: {e}")
+            print(f"WARN respaldando crudos al apagar: {type(e).__name__}: {e}", flush=True)
 
 
 def _crudos_mem(prefijos: str = None, lista=None, compactar: bool = False) -> list:
