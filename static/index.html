@@ -4049,6 +4049,28 @@ depurarSeleccion();
 renderSensorList();
 cargarCalidad();
 setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
+// Aviso de versión nueva: el servidor incrusta la versión al entregar la página; si después de un
+// despliegue /api/version responde otra, se muestra una franja para recargar.
+const VERSION_PAGINA = '__VERSION_PAGINA__';
+async function revisarVersion() {
+  if (document.hidden || VERSION_PAGINA.startsWith('__')) return;
+  try {
+    const r = await fetch('/api/version', { cache: 'no-store' });
+    if (!r.ok) return;
+    const { version } = await r.json();
+    if (version && version !== VERSION_PAGINA && !document.getElementById('avisoVersion')) {
+      const d = document.createElement('div');
+      d.id = 'avisoVersion';
+      d.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;background:#1e3a5f;color:#fff;padding:10px 16px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.25);display:flex;gap:12px;align-items:center;font-size:0.9rem;';
+      d.innerHTML = `<span>🔄 Hay una actualización de la página. Recarga para aplicar los cambios.</span>
+        <button type="button" onclick="location.reload()" style="background:#f97316;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:600;">Recargar</button>
+        <button type="button" onclick="this.parentElement.remove()" title="Cerrar" style="background:transparent;color:#cbd5e1;border:0;cursor:pointer;font-size:1.1rem;">✕</button>`;
+      document.body.appendChild(d);
+    }
+  } catch (e) { /* sin conexión: se vuelve a intentar */ }
+}
+setInterval(revisarVersion, 3 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarVersion(); });
 // Al volver a la pestaña se actualiza todo de inmediato
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
