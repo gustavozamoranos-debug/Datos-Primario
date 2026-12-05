@@ -280,16 +280,29 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
     if len(sensores) < VIB_SENSORES_MIN or not motor:
         return []
     corr = _valor_fn(motor)
-    # Peaks de cada sensor: sobre VIB_PICO y VIB_FACTOR veces su mediana previa
+    # Peaks de cada sensor: sobre VIB_PICO y VIB_FACTOR veces su nivel de referencia: el mayor entre la
+    # mediana de la media hora previa y la de los minutos siguientes, para que un cambio de nivel sostenido
+    # (ej. al empezar a recibir carga) no cuente como peak. Las medianas se calculan sobre la mediana de
+    # cada minuto (rápido aunque haya miles de puntos sobre VIB_PICO).
     peaks = []
     for tag, pts in sensores.items():
+        por_min: Dict[int, list] = {}
+        for t, v in pts:
+            if v is not None:
+                por_min.setdefault(int(t // 60), []).append(v)
+        med_min = {m: _mediana(vs) for m, vs in por_min.items()}
+        cache: Dict[int, tuple] = {}
+
+        def referencia(m):
+            if m not in cache:
+                previa = [med_min[k] for k in range(m - VIB_BASE_SEG // 60, m) if k in med_min]
+                sig = [med_min[k] for k in range(m + 2, m + VIB_DESPUES_SEG // 60 + 1) if k in med_min]
+                cache[m] = (_mediana(previa), _mediana(sig))
+            return cache[m]
         for t, v in pts:
             if v is None or v < VIB_PICO:
                 continue
-            # Nivel de referencia: el mayor entre la mediana previa y la de los minutos siguientes, para que un
-            # cambio de nivel sostenido (ej. al empezar a recibir carga) no cuente como peak
-            base = _mediana([x for _, x in _en(pts, t - VIB_BASE_SEG, t - 60)])
-            despues = _mediana([x for _, x in _en(pts, t + 60, t + VIB_DESPUES_SEG)])
+            base, despues = referencia(int(t // 60))
             if base is None or v < VIB_FACTOR * max(base, despues or 0, 2.0):
                 continue
             peaks.append((t, tag))
