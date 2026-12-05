@@ -234,6 +234,12 @@ CARGA_RECIENTE_SEG = 900  # alimentador partido hace menos de esto: el evento fu
 MOTOR_PREVIO_SEG = 300    # el chancador debe venir operando al menos 5 min (no es la partida)
 UPH_ON = 10.0             # %: UPH activada
 EVENTOS_MAX = 3           # eventos más recientes que se informan por chancador
+# Criterios de Gustavo (revisión de 126 eventos de 30 días): sin peak de corriente sobre 100 % no es salto de anillo.
+CORR_PEAK = 100.0                      # % de corriente: mínimo que debe alcanzar el motor en el evento
+ALIM_MIN = 10.0                        # %: suma de velocidad de alimentadores bajo esto = sin carga (operación en vacío)
+DETENCION_SEG = 60                     # s: motor bajo MOTOR_ON dentro de esto tras el peak = detención abrupta
+SOSTENIDO_SEG = 90                     # s: vibración sobre la mitad de su máximo por más de esto = no es puntual
+AJUSTE_SETTING_MM = 1.0                # mm: cambio de setting (±30 min) que indica procedimiento de ajuste con UPH
 GRAF_SEG = 1800           # ±30 min alrededor del evento en el gráfico
 _RE_UPH = re.compile(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$")
 
@@ -255,6 +261,17 @@ def _en(puntos: List[list], a: float, b: float) -> List[tuple]:
             break
         if v is not None:
             out.append((t, v))
+    return out
+
+
+def _en_crudo(puntos: List[list], a: float, b: float) -> List[tuple]:
+    """Todos los puntos (incluso Bad input = None) con a <= t <= b."""
+    lo = bisect_left(puntos, a, key=lambda p: p[0])
+    out = []
+    for t, v in puntos[lo:]:
+        if t > b:
+            break
+        out.append((t, v))
     return out
 
 
@@ -370,7 +387,41 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             feeders.append(dict(tag=ft, nombre=ft.split(":")[0][1:].replace("FE", "-FE-"), puntos=fp,
                                 antes=round(fb, 1) if fb is not None else None, evento=round(fe, 1) if fe is not None else None,
                                 despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None))
-        nivel = "crit" if any(d["max"] is not None and d["max"] >= VIB_H for d in det) else "warn"
+        # Clasificación según los criterios de la planta
+        if m_max is None or m_max < CORR_PEAK:
+            continue
+        n40 = sum(1 for d in det if d["max"] is not None and d["max"] >= VIB_H)
+        nbad = sum(1 for d in det if d["bad"])
+        alim = sum(max(f["evento"] or 0, 0) for f in feeders)
+        t_corr = max(cm, key=lambda p: p[1])[0]
+        detiene = next((t for t, v in _en(motor, t_peak, t_peak + DETENCION_SEG) if v <= MOTOR_ON), None)
+        t_bad = [t for pts in sensores.values() for t, v in _en_crudo(pts, t_peak - 300, t_peak + 300) if v is None]
+        sostenido = 0
+        for d in det:
+            if d["max"] is not None and d["max"] >= VIB_H:
+                alto = [t for t, v in _en(sensores[d["tag"]], t_peak - 300, t_peak + 300) if v >= 0.5 * d["max"]]
+                sostenido = max(sostenido, alto[-1] - alto[0] if alto else 0)
+        zr = [v for _, v in _en(sorted((por_tag.get(zi_tag) or {}).get("puntos") or [], key=lambda p: p[0]), t_peak - 1800, t_peak + 1800)] if zi_tag else []
+        ajuste = uph_act and len(zr) > 1 and max(zr) - min(zr) >= AJUSTE_SETTING_MM
+        motivo = None
+        if feeders and alim < ALIM_MIN:
+            motivo = "sin alimentación (operación en vacío)"
+        elif detiene is not None and (not t_bad or min(t_bad) >= t_corr):
+            motivo = "detención abrupta del motor"
+        elif sostenido >= SOSTENIDO_SEG:
+            motivo = "vibración sostenida, no puntual"
+        elif ajuste and not nbad:
+            continue
+        if motivo:
+            if not nbad:
+                continue
+            nivel = "warn"     # no es salto de anillo, pero las pérdidas de señal siempre se informan
+        elif n40 >= 2 or nbad >= 2 or (n40 and nbad) or (nbad and uph_act):
+            nivel = "crit"
+        elif nbad:
+            nivel = "warn"
+        else:
+            continue
         # Texto (formato de los reportes de la planta)
         sens = ", ".join(f"{d['sensor']} Bad input momentáneo" if d["max"] is None else
                          f"{d['sensor']} {fmt(d['max'])} [%]" + (" con Bad input momentáneo" if d["bad"] else "")
@@ -401,6 +452,10 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             texto += "."
         if uph_tag:
             texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else " No se observa activación de UPH."
+        if motivo:
+            texto += f" Pérdida de señal informada; no se considera salto de anillo: {motivo}."
+        elif nivel == "warn":
+            texto += " Pérdida de señal en un sensor: verificar otros parámetros."
         # Series del gráfico: ±30 min, en crudo (los promedios borran el peak)
         a, b = t_ini - GRAF_SEG, t_fin + GRAF_SEG
         crudo = lambda pts: [[t, round(v, 2)] for t, v in _en(pts, a, b)]
@@ -414,7 +469,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             series.append(dict(tag=uph_tag, nombre="Corriente UPH [%]", eje="otro", puntos=crudo(uph)))
         eventos.append(dict(texto=texto, series=series, t_seg=t_peak, tipo="anillo_rebote", equipo=eq, tag=tag_peak, nivel=nivel,
                             valor=round(v_peak, 1), t=_iso(t_peak), limite_h=VIB_H, sensores=det, n_peak=len(con_peak),
-                            motor_max=round(m_max, 1) if m_max is not None else None, motor_base=round(m_base, 1) if m_base else None,
+                            motor_max=round(m_max, 1) if m_max is not None else None, motivo=motivo, motor_base=round(m_base, 1) if m_base else None,
                             setting=round(setting, 2) if setting is not None else None, uph=uph_act, al_recibir_carga=bool(carga),
                             uph_max=round(uph_max, 1) if uph_max is not None else None, alimentadores=feeders, g_desde=a, g_hasta=b))
     return eventos[-EVENTOS_MAX:]
