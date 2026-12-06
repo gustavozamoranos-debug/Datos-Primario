@@ -1265,14 +1265,14 @@ function agregarDiferencialesCrudos(crudos) {
 
 // Alarmas de Ripios (valores entregados por Gustavo, 01-12-2026)
 //  - Corriente de todos los motores de correas: H 100 %
-//  - Temperatura de reductores: H 95 °C / HH 110 °C (CV-007: HH 100 °C según la pantalla de PI);
-//    correas 5, 5A y 6: H 85 °C / HH 100 °C
+//  - Temperatura de reductores (Gustavo, 06-12-2026): CV-001, 002, 003, 007 y 008 H 95 / HH 110 °C;
+//    CV-005 y 006 H 85 / HH 110 °C; CV-005A H 85 / HH 100 °C (no indicado, se mantiene)
 //  - Diferencial de corriente |M1 − M2|: H 10 %
 //  - Vibración rotopala: H 8 mm/s, HH (trip) 12 mm/s
 //  - Fuerza lateral rotopala: cola H 608 / HH 700 kN; cabeza H 620 / HH 689 kN
 const ALARMA_REDUCTOR = {
-  '220CV001': [95, 110], '220CV002': [95, 110], '220CV003': [95, 110], '220CV007': [95, 100], '220CV008': [95, 110],
-  '220CV005': [85, 100], '220CV005A': [85, 100], '220CV006': [85, 100],
+  '220CV001': [95, 110], '220CV002': [95, 110], '220CV003': [95, 110], '220CV007': [95, 110], '220CV008': [95, 110],
+  '220CV005': [85, 110], '220CV005A': [85, 100], '220CV006': [85, 110],
 };
 RIPIOS_SENSORES.forEach(([tag, desc, , eq, cat]) => {
   if (/^220CV/.test(eq) && cat === 'corriente' && /_M\d+:II$/i.test(tag)) UMBRALES[tag] = { alarma_alta: 100 };
