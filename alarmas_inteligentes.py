@@ -183,6 +183,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
              + ". Programar detención para cambio de filtros.")
     if notas:
         texto += " Ojo: " + "; ".join(notas) + "."
+    hallazgos, _, ctx = _cruce_senales(eq, por_tag, t_fin - 3600, t_fin, t_fin, t_fin, senales=("presion", "temperaturas"))
+    texto += _texto_cruce(hallazgos)
     # Series para el gráfico: promedios de 5 min de las últimas 12 h de cada sensor involucrado
     def serie_5min(tag):
         pts = (por_tag.get((tag or "").upper()) or {}).get("puntos") or []
@@ -467,8 +469,6 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             if m_base and m_desp is not None and m_desp < 0.7 * m_base:
                 texto += f" y luego baja a {fmt(m_desp)} [%]"
             texto += "."
-        if setting is not None:
-            texto += f" Setting actual en {fmt(setting, 2)} [mm]."
         for f in feeders:
             if f["evento"] is None:
                 continue
@@ -481,7 +481,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
                 texto += ", detenido"
             texto += "."
         if uph_tag:
-            texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else " No se observa activación de UPH."
+            texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else ""
         if baja:
             texto += f" Corriente bajo {fmt(CORR_PEAK, 0)} %: advertencia, verificar otros parámetros."
         elif motivo:
@@ -490,6 +490,8 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             texto += " Pérdida de señal en un sensor: verificar otros parámetros."
         # Series del gráfico: ±30 min, en crudo (los promedios borran el peak)
         a, b = t_ini - GRAF_SEG, t_fin + GRAF_SEG
+        hallazgos, extra, ctx = _cruce_senales(eq, por_tag, t_ini - CRUCE_EVENTO_SEG, t_fin + CRUCE_EVENTO_SEG, a, b)
+        texto += _texto_cruce(hallazgos)
         crudo = lambda pts: [[t, round(v, 2)] for t, v in _en(pts, a, b)]
         series = [dict(tag=tag, nombre=f"{tag.split(':')[-1]} [%]", eje="vib", puntos=crudo(pts)) for tag, pts in sensores.items()]
         series.append(dict(tag=motor_tag, nombre="Corriente chancador [%]", eje="otro", puntos=crudo(motor)))
@@ -499,7 +501,8 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             series.append(dict(tag=f["tag"], nombre=f"Velocidad {f['nombre']} [%]", eje="otro", puntos=crudo(f.pop("puntos"))))
         if uph_tag:
             series.append(dict(tag=uph_tag, nombre="Corriente UPH [%]", eje="otro", puntos=crudo(uph)))
-        eventos.append(dict(texto=texto, series=series, t_seg=t_peak, tipo="anillo_rebote", equipo=eq, tag=tag_peak, nivel=nivel,
+        series += [x for x in extra if x["tag"] != zi_tag]
+        eventos.append(dict(texto=texto, series=series, contexto=ctx, t_seg=t_peak, tipo="anillo_rebote", equipo=eq, tag=tag_peak, nivel=nivel,
                             valor=round(v_peak, 1), t=_iso(t_peak), limite_h=VIB_H, sensores=det, n_peak=len(con_peak),
                             motor_max=round(m_max, 1) if m_max is not None else None, motivo=motivo, motor_base=round(m_base, 1) if m_base else None,
                             setting=round(setting, 2) if setting is not None else None, uph=uph_act, al_recibir_carga=bool(carga),
@@ -551,11 +554,113 @@ PRESION_VAR = 10.0              # %: variación de la presión de entrada (el m�
 PRIMARIO_TAG = "S110CR001:II"   # corriente del chancador primario
 PRIMARIO_CARGA = 39.0           # %: primario con carga desde 39 % (igual que el contador de procesador.py)
 PRIMARIO_ALZA = 5.0             # puntos %: alza del promedio con carga frente a la hora previa
+CRUCE_EVENTO_SEG = 300          # s: en eventos puntuales (salto de anillo, UPH) se mira ±5 min del evento
 PEAK_REARME = 95.0         # %: tras un peak, la corriente debe bajar de esto para contar otro
 PEAKS_VENTANA = 3600       # s: ventana del conteo
 PEAKS_MEDIANA = 85.0       # %: mediana mínima de la corriente en la ventana (operando con corriente alta)
 PEAKS_CRIT_SEG = 3600      # s: condición sostenida por esto o más = crítica
 PEAKS_UNIR_SEG = 5400      # s: tramos separados por menos de esto (1,5 h) son el mismo episodio
+
+
+def _cruce_senales(eq: str, por_tag: Dict[str, dict], t_ep: float, fin: float, a: float, b: float,
+                   senales=("setting", "pesometro", "presion", "temperaturas", "primario")):
+    """Cruce dinámico con sensores relacionados (Gustavo, 06-12-2026: "no debe ser un análisis fijo, sino
+    dinámico acorde a los cambios en las señales"). Compara el evento [t_ep, fin] con la hora previa y
+    devuelve solo las señales que cambiaron: (hallazgos para el texto, series para el gráfico en [a, b], contexto)."""
+    pts = lambda tag: sorted((p for p in (por_tag.get((tag or "").upper()) or {}).get("puntos") or [] if p[1] is not None),
+                             key=lambda p: p[0])
+    prom = lambda xs: sum(xs) / len(xs) if xs else None
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    series_extra, contexto = [], {}
+    # Si el chancador partió en la hora previa, presión y temperaturas cambian por la partida misma
+    motor_tag = (CHANCADORES_FILTRO.get(eq) or {}).get("motor")
+    if motor_tag and any(v <= MOTOR_ON for _, v in _en(pts(motor_tag), t_ep - 3600, fin)):
+        senales = tuple(x for x in senales if x not in ("presion", "temperaturas"))
+        contexto["partida_reciente"] = True
+    t_prev = t_ep - 3600
+    hallazgos = []
+    serie = lambda tag, nombre, p, d=1: series_extra.append(dict(tag=tag, nombre=nombre, eje="propia",
+                                                                  puntos=[[t, round(v, d)] for t, v in _en(p, a, b)]))
+    # Setting: cambio de al menos SETTING_CAMBIO_MM desde la hora previa
+    zi_tag = ZI_CHANCADOR.get(eq) if "setting" in senales else None
+    zi = [p for p in pts(zi_tag) if p[0] <= fin]     # el evento puede ser de horas atrás
+    if zi:
+        z_act = zi[-1][1]
+        contexto["setting"] = round(z_act, 2)
+        cambio = next(((t, v) for t, v in reversed(zi) if abs(v - z_act) >= SETTING_CAMBIO_MM), None)
+        if cambio:
+            t_c = next((t for t, v in zi if t > cambio[0] and abs(v - z_act) < SETTING_CAMBIO_MM), cambio[0])
+            contexto["setting_cambio"] = dict(t=_iso(t_c), desde=round(cambio[1], 2))
+            if t_c >= t_prev:
+                hallazgos.append(f"setting cambiado a las {_iso(t_c)[11:16]} de {fmt(cambio[1], 2)} a {fmt(z_act, 2)} [mm]"
+                                 + (" durante el episodio" if t_c >= t_ep else ""))
+                series_extra.append(dict(tag=zi_tag, nombre=f"Setting {zi_tag.split(':')[-1]} [mm]", eje="propia", puntos=_escalon(zi, a, b)))
+    # Pesómetro de la línea: variación del tonelaje frente a la hora previa
+    pes = PESOMETRO_LINEA.get(eq) if "pesometro" in senales else None
+    if pes:
+        wp = pts(pes[0])
+        en_ep, antes = prom([v for _, v in _en(wp, t_ep, fin)]), prom([v for _, v in _en(wp, t_prev, t_ep)])
+        if en_ep is not None and antes:
+            var = (en_ep / antes - 1) * 100
+            contexto["pesometro"] = dict(tag=pes[0], episodio=round(en_ep), antes=round(antes), variacion=round(var, 1))
+            if abs(var) >= PESOMETRO_VAR:
+                miles = lambda v: f"{v:,.0f}".replace(",", ".")
+                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) {'subió' if var > 0 else 'bajó'} {abs(var):.0f} %"
+                                 f" ({miles(antes)} → {miles(en_ep)} [t/h])")
+                serie(pes[0], f"Pesómetro {pes[1]} [t/h]", wp)
+    # Presión de entrada de aceite: variación del promedio o caída del mínimo frente a la hora previa
+    pit_tag = PIT_ENTRADA.get(eq) if "presion" in senales else None
+    pp = pts(pit_tag)
+    p_ep, p_antes = [v for _, v in _en(pp, t_ep, fin)], prom([v for _, v in _en(pp, t_prev, t_ep)])
+    if pit_tag and p_ep and p_antes:
+        p_prom, var = prom(p_ep), (prom(p_ep) / p_antes - 1) * 100
+        contexto["presion_entrada"] = dict(promedio=round(p_prom, 1), minimo=round(min(p_ep), 1), maximo=round(max(p_ep), 1),
+                                           antes=round(p_antes, 1), variacion=round(var, 1))
+        if abs(var) >= PRESION_VAR or min(p_ep) <= p_antes * (1 - 2 * PRESION_VAR / 100):
+            hallazgos.append(f"presión entrada aceite {'subió' if var > 0 else 'bajó'} de {fmt(p_antes)} a {fmt(p_prom)} [kPa]"
+                             f" (mín {fmt(min(p_ep))}, máx {fmt(max(p_ep))})")
+            serie(pit_tag, f"Presión entrada aceite {pit_tag.split(':')[-1]} [kPa]", pp)
+    # Temperaturas: máximo del episodio sobre la media de la hora previa + TEMP_ALZA, o sobre su alarma
+    alzas = []
+    for t_tag, nombre, lim in (TEMPS_CHANCADOR.get(eq, []) if "temperaturas" in senales else []):
+        tp = [p for p in pts(t_tag) if p[1] < TEMP_MAX_VALIDA]
+        t_ep_v, t_antes = [v for _, v in _en(tp, t_ep, fin)], prom([v for _, v in _en(tp, t_prev, t_ep)])
+        if not t_ep_v or t_antes is None:
+            continue
+        t_max = max(t_ep_v)
+        if t_max - t_antes >= TEMP_ALZA or t_antes < lim <= t_max:
+            alzas.append(dict(tag=t_tag, nombre=nombre, antes=round(t_antes, 1), maximo=round(t_max, 1), limite=lim))
+            hallazgos.append(f"alza de temperatura {nombre} {fmt(t_antes)} → {fmt(t_max)} [°C]"
+                             + (f" (sobre H {fmt(lim, 0)} °C)" if t_max >= lim else ""))
+            serie(t_tag, f"Temp. {nombre} [°C]", tp)
+    contexto["alzas_temperatura"] = alzas
+    # Chancador primario: un alza de su corriente indica cambio en el material procesado
+    # (dureza, granulometría) que también afecta a secundarios y terciarios
+    prim = [p for p in pts(PRIMARIO_TAG) if p[1] >= PRIMARIO_CARGA] if "primario" in senales else []
+    c_ep, c_antes = [v for _, v in _en(prim, t_ep, fin)], prom([v for _, v in _en(prim, t_prev, t_ep)])
+    if c_ep:
+        c_prom, n_p, arm = prom(c_ep), 0, True
+        for v in c_ep:
+            if v >= 100 and arm:
+                n_p, arm = n_p + 1, False
+            elif v < PEAK_REARME:
+                arm = True
+        alza = (c_antes is not None and c_prom - c_antes >= PRIMARIO_ALZA) or n_p > 0
+        contexto["primario"] = dict(tag=PRIMARIO_TAG, promedio=round(c_prom, 1), maximo=round(max(c_ep), 1), peaks=n_p,
+                                    antes=round(c_antes, 1) if c_antes is not None else None, alza=alza)
+        if alza:
+            hallazgos.append("alza de corriente en el chancador primario"
+                             + (f" ({fmt(c_antes)} → {fmt(c_prom)} [%] promedio con carga" if c_antes is not None else f" ({fmt(c_prom)} [%] promedio con carga")
+                             + (f", {n_p} peaks sobre 100 %" if n_p else "") + "), posible cambio en el material procesado")
+            serie(PRIMARIO_TAG, "Corriente chancador primario [%]", pts(PRIMARIO_TAG))
+    contexto["hallazgos"] = hallazgos
+    return hallazgos, series_extra, contexto
+
+
+def _texto_cruce(hallazgos: List[str], sin_cambios: str = "") -> str:
+    if hallazgos:
+        return " Señales asociadas: " + "; ".join(hallazgos) + "."
+    return sin_cambios
 
 
 def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optional[dict]:
@@ -607,88 +712,10 @@ def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optio
                              key=lambda p: p[0])
     prom = lambda xs: sum(xs) / len(xs) if xs else None
     series_extra, contexto = [], {}
-    # Cruce dinámico: solo se nombran las señales que cambiaron en el episodio o en la hora previa
-    t_prev = t_ep - 3600
-    hallazgos = []
-    serie = lambda tag, nombre, p, d=1: series_extra.append(dict(tag=tag, nombre=nombre, eje="propia",
-                                                                  puntos=[[t, round(v, d)] for t, v in _en(p, a, b)]))
-    # Setting: cambio de al menos SETTING_CAMBIO_MM desde la hora previa
-    zi_tag = ZI_CHANCADOR.get(eq)
-    zi = pts(zi_tag)
-    if zi:
-        z_act = zi[-1][1]
-        contexto["setting"] = round(z_act, 2)
-        cambio = next(((t, v) for t, v in reversed(zi) if abs(v - z_act) >= SETTING_CAMBIO_MM), None)
-        if cambio:
-            t_c = next((t for t, v in zi if t > cambio[0] and abs(v - z_act) < SETTING_CAMBIO_MM), cambio[0])
-            contexto["setting_cambio"] = dict(t=_iso(t_c), desde=round(cambio[1], 2))
-            if t_c >= t_prev:
-                hallazgos.append(f"setting cambiado a las {_iso(t_c)[11:16]} de {fmt(cambio[1], 2)} a {fmt(z_act, 2)} [mm]"
-                                 + (" durante el episodio" if t_c >= t_ep else ""))
-                series_extra.append(dict(tag=zi_tag, nombre=f"Setting {zi_tag.split(':')[-1]} [mm]", eje="propia", puntos=_escalon(zi, a, b)))
-    # Pesómetro de la línea: variación del tonelaje frente a la hora previa
-    pes = PESOMETRO_LINEA.get(eq)
-    if pes:
-        wp = pts(pes[0])
-        en_ep, antes = prom([v for _, v in _en(wp, t_ep, fin)]), prom([v for _, v in _en(wp, t_prev, t_ep)])
-        if en_ep is not None and antes:
-            var = (en_ep / antes - 1) * 100
-            contexto["pesometro"] = dict(tag=pes[0], episodio=round(en_ep), antes=round(antes), variacion=round(var, 1))
-            if abs(var) >= PESOMETRO_VAR:
-                miles = lambda v: f"{v:,.0f}".replace(",", ".")
-                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) {'subió' if var > 0 else 'bajó'} {abs(var):.0f} %"
-                                 f" ({miles(antes)} → {miles(en_ep)} [t/h])")
-                serie(pes[0], f"Pesómetro {pes[1]} [t/h]", wp)
-    # Presión de entrada de aceite: variación del promedio o caída del mínimo frente a la hora previa
-    pit_tag = PIT_ENTRADA.get(eq)
-    pp = pts(pit_tag)
-    p_ep, p_antes = [v for _, v in _en(pp, t_ep, fin)], prom([v for _, v in _en(pp, t_prev, t_ep)])
-    if p_ep and p_antes:
-        p_prom, var = prom(p_ep), (prom(p_ep) / p_antes - 1) * 100
-        contexto["presion_entrada"] = dict(promedio=round(p_prom, 1), minimo=round(min(p_ep), 1), maximo=round(max(p_ep), 1),
-                                           antes=round(p_antes, 1), variacion=round(var, 1))
-        if abs(var) >= PRESION_VAR or min(p_ep) <= p_antes * (1 - 2 * PRESION_VAR / 100):
-            hallazgos.append(f"presión entrada aceite {'subió' if var > 0 else 'bajó'} de {fmt(p_antes)} a {fmt(p_prom)} [kPa]"
-                             f" (mín {fmt(min(p_ep))}, máx {fmt(max(p_ep))})")
-            serie(pit_tag, f"Presión entrada aceite {pit_tag.split(':')[-1]} [kPa]", pp)
-    # Temperaturas: máximo del episodio sobre la media de la hora previa + TEMP_ALZA, o sobre su alarma
-    alzas = []
-    for t_tag, nombre, lim in TEMPS_CHANCADOR.get(eq, []):
-        tp = [p for p in pts(t_tag) if p[1] < TEMP_MAX_VALIDA]
-        t_ep_v, t_antes = [v for _, v in _en(tp, t_ep, fin)], prom([v for _, v in _en(tp, t_prev, t_ep)])
-        if not t_ep_v or t_antes is None:
-            continue
-        t_max = max(t_ep_v)
-        if t_max - t_antes >= TEMP_ALZA or t_max >= lim:
-            alzas.append(dict(tag=t_tag, nombre=nombre, antes=round(t_antes, 1), maximo=round(t_max, 1), limite=lim))
-            hallazgos.append(f"alza de temperatura {nombre} {fmt(t_antes)} → {fmt(t_max)} [°C]"
-                             + (f" (sobre H {fmt(lim, 0)} °C)" if t_max >= lim else ""))
-            serie(t_tag, f"Temp. {nombre} [°C]", tp)
-    contexto["alzas_temperatura"] = alzas
-    # Chancador primario: un alza de su corriente indica cambio en el material procesado
-    # (dureza, granulometría) que también afecta a secundarios y terciarios
-    prim = [p for p in pts(PRIMARIO_TAG) if p[1] >= PRIMARIO_CARGA]
-    c_ep, c_antes = [v for _, v in _en(prim, t_ep, fin)], prom([v for _, v in _en(prim, t_prev, t_ep)])
-    if c_ep:
-        c_prom, n_p, arm = prom(c_ep), 0, True
-        for v in c_ep:
-            if v >= 100 and arm:
-                n_p, arm = n_p + 1, False
-            elif v < PEAK_REARME:
-                arm = True
-        alza = (c_antes is not None and c_prom - c_antes >= PRIMARIO_ALZA) or n_p > 0
-        contexto["primario"] = dict(tag=PRIMARIO_TAG, promedio=round(c_prom, 1), maximo=round(max(c_ep), 1), peaks=n_p,
-                                    antes=round(c_antes, 1) if c_antes is not None else None, alza=alza)
-        if alza:
-            hallazgos.append("alza de corriente en el chancador primario"
-                             + (f" ({fmt(c_antes)} → {fmt(c_prom)} [%] promedio con carga" if c_antes is not None else f" ({fmt(c_prom)} [%] promedio con carga")
-                             + (f", {n_p} peaks sobre 100 %" if n_p else "") + "), posible cambio en el material procesado")
-            serie(PRIMARIO_TAG, "Corriente chancador primario [%]", pts(PRIMARIO_TAG))
-    contexto["hallazgos"] = hallazgos
-    if hallazgos:
-        texto += " Señales asociadas: " + "; ".join(hallazgos) + "."
-    else:
-        texto += " Sin cambios en setting, pesómetro, presión de aceite, temperaturas ni chancador primario."
+    hallazgos, extra, ctx = _cruce_senales(eq, por_tag, t_ep, fin, a, b)
+    series_extra += extra
+    contexto.update(ctx)
+    texto += _texto_cruce(hallazgos, " Sin cambios en setting, pesómetro, presión de aceite, temperaturas ni chancador primario.")
     return dict(texto=texto, tipo="peaks_100", contexto=contexto, equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
                 valor=n_max, t=_iso(fin), t_seg=fin, limite_h=100.0, limite_nombre="100 %", marca="último peak",
                 umbral=umbral, mediana=round(med, 1), maximo=round(v_max, 1), inicio=_iso(ini - PEAKS_VENTANA),
@@ -778,6 +805,8 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
         lista = ", ".join(_iso(x[0])[11:16] for x in anormales[-8:])
         texto += f" {n} activaciones anormales en las últimas {fmt(horas, 0)} h ({'…, ' if n > 8 else ''}{lista})."
     g_a, g_b = max(anormales[0][0] - 600, b - 6 * 3600), b + GRAF_SEG
+    hallazgos, extra, ctx = _cruce_senales(eq, por_tag, a - CRUCE_EVENTO_SEG, b + CRUCE_EVENTO_SEG, g_a, g_b)
+    texto += _texto_cruce(hallazgos)
     crudo = lambda pts: [[t, round(v, 2)] for t, v in _en(pts, g_a, g_b)]
     series = [dict(tag=uph_tag, nombre="Corriente UPH [%]", eje="vib", puntos=crudo(uph)),
               dict(tag=motor_tag, nombre="Corriente chancador [%]", eje="otro", puntos=crudo(motor))]
@@ -785,7 +814,8 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
         series.append(dict(tag=zi_tag, nombre=f"Setting {zi_tag.split(':')[-1]} [mm]", eje="otro", puntos=crudo(zi)))
     for ft, fp, _ in feeders:
         series.append(dict(tag=ft, nombre=f"Velocidad {ft.split(':')[0][1:].replace('FE', '-FE-')} [%]", eje="otro", puntos=crudo(fp)))
-    return [dict(texto=texto, tipo="uph_anormal", equipo=eq, tag=uph_tag, nivel="crit" if n >= UPH_CRIT else "warn",
+    series += [x for x in extra if x["tag"] != zi_tag]
+    return [dict(texto=texto, tipo="uph_anormal", contexto=ctx, equipo=eq, tag=uph_tag, nivel="crit" if n >= UPH_CRIT else "warn",
                  valor=round(vm, 1), t=_iso(a), t_seg=a, limite_h=UPH_ON, limite_nombre=f"UPH activa {fmt(UPH_ON, 0)} %",
                  marca="última activación", motor=round(m, 1), setting=round(z0, 2) if z0 is not None else None,
                  alimentador=round(fe, 1) if fe is not None else None, n_anormales=n,
