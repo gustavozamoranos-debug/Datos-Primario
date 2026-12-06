@@ -3474,11 +3474,14 @@ async function cargarAlarmasGlobal() {
       const actual = ultFila ? (ultFila.final != null ? ultFila.final : ultFila.promedio) : null;
       out.push({ tag, st, alarma, actualizado, actual, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
     });
-    // Alarmas inteligentes (varios sensores): saturación de filtros de lubricación de chancadores
+    // Alarmas inteligentes (varios sensores): saturación de filtros de lubricación y anillo de rebote de chancadores
     try {
       const ri = await fetch('/api/alarmas_inteligentes');
       const di = ri.ok ? await ri.json() : { alarmas: [] };
+      // Eventos (anillo de rebote): solo los ocurridos dentro de la ventana elegida
+      const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
+        if (x.tipo === 'anillo_rebote' && x.t < desdeEv) return;
         const tag = canonTag(x.tag);
         const eqId = equipoIdDeTag(tag);
         if (!eqId) return;
@@ -3732,8 +3735,56 @@ function graficoAlarmaInteligente(x) {
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;">${g}</svg>
     <div style="font-size:0.75rem;display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:2px;">${leyenda.join('')}</div>`;
 }
+// Gráfico de un evento de anillo de rebote: ±30 min en crudo, vibraciones A-D, corriente del
+// chancador, setting y UPH en un solo eje (%, mm), con la línea H de vibración y la hora del peak.
+function graficoAnilloRebote(x) {
+  const W = 760, H = 230, ml = 34, mr = 12, mt = 10, mb = 34;
+  const series = x.series || [];
+  if (!series.some(s => s.puntos.length)) return '';
+  const t0 = x.g_desde, t1 = x.g_hasta;
+  const yMax = Math.max(x.limite_h * 1.15, ...series.flatMap(s => s.puntos.map(p => p[1]))) * 1.05;
+  const X = t => ml + (t - t0) / (t1 - t0) * (W - ml - mr);
+  const Y = v => mt + (1 - Math.max(0, v) / yMax) * (H - mt - mb);
+  const colores = ['#1e3a8a', '#16a34a', '#9333ea', '#ea580c', '#0f766e', '#64748b', '#db2777', '#a16207', '#0891b2'];
+  const hh = t => { const d = new Date(t * 1000); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
+  let g = '';
+  for (let t = Math.ceil(t0 / 600) * 600; t <= t1; t += 600)
+    g += `<line x1="${X(t)}" y1="${mt}" x2="${X(t)}" y2="${H - mb}" stroke="#e2e8f0"/><text x="${X(t)}" y="${H - mb + 13}" font-size="10" text-anchor="middle" fill="#64748b">${hh(t)}</text>`;
+  [0, 0.25, 0.5, 0.75, 1].forEach(f => { g += `<text x="${ml - 4}" y="${mt + (1 - f) * (H - mt - mb) + 3}" font-size="9" text-anchor="end" fill="#64748b">${Math.round(yMax * f)}</text>`; });
+  g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(x.limite_h)}" y2="${Y(x.limite_h)}" stroke="#f59e0b" stroke-dasharray="5 3"/><text x="${ml + 3}" y="${Y(x.limite_h) - 3}" font-size="9" fill="#b45309">H vibración ${Math.round(x.limite_h)} %</text>`;
+  g += `<line x1="${X(x.t_seg)}" x2="${X(x.t_seg)}" y1="${mt}" y2="${H - mb}" stroke="#dc2626" stroke-dasharray="2 3"/><text x="${X(x.t_seg) + 3}" y="${mt + 9}" font-size="9" fill="#b91c1c">peak ${hh(x.t_seg)}</text>`;
+  const leyenda = [];
+  series.forEach((s, i) => {
+    const c = colores[i % colores.length];
+    const pts = s.puntos.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
+    g += `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${s.eje === 'vib' ? 1.4 : 1.1}" opacity="${s.eje === 'vib' ? 1 : 0.75}"/>`;
+    leyenda.push(`<span style="color:${c};white-space:nowrap;">━ ${escHtml(s.nombre)}</span>`);
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;">${g}</svg>
+    <div style="font-size:0.75rem;display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:2px;">${leyenda.join('')}</div>`;
+}
+function filaAnilloRebote(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const clave = a.tag + '@' + x.t;
+  const sub = `${x.n_peak} de ${x.sensores.length} sensores con peak · ${x.uph ? 'con' : 'sin'} activación de UPH`;
+  const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
+  const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
+      <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
+      <div>${graficoAnilloRebote(x)}</div>
+    </details>`;
+  return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: combina varios sensores">${ICO_INTELIGENTE} Inteligente</td>
+    <td style="text-align:left;font-weight:600;">${a.short}</td>
+    <td style="text-align:left;white-space:normal;"><b>Anillo de rebote</b><div class="pa-sub" style="text-align:left;">${sub}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} %<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>${x.motor_max != null ? 'Corriente ' + fmtValor(x.motor_max) + ' %' : '-'}<div class="pa-sub">${x.setting != null ? 'Setting ' + fmtValor(x.setting) + ' mm' : ''}</div></td>
+    <td>H ${Math.round(x.limite_h)} %</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
+}
 function filaAlarmaInteligente(a) {
   const x = a.intel;
+  if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
   const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
   const fl = v => Math.round(v);
   const eta = (lim, h, iso) => `${lim} en ${durTexto(h)}${h > 0 ? ` (${horaPrevista(iso, h)})` : ''}`;
