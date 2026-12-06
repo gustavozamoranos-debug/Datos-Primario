@@ -3745,7 +3745,8 @@ function graficoAnilloRebote(x) {
   const series = x.series || [];
   if (!series.some(s => s.puntos.length)) return '';
   const t0 = x.g_desde, t1 = x.g_hasta;
-  const yMax = Math.max(x.limite_h * 1.15, ...series.flatMap(s => s.puntos.map(p => p[1]))) * 1.05;
+  // Series con escala propia (setting, pesómetro, presión): se ajustan a la altura del gráfico con su mín–máx
+  const yMax = Math.max(x.limite_h * 1.15, ...series.filter(s => s.eje !== 'propia').flatMap(s => s.puntos.map(p => p[1]))) * 1.05;
   const X = t => ml + (t - t0) / (t1 - t0) * (W - ml - mr);
   const Y = v => mt + (1 - Math.max(0, v) / yMax) * (H - mt - mb);
   const colores = ['#1e3a8a', '#16a34a', '#9333ea', '#ea580c', '#0f766e', '#64748b', '#db2777', '#a16207', '#0891b2'];
@@ -3760,9 +3761,15 @@ function graficoAnilloRebote(x) {
   const leyenda = [];
   series.forEach((s, i) => {
     const c = colores[i % colores.length];
-    const pts = s.puntos.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
-    g += `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${s.eje === 'vib' ? 1.4 : 1.1}" opacity="${s.eje === 'vib' ? 1 : 0.75}"/>`;
-    leyenda.push(`<span style="color:${c};white-space:nowrap;">━ ${escHtml(s.nombre)}</span>`);
+    let conv = v => v, rango = '';
+    if (s.eje === 'propia' && s.puntos.length) {
+      const vs = s.puntos.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs);
+      conv = v => hi > lo ? yMax * (0.08 + 0.84 * (v - lo) / (hi - lo)) : yMax * 0.5;
+      rango = ` <span style="color:#64748b;">(${fmtValor(lo)}–${fmtValor(hi)}, escala propia)</span>`;
+    }
+    const pts = s.puntos.map(p => `${X(p[0]).toFixed(1)},${Y(conv(p[1])).toFixed(1)}`).join(' ');
+    g += `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${s.eje === 'vib' ? 1.4 : 1.1}" opacity="${s.eje === 'vib' ? 1 : 0.75}"${s.eje === 'propia' ? ' stroke-dasharray="4 2"' : ''}/>`;
+    leyenda.push(`<span style="color:${c};white-space:nowrap;">━ ${escHtml(s.nombre)}${rango}</span>`);
   });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;">${g}</svg>
     <div style="font-size:0.75rem;display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:2px;">${leyenda.join('')}</div>`;
