@@ -322,6 +322,7 @@ UMBRALES_CARGA_MOTOR = {
     "S145:CR010_AI": (36.0, 36.01),
     "S145:CR011_AI": (35.0, 35.01),
 }
+_RE_CORRIENTE_CHANCADOR = re.compile(r"^S14[05]:?CR0\d+[:_]AI$")
 _EPOCH = datetime(1970, 1, 1)
 
 
@@ -618,6 +619,11 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
             e = partidas_motor.get((fecha, h), {})
             hora_data["maximo_partida"] = e.get("maximo_partida")
             hora_data["maximo_sin_partida"] = e.get("maximo_sin_partida")
+            if _RE_CORRIENTE_CHANCADOR.match(tag.upper()):
+                # Chancadores secundarios y terciarios: eventos sobre 100 % con carga / de partida o
+                # en vacío, como en el primario (una racha seguida sobre 100 % cuenta una vez)
+                hora_data["sobre_100_con"] = e.get("sobre_100_con", 0)
+                hora_data["sobre_100_sin"] = e.get("sobre_100_sin", 0)
         if partidas_harnero is not None:
             e = partidas_harnero.get((fecha, h), {})
             hora_data["maximo_partida"] = e.get("maximo_partida")

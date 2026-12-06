@@ -495,6 +495,164 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
     return eventos[-EVENTOS_MAX:]
 
 
+# ===== Corriente alta con peaks reiterados sobre 100 % (chancadores secundarios y terciarios) =====
+# Peak con carga: la corriente pasa 100 % viniendo de carga (no de partida ni vacío); se vuelve a contar
+# solo después de bajar de PEAK_REARME. Lo normal de cada chancador es distinto (CR006 tiene ~40 peaks al
+# día, CR008 ~11): el umbral es el percentil 99,5 del conteo en 60 min de octubre y noviembre de 2026.
+PEAKS_UMBRAL = {"S140CR002": 4, "S140CR003": 15, "S140CR004": 14, "S145CR006": 18, "S145CR007": 15,
+                "S145CR008": 8, "S145CR009": 12, "S145CR010": 12, "S145CR011": 14}
+CARGA_CHANCADOR = {"S140CR002": 43.0, "S140CR003": 43.0, "S140CR004": 44.0, "S145CR006": 34.0, "S145CR007": 34.0,
+                   "S145CR008": 34.0, "S145CR009": 35.0, "S145CR010": 36.0, "S145CR011": 35.0}
+PEAK_REARME = 95.0         # %: tras un peak, la corriente debe bajar de esto para contar otro
+PEAKS_VENTANA = 3600       # s: ventana del conteo
+PEAKS_MEDIANA = 85.0       # %: mediana mínima de la corriente en la ventana (operando con corriente alta)
+PEAKS_CRIT_SEG = 3600      # s: condición sostenida por esto o más = crítica
+PEAKS_UNIR_SEG = 5400      # s: tramos separados por menos de esto (1,5 h) son el mismo episodio
+
+
+def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optional[dict]:
+    umbral, carga = PEAKS_UMBRAL.get(eq), CARGA_CHANCADOR.get(eq)
+    motor = sorted((p for p in (por_tag.get(motor_tag.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
+    if not umbral or len(motor) < 2:
+        return None
+    peaks, armado, ultimo = [], True, None
+    for t, v in motor:
+        if v >= 100 and armado and ultimo is not None and ultimo >= carga:
+            peaks.append((t, v))
+            armado = False
+        if v < PEAK_REARME:
+            armado = True
+        if v < 100:
+            ultimo = v
+    if len(peaks) < umbral:
+        return None
+    tp = [t for t, _ in peaks]
+    episodio = None   # [inicio, fin, máximo conteo, mediana en el máximo]
+    for i, (t, _) in enumerate(peaks):
+        n = i + 1 - bisect_left(tp, t - PEAKS_VENTANA)
+        if n < umbral or t - motor[0][0] < PEAKS_VENTANA * 0.9:
+            continue
+        med = _mediana([v for _, v in _en(motor, t - PEAKS_VENTANA, t)])
+        if med is None or med < PEAKS_MEDIANA:
+            continue
+        if episodio and t - episodio[1] <= PEAKS_UNIR_SEG:
+            episodio[1] = t
+            if n > episodio[2]:
+                episodio[2], episodio[3] = n, med
+        else:
+            episodio = [t, t, n, med]
+    if not episodio:
+        return None
+    ini, fin, n_max, med = episodio
+    dur = fin - ini
+    en_ep = [(t, v) for t, v in peaks if ini - PEAKS_VENTANA <= t <= fin]
+    t_max, v_max = max(en_ep, key=lambda p: p[1])
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    texto = (f"{eq[1:]}: Chancador operando con corriente alta y peaks reiterados sobre 100 % con carga: "
+             f"{n_max} peaks en 60 min (lo normal es hasta {umbral - 1}), corriente mediana {fmt(med)} [%], "
+             f"máximo {fmt(v_max)} [%]. Desde las {_iso(ini - PEAKS_VENTANA)[11:16]}"
+             + (f", sostenido por {fmt(dur / 3600)} h." if dur >= 600 else "."))
+    a, b = ini - PEAKS_VENTANA - 600, max(fin, motor[-1][0])
+    a = max(a, b - 6 * 3600)
+    return dict(texto=texto, tipo="peaks_100", equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
+                valor=n_max, t=_iso(fin), t_seg=fin, limite_h=100.0, limite_nombre="100 %", marca="último peak",
+                umbral=umbral, mediana=round(med, 1), maximo=round(v_max, 1), inicio=_iso(ini - PEAKS_VENTANA),
+                duracion_h=round(dur / 3600, 2), g_desde=a, g_hasta=b,
+                series=[dict(tag=motor_tag, nombre="Corriente chancador [%]", eje="vib",
+                             puntos=[[t, round(v, 2)] for t, v in _en(motor, a, b)])])
+
+
+# ===== Activación anormal de la UPH =====
+# La UPH se activa normalmente al ajustar el setting, en el despeje (chancador detenido), al partir y en
+# vacío. Es anormal con el chancador bajo carga (operando hace más de 10 min, con alimentador andando) y
+# sin cambio de setting. Crítica si se repite (UPH_CRIT activaciones anormales en los datos en memoria).
+UPH_UNIR_SEG = 180         # s: activaciones separadas por menos de esto son una misma secuencia
+UPH_AJUSTE_MM = 0.2        # mm: cambio de setting que indica ajuste
+UPH_PARTIDA_SEG = 600      # s: el chancador debe venir operando al menos esto
+UPH_CRIT = 3
+
+
+def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]:
+    n_cr = int(eq[-3:])
+    uph_tag = next((t for t in sorted(por_tag) if (m := _RE_UPH.match(t)) and int(m.group(1)) == n_cr), None)
+    if not uph_tag:
+        return []
+    uph = sorted((p for p in (por_tag.get(uph_tag) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
+    motor = sorted((p for p in (por_tag.get(motor_tag.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
+    if not uph or not motor:
+        return []
+    corr = _valor_fn(motor)
+    pref_zi = f"S14{0 if n_cr <= 4 else 5}CR{n_cr:03d}:ZI"
+    zi_tag = next((t for t in sorted(por_tag) if t.startswith(pref_zi)), None)
+    zi = sorted((p for p in (por_tag.get(zi_tag) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0]) if zi_tag else []
+    zf = _valor_fn(zi)
+    feeders = []
+    for ft in ALIMENTADORES.get(eq, []):
+        fp = sorted((p for p in (por_tag.get(ft.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
+        if fp:
+            feeders.append((ft, fp, _valor_fn(fp)))
+    # Activaciones (UPH sobre UPH_ON) agrupadas en secuencias
+    act, ini, vmax = [], None, 0.0
+    for t, v in uph:
+        if v > UPH_ON:
+            if ini is None:
+                ini, vmax = t, v
+            vmax = max(vmax, v)
+        elif ini is not None:
+            act.append([ini, t, vmax])
+            ini = None
+    seqs = []
+    for a in act:
+        if seqs and a[0] - seqs[-1][1] <= UPH_UNIR_SEG:
+            seqs[-1][1], seqs[-1][2] = a[1], max(seqs[-1][2], a[2])
+        else:
+            seqs.append(list(a))
+    t_fin_datos = max(uph[-1][0], motor[-1][0])
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    anormales = []
+    for a, b, vm in seqs:
+        if b + 120 > t_fin_datos:
+            continue   # aún no se sabe si hubo ajuste de setting
+        m = corr(a)
+        if m is None or m <= MOTOR_ON:
+            continue   # despeje (chancador detenido)
+        if any(v <= MOTOR_ON for _, v in _en(motor, a - UPH_PARTIDA_SEG, a)):
+            continue   # partida reciente
+        z0 = zf(a - 60)
+        dz = max([abs(v - z0) for _, v in _en(zi, a - 60, b + 120)] + [0.0]) if z0 is not None else 0.0
+        if dz >= UPH_AJUSTE_MM:
+            continue   # ajuste de setting
+        fe = max([(f(a) or 0) for _, _, f in feeders] + [0.0]) if feeders else None
+        if fe is not None and fe < FEEDER_ON:
+            continue   # en vacío
+        anormales.append((a, b, vm, m, fe, z0))
+    if not anormales:
+        return []
+    # Una sola fila por chancador: la última activación anormal y cuántas hubo en los datos en memoria
+    a, b, vm, m, fe, z0 = anormales[-1]
+    n = len(anormales)
+    horas = (t_fin_datos - uph[0][0]) / 3600
+    texto = (f"{eq[1:]}: Activación anormal de UPH ({fmt(vm)} %) a las {_iso(a)[11:16]} con el chancador bajo carga "
+             f"(corriente {fmt(m)} [%]" + (f", alimentador {fmt(fe)} [%]" if fe is not None else "") + ") y sin ajuste de setting"
+             + (f" ({fmt(z0, 2)} [mm])" if z0 is not None else "") + f". Dura {fmt((b - a) / 60)} min.")
+    if n >= 2:
+        lista = ", ".join(_iso(x[0])[11:16] for x in anormales[-8:])
+        texto += f" {n} activaciones anormales en las últimas {fmt(horas, 0)} h ({'…, ' if n > 8 else ''}{lista})."
+    g_a, g_b = max(anormales[0][0] - 600, b - 6 * 3600), b + GRAF_SEG
+    crudo = lambda pts: [[t, round(v, 2)] for t, v in _en(pts, g_a, g_b)]
+    series = [dict(tag=uph_tag, nombre="Corriente UPH [%]", eje="vib", puntos=crudo(uph)),
+              dict(tag=motor_tag, nombre="Corriente chancador [%]", eje="otro", puntos=crudo(motor))]
+    if zi_tag:
+        series.append(dict(tag=zi_tag, nombre=f"Setting {zi_tag.split(':')[-1]} [mm]", eje="otro", puntos=crudo(zi)))
+    for ft, fp, _ in feeders:
+        series.append(dict(tag=ft, nombre=f"Velocidad {ft.split(':')[0][1:].replace('FE', '-FE-')} [%]", eje="otro", puntos=crudo(fp)))
+    return [dict(texto=texto, tipo="uph_anormal", equipo=eq, tag=uph_tag, nivel="crit" if n >= UPH_CRIT else "warn",
+                 valor=round(vm, 1), t=_iso(a), t_seg=a, limite_h=UPH_ON, limite_nombre=f"UPH activa {fmt(UPH_ON, 0)} %",
+                 marca="última activación", motor=round(m, 1), setting=round(z0, 2) if z0 is not None else None,
+                 alimentador=round(fe, 1) if fe is not None else None, n_anormales=n,
+                 activaciones=[_iso(x[0]) for x in anormales], g_desde=g_a, g_hasta=g_b, series=series)]
+
+
 def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
@@ -512,6 +670,15 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
             anillo.extend(evaluar_anillo(eq, pref, CHANCADORES_FILTRO[eq]["motor"], por_tag))
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma anillo {eq}: {type(e).__name__}: {e}")
+    for eq in CHANCADORES_ANILLO:
+        motor_tag = CHANCADORES_FILTRO[eq]["motor"]
+        try:
+            p = evaluar_peaks100(eq, motor_tag, por_tag)
+            if p:
+                out.append(p)
+            out.extend(evaluar_uph(eq, motor_tag, por_tag))
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma corriente/UPH {eq}: {type(e).__name__}: {e}")
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
         previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
