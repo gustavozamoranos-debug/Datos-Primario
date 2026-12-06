@@ -388,7 +388,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
                                 antes=round(fb, 1) if fb is not None else None, evento=round(fe, 1) if fe is not None else None,
                                 despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None))
         # Clasificación según los criterios de la planta
-        if m_max is None:
+        if m_max is None or m_max < CORR_PEAK:
             continue
         n40 = sum(1 for d in det if d["max"] is not None and d["max"] >= VIB_H)
         nbad = sum(1 for d in det if d["bad"])
@@ -411,12 +411,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         zr = [v for _, v in _en(sorted((por_tag.get(zi_tag) or {}).get("puntos") or [], key=lambda p: p[0]), t_peak - 1800, t_peak + 1800)] if zi_tag else []
         ajuste = uph_act and len(zr) > 1 and max(zr) - min(zr) >= AJUSTE_SETTING_MM
         motivo = None
-        baja = m_max < CORR_PEAK
-        if baja:
-            # Sin peak de corriente sobre 100 %: solo advertencia, y solo con el criterio de vibración
-            if not (n40 >= 2 or (n40 and nbad)):
-                continue
-        elif feeders and alim < ALIM_MIN:
+        if feeders and alim < ALIM_MIN:
             motivo = "sin alimentación (operación en vacío)"
         elif detiene is not None and (not t_bad or min(t_bad) >= t_corr):
             motivo = "detención abrupta del motor"
@@ -424,9 +419,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             motivo = "vibración sostenida, no puntual"
         elif ajuste and not nbad:
             continue
-        if baja:
-            nivel = "warn"
-        elif motivo:
+        if motivo:
             if not nbad:
                 continue
             nivel = "warn"     # no es salto de anillo, pero las pérdidas de señal siempre se informan
@@ -466,9 +459,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             texto += "."
         if uph_tag:
             texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else " No se observa activación de UPH."
-        if baja:
-            texto += f" Corriente bajo {fmt(CORR_PEAK, 0)} %: advertencia, verificar otros parámetros."
-        elif motivo:
+        if motivo:
             texto += f" Pérdida de señal informada; no se considera salto de anillo: {motivo}."
         elif nivel == "warn":
             texto += " Pérdida de señal en un sensor: verificar otros parámetros."
