@@ -236,6 +236,7 @@ UPH_ON = 10.0             # %: UPH activada
 EVENTOS_MAX = 3           # eventos más recientes que se informan por chancador
 # Criterios de Gustavo (revisión de 126 eventos de 30 días): sin peak de corriente sobre 100 % no es salto de anillo.
 CORR_PEAK = 100.0                      # % de corriente: mínimo que debe alcanzar el motor en el evento
+VACIO_CORR = 45.0                      # %: corriente previa bajo esto = chancador en vacío
 ALIM_MIN = 10.0                        # %: suma de velocidad de alimentadores bajo esto = sin carga (operación en vacío)
 DETENCION_SEG = 60                     # s: motor bajo MOTOR_ON dentro de esto tras el peak = detención abrupta
 SOSTENIDO_SEG = 90                     # s: vibración sobre la mitad de su máximo por más de esto = no es puntual
@@ -388,7 +389,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
                                 antes=round(fb, 1) if fb is not None else None, evento=round(fe, 1) if fe is not None else None,
                                 despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None))
         # Clasificación según los criterios de la planta
-        if m_max is None or m_max < CORR_PEAK:
+        if m_max is None:
             continue
         n40 = sum(1 for d in det if d["max"] is not None and d["max"] >= VIB_H)
         nbad = sum(1 for d in det if d["bad"])
@@ -411,7 +412,15 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         zr = [v for _, v in _en(sorted((por_tag.get(zi_tag) or {}).get("puntos") or [], key=lambda p: p[0]), t_peak - 1800, t_peak + 1800)] if zi_tag else []
         ajuste = uph_act and len(zr) > 1 and max(zr) - min(zr) >= AJUSTE_SETTING_MM
         motivo = None
-        if feeders and alim < ALIM_MIN:
+        baja = m_max < CORR_PEAK
+        if baja:
+            # Sin peak de corriente sobre 100 %: solo advertencia, y solo con el criterio de vibración
+            # ni al comenzar a recibir carga (partida de alimentador) ni en vacío
+            if not (n40 >= 2 or (n40 and nbad)):
+                continue
+            if any(f["partida"] for f in feeders) or (feeders and alim < ALIM_MIN) or (m_base or 0) < VACIO_CORR:
+                continue
+        elif feeders and alim < ALIM_MIN:
             motivo = "sin alimentación (operación en vacío)"
         elif detiene is not None and (not t_bad or min(t_bad) >= t_corr):
             motivo = "detención abrupta del motor"
@@ -419,7 +428,9 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             motivo = "vibración sostenida, no puntual"
         elif ajuste and not nbad:
             continue
-        if motivo:
+        if baja:
+            nivel = "warn"
+        elif motivo:
             if not nbad:
                 continue
             nivel = "warn"     # no es salto de anillo, pero las pérdidas de señal siempre se informan
@@ -459,7 +470,9 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             texto += "."
         if uph_tag:
             texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else " No se observa activación de UPH."
-        if motivo:
+        if baja:
+            texto += f" Corriente bajo {fmt(CORR_PEAK, 0)} %: advertencia, verificar otros parámetros."
+        elif motivo:
             texto += f" Pérdida de señal informada; no se considera salto de anillo: {motivo}."
         elif nivel == "warn":
             texto += " Pérdida de señal en un sensor: verificar otros parámetros."
