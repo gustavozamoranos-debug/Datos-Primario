@@ -265,6 +265,18 @@ def _en(puntos: List[list], a: float, b: float) -> List[tuple]:
     return out
 
 
+def _escalon(puntos: List[list], a: float, b: float) -> List[list]:
+    """Serie escalonada en [a, b]: PI guarda el setting solo al cambiar, así que se
+    agrega el último valor previo en a y el vigente en b para que la línea cruce el gráfico."""
+    dentro = [[t, round(v, 2)] for t, v in _en(puntos, a, b)]
+    previo = [v for t, v in puntos if t < a and v is not None]
+    if previo:
+        dentro.insert(0, [a, round(previo[-1], 2)])
+    if dentro:
+        dentro.append([b, dentro[-1][1]])
+    return dentro
+
+
 def _en_crudo(puntos: List[list], a: float, b: float) -> List[tuple]:
     """Todos los puntos (incluso Bad input = None) con a <= t <= b."""
     lo = bisect_left(puntos, a, key=lambda p: p[0])
@@ -504,6 +516,41 @@ PEAKS_UMBRAL = {"S140CR002": 3, "S140CR003": 10, "S140CR004": 10, "S145CR006": 1
                 "S145CR008": 6, "S145CR009": 10, "S145CR010": 8, "S145CR011": 11}
 CARGA_CHANCADOR = {"S140CR002": 43.0, "S140CR003": 43.0, "S140CR004": 44.0, "S145CR006": 34.0, "S145CR007": 34.0,
                    "S145CR008": 34.0, "S145CR009": 35.0, "S145CR010": 36.0, "S145CR011": 35.0}
+# Señales que se cruzan con los peaks: setting, pesómetro de la línea y presión de entrada de aceite
+ZI_CHANCADOR = {"S140CR002": "S140CR002:ZI016", "S140CR003": "S140CR003:ZI066", "S140CR004": "S140CR004:ZI116",
+                "S145CR006": "S145CR006:ZI166", "S145CR007": "S145CR007:ZI266", "S145CR008": "S145CR008:ZI266",
+                "S145CR009": "S145CR009:ZI316", "S145CR010": "S145CR010:ZI366", "S145CR011": "S145CR011:ZI416"}
+PIT_ENTRADA = {"S140CR002": "S140CR002:PIT010", "S140CR003": "S140CR003:PIT060", "S140CR004": "S140CR004:PIT110",
+               "S145CR006": "S145CR006:PIT160", "S145CR007": "S145CR007:PIT210", "S145CR008": "S145CR008:PIT260",
+               "S145CR009": "S145CR009:PIT310_R", "S145CR010": "S140CR010:PIT360", "S145CR011": "S140CR011:PIT410"}
+# Pesómetros de las líneas (Gustavo, 06-12-2026): línea 1 CR002/006/007, línea 2 CR003/008/009, línea 3 CR004/010/011
+PESOMETRO_LINEA = {"S140CR002": ("S130CV002:WIT076", "130-CV-002", 1), "S145CR006": ("S130CV002:WIT076", "130-CV-002", 1),
+                   "S145CR007": ("S130CV002:WIT076", "130-CV-002", 1), "S140CR003": ("S130CV003:WIT026", "130-CV-003", 2),
+                   "S145CR008": ("S130CV003:WIT026", "130-CV-003", 2), "S145CR009": ("S130CV003:WIT026", "130-CV-003", 2),
+                   "S140CR004": ("S140CV004:WIT126", "140-CV-004", 3), "S145CR010": ("S140CV004:WIT126", "140-CV-004", 3),
+                   "S145CR011": ("S140CV004:WIT126", "140-CV-004", 3)}
+SETTING_CAMBIO_MM = 0.2    # mm: cambio de setting que se informa
+# Temperaturas de cada chancador (nombre corto, límite H): excéntrica 75 °C; contraeje, socket liner, retorno y entrada 54 °C
+_T = lambda exc, ctr, soc, ret, ent: [(exc, "excéntrica", 75.0), (ctr, "contraeje", 54.0), (soc, "socket liner", 54.0),
+                                     (ret, "aceite retorno", 54.0), (ent, "aceite entrada", 54.0)]
+TEMPS_CHANCADOR = {
+    "S140CR002": _T("S140CR002:TT007", "S140CR002:TIT009", "S140CR002:TT008", "S140CR002:TIT011", "S140CR002:TIT012"),
+    "S140CR003": _T("S140CR003:TIT057", "S140CR003:TIT059", "S140CR003:TIT058", "S140CR003:TIT061", "S140CR003:TIT062"),
+    "S140CR004": _T("S140:TIT107", "S140:TIT109", "S140:TIT108", "S140CR004:TIT111", "S140CR004:TIT112"),
+    "S145CR006": _T("S145CR006:TIT157", "S145CR006:TIT159", "S145CR006:TIT158", "S145CR006:TIT161", "S145CR006:TIT162"),
+    "S145CR007": _T("S145CR007:TIT207", "S145CR007:TIT209", "S145CR007:TIT208", "S145CR007:TIT211", "S145CR007:TIT212"),
+    "S145CR008": _T("S145CR008:TIT257", "S145CR008:TIT259", "S145CR008:TIT258", "S145CR008:TIT261", "S145CR008:TIT262"),
+    "S145CR009": _T("S145CR009:TIT307", "S145CR009:TIT309", "S145CR009:TIT308", "S145CR009:TIT311", "S145CR009:TIT312"),
+    "S145CR010": _T("S145CR010:TIT357", "S145CR010:TIT359", "S145CR010:TIT358", "S145CR010:TIT361", "S145CR010:TIT362"),
+    "S145CR011": _T("S145CR011:TIT407", "S145CR011:TIT409", "S145CR011:TIT408", "S145CR011:TIT411", "S145CR011:TIT412"),
+}
+TEMP_ALZA = 3.0            # °C: alza (máximo del episodio − promedio de la hora previa) que se informa
+TEMP_MAX_VALIDA = 120.0    # °C: sobre esto es un peak de señal, no temperatura
+PESOMETRO_VAR = 10.0            # %: variación del tonelaje de la línea frente a la hora previa
+PRESION_VAR = 10.0              # %: variación de la presión de entrada (el mínimo se nombra si cae el doble)
+PRIMARIO_TAG = "S110CR001:II"   # corriente del chancador primario
+PRIMARIO_CARGA = 39.0           # %: primario con carga desde 39 % (igual que el contador de procesador.py)
+PRIMARIO_ALZA = 5.0             # puntos %: alza del promedio con carga frente a la hora previa
 PEAK_REARME = 95.0         # %: tras un peak, la corriente debe bajar de esto para contar otro
 PEAKS_VENTANA = 3600       # s: ventana del conteo
 PEAKS_MEDIANA = 85.0       # %: mediana mínima de la corriente en la ventana (operando con corriente alta)
@@ -555,12 +602,99 @@ def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optio
              + (f", sostenido por {fmt(dur / 3600)} h." if dur >= 600 else "."))
     a, b = ini - PEAKS_VENTANA - 600, max(fin, motor[-1][0])
     a = max(a, b - 6 * 3600)
-    return dict(texto=texto, tipo="peaks_100", equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
+    t_ep = ini - PEAKS_VENTANA          # inicio del episodio
+    pts = lambda tag: sorted((p for p in (por_tag.get((tag or "").upper()) or {}).get("puntos") or [] if p[1] is not None),
+                             key=lambda p: p[0])
+    prom = lambda xs: sum(xs) / len(xs) if xs else None
+    series_extra, contexto = [], {}
+    # Cruce dinámico: solo se nombran las señales que cambiaron en el episodio o en la hora previa
+    t_prev = t_ep - 3600
+    hallazgos = []
+    serie = lambda tag, nombre, p, d=1: series_extra.append(dict(tag=tag, nombre=nombre, eje="propia",
+                                                                  puntos=[[t, round(v, d)] for t, v in _en(p, a, b)]))
+    # Setting: cambio de al menos SETTING_CAMBIO_MM desde la hora previa
+    zi_tag = ZI_CHANCADOR.get(eq)
+    zi = pts(zi_tag)
+    if zi:
+        z_act = zi[-1][1]
+        contexto["setting"] = round(z_act, 2)
+        cambio = next(((t, v) for t, v in reversed(zi) if abs(v - z_act) >= SETTING_CAMBIO_MM), None)
+        if cambio:
+            t_c = next((t for t, v in zi if t > cambio[0] and abs(v - z_act) < SETTING_CAMBIO_MM), cambio[0])
+            contexto["setting_cambio"] = dict(t=_iso(t_c), desde=round(cambio[1], 2))
+            if t_c >= t_prev:
+                hallazgos.append(f"setting cambiado a las {_iso(t_c)[11:16]} de {fmt(cambio[1], 2)} a {fmt(z_act, 2)} [mm]"
+                                 + (" durante el episodio" if t_c >= t_ep else ""))
+                series_extra.append(dict(tag=zi_tag, nombre=f"Setting {zi_tag.split(':')[-1]} [mm]", eje="propia", puntos=_escalon(zi, a, b)))
+    # Pesómetro de la línea: variación del tonelaje frente a la hora previa
+    pes = PESOMETRO_LINEA.get(eq)
+    if pes:
+        wp = pts(pes[0])
+        en_ep, antes = prom([v for _, v in _en(wp, t_ep, fin)]), prom([v for _, v in _en(wp, t_prev, t_ep)])
+        if en_ep is not None and antes:
+            var = (en_ep / antes - 1) * 100
+            contexto["pesometro"] = dict(tag=pes[0], episodio=round(en_ep), antes=round(antes), variacion=round(var, 1))
+            if abs(var) >= PESOMETRO_VAR:
+                miles = lambda v: f"{v:,.0f}".replace(",", ".")
+                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) {'subió' if var > 0 else 'bajó'} {abs(var):.0f} %"
+                                 f" ({miles(antes)} → {miles(en_ep)} [t/h])")
+                serie(pes[0], f"Pesómetro {pes[1]} [t/h]", wp)
+    # Presión de entrada de aceite: variación del promedio o caída del mínimo frente a la hora previa
+    pit_tag = PIT_ENTRADA.get(eq)
+    pp = pts(pit_tag)
+    p_ep, p_antes = [v for _, v in _en(pp, t_ep, fin)], prom([v for _, v in _en(pp, t_prev, t_ep)])
+    if p_ep and p_antes:
+        p_prom, var = prom(p_ep), (prom(p_ep) / p_antes - 1) * 100
+        contexto["presion_entrada"] = dict(promedio=round(p_prom, 1), minimo=round(min(p_ep), 1), maximo=round(max(p_ep), 1),
+                                           antes=round(p_antes, 1), variacion=round(var, 1))
+        if abs(var) >= PRESION_VAR or min(p_ep) <= p_antes * (1 - 2 * PRESION_VAR / 100):
+            hallazgos.append(f"presión entrada aceite {'subió' if var > 0 else 'bajó'} de {fmt(p_antes)} a {fmt(p_prom)} [kPa]"
+                             f" (mín {fmt(min(p_ep))}, máx {fmt(max(p_ep))})")
+            serie(pit_tag, f"Presión entrada aceite {pit_tag.split(':')[-1]} [kPa]", pp)
+    # Temperaturas: máximo del episodio sobre la media de la hora previa + TEMP_ALZA, o sobre su alarma
+    alzas = []
+    for t_tag, nombre, lim in TEMPS_CHANCADOR.get(eq, []):
+        tp = [p for p in pts(t_tag) if p[1] < TEMP_MAX_VALIDA]
+        t_ep_v, t_antes = [v for _, v in _en(tp, t_ep, fin)], prom([v for _, v in _en(tp, t_prev, t_ep)])
+        if not t_ep_v or t_antes is None:
+            continue
+        t_max = max(t_ep_v)
+        if t_max - t_antes >= TEMP_ALZA or t_max >= lim:
+            alzas.append(dict(tag=t_tag, nombre=nombre, antes=round(t_antes, 1), maximo=round(t_max, 1), limite=lim))
+            hallazgos.append(f"alza de temperatura {nombre} {fmt(t_antes)} → {fmt(t_max)} [°C]"
+                             + (f" (sobre H {fmt(lim, 0)} °C)" if t_max >= lim else ""))
+            serie(t_tag, f"Temp. {nombre} [°C]", tp)
+    contexto["alzas_temperatura"] = alzas
+    # Chancador primario: un alza de su corriente indica cambio en el material procesado
+    # (dureza, granulometría) que también afecta a secundarios y terciarios
+    prim = [p for p in pts(PRIMARIO_TAG) if p[1] >= PRIMARIO_CARGA]
+    c_ep, c_antes = [v for _, v in _en(prim, t_ep, fin)], prom([v for _, v in _en(prim, t_prev, t_ep)])
+    if c_ep:
+        c_prom, n_p, arm = prom(c_ep), 0, True
+        for v in c_ep:
+            if v >= 100 and arm:
+                n_p, arm = n_p + 1, False
+            elif v < PEAK_REARME:
+                arm = True
+        alza = (c_antes is not None and c_prom - c_antes >= PRIMARIO_ALZA) or n_p > 0
+        contexto["primario"] = dict(tag=PRIMARIO_TAG, promedio=round(c_prom, 1), maximo=round(max(c_ep), 1), peaks=n_p,
+                                    antes=round(c_antes, 1) if c_antes is not None else None, alza=alza)
+        if alza:
+            hallazgos.append("alza de corriente en el chancador primario"
+                             + (f" ({fmt(c_antes)} → {fmt(c_prom)} [%] promedio con carga" if c_antes is not None else f" ({fmt(c_prom)} [%] promedio con carga")
+                             + (f", {n_p} peaks sobre 100 %" if n_p else "") + "), posible cambio en el material procesado")
+            serie(PRIMARIO_TAG, "Corriente chancador primario [%]", pts(PRIMARIO_TAG))
+    contexto["hallazgos"] = hallazgos
+    if hallazgos:
+        texto += " Señales asociadas: " + "; ".join(hallazgos) + "."
+    else:
+        texto += " Sin cambios en setting, pesómetro, presión de aceite, temperaturas ni chancador primario."
+    return dict(texto=texto, tipo="peaks_100", contexto=contexto, equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
                 valor=n_max, t=_iso(fin), t_seg=fin, limite_h=100.0, limite_nombre="100 %", marca="último peak",
                 umbral=umbral, mediana=round(med, 1), maximo=round(v_max, 1), inicio=_iso(ini - PEAKS_VENTANA),
                 duracion_h=round(dur / 3600, 2), g_desde=a, g_hasta=b,
                 series=[dict(tag=motor_tag, nombre="Corriente chancador [%]", eje="vib",
-                             puntos=[[t, round(v, 2)] for t, v in _en(motor, a, b)])])
+                             puntos=[[t, round(v, 2)] for t, v in _en(motor, a, b)])] + series_extra)
 
 
 # ===== Activación anormal de la UPH =====
