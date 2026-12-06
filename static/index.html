@@ -685,7 +685,7 @@ function camposBase(tag) {
       ['arranques','Arranques'], ['detenciones_con_carga','Detenciones con carga'], ['detenciones_vacio','Detenciones en vacío'], ['n','Cantidad de datos']];
     // Chancadores secundarios y terciarios: eventos sobre 100 % con carga (como el primario)
     if (cat === 'corriente' && /^S14[05]:?CR0\d+[:_]AI$/.test(t)) return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'],
-      ['sobre_100_con','Sobre 100 con carga'], ['sobre_100_sin','Sobre 100 sin carga (partida o vacío)'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
+      ['sobre_100_con','Sobre 100 con carga'], ['sobre_100_sin','Sobre 100 sin carga'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['rango','Rango (máx − mín)'], ['n','Cantidad de datos']];
     if (cat === 'temperaturas') return [['final','Final tramo'], ['promedio','Promedio'], ['maximo','Máximo']];
     if (cat === 'vibraciones') return [['promedio','Promedio'], ['maximo','Máximo']];
