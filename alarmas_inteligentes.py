@@ -570,6 +570,7 @@ UPH_UNIR_SEG = 180         # s: activaciones separadas por menos de esto son una
 UPH_AJUSTE_MM = 0.2        # mm: cambio de setting que indica ajuste
 UPH_PARTIDA_SEG = 600      # s: el chancador debe venir operando al menos esto
 UPH_CRIT = 3
+UPH_VACIO_SEG = 120      # s: alimentador detenido hasta esto antes o después de la activación = en vacío
 
 
 def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]:
@@ -622,9 +623,12 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
         dz = max([abs(v - z0) for _, v in _en(zi, a - 60, b + 120)] + [0.0]) if z0 is not None else 0.0
         if dz >= UPH_AJUSTE_MM:
             continue   # ajuste de setting
-        fe = max([(f(a) or 0) for _, _, f in feeders] + [0.0]) if feeders else None
-        if fe is not None and fe < FEEDER_ON:
-            continue   # en vacío
+        fe = max([(f(a - UPH_VACIO_SEG) or 0) for _, _, f in feeders] + [0.0]) if feeders else None
+        # Ajuste de setting en vacío: se detiene el alimentador y se activa la UPH (Gustavo, 06-12-2026).
+        # Se descarta si el alimentador estuvo detenido en algún momento cerca de la activación.
+        if feeders and any(v <= FEEDER_ON for _, fp, f in feeders
+                           for v in [f(a - UPH_VACIO_SEG) or 0] + [v for _, v in _en(fp, a - UPH_VACIO_SEG, b + UPH_VACIO_SEG)]):
+            continue   # en vacío / ajuste de setting
         anormales.append((a, b, vm, m, fe, z0))
     if not anormales:
         return []
