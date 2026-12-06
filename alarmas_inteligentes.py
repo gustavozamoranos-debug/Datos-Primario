@@ -399,8 +399,15 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         sostenido = 0
         for d in det:
             if d["max"] is not None and d["max"] >= VIB_H:
-                alto = [t for t, v in _en(sensores[d["tag"]], t_peak - 300, t_peak + 300) if v >= 0.5 * d["max"]]
-                sostenido = max(sostenido, alto[-1] - alto[0] if alto else 0)
+                # Tramo continuo sobre la mitad del máximo alrededor del peak (otro peak minutos después no cuenta)
+                w = _en(sensores[d["tag"]], t_peak - 300, t_peak + 300)
+                if w:
+                    i = j = max(range(len(w)), key=lambda k: w[k][1])
+                    while i > 0 and w[i - 1][1] >= 0.5 * d["max"]:
+                        i -= 1
+                    while j < len(w) - 1 and w[j + 1][1] >= 0.5 * d["max"]:
+                        j += 1
+                    sostenido = max(sostenido, w[j][0] - w[i][0])
         zr = [v for _, v in _en(sorted((por_tag.get(zi_tag) or {}).get("puntos") or [], key=lambda p: p[0]), t_peak - 1800, t_peak + 1800)] if zi_tag else []
         ajuste = uph_act and len(zr) > 1 and max(zr) - min(zr) >= AJUSTE_SETTING_MM
         motivo = None
