@@ -513,10 +513,10 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
 # ===== Corriente alta con peaks reiterados sobre 100 % (chancadores secundarios y terciarios) =====
 # Peak con carga: la corriente pasa 100 % viniendo de carga (no de partida ni vacío); se vuelve a contar
 # solo después de bajar de PEAK_REARME. Lo normal de cada chancador es distinto (CR006 tiene ~40 peaks al
-# día, CR008 ~11): el umbral es el percentil 98 del conteo en 60 min de octubre y noviembre de 2026
+# día, CR008 ~11): el umbral es el percentil 98 del conteo en 60 min de septiembre a noviembre de 2026 (mínimo 3)
 # (Gustavo, 06-12-2026: el 99,5 no alarmaba CR004 con 9-13 peaks por hora).
-PEAKS_UMBRAL = {"S140CR002": 3, "S140CR003": 10, "S140CR004": 10, "S145CR006": 15, "S145CR007": 12,
-                "S145CR008": 6, "S145CR009": 10, "S145CR010": 8, "S145CR011": 11}
+PEAKS_UMBRAL = {"S140CR002": 3, "S140CR003": 9, "S140CR004": 9, "S145CR006": 14, "S145CR007": 12,
+                "S145CR008": 6, "S145CR009": 9, "S145CR010": 8, "S145CR011": 12}
 CARGA_CHANCADOR = {"S140CR002": 43.0, "S140CR003": 43.0, "S140CR004": 44.0, "S145CR006": 34.0, "S145CR007": 34.0,
                    "S145CR008": 34.0, "S145CR009": 35.0, "S145CR010": 36.0, "S145CR011": 35.0}
 # Señales que se cruzan con los peaks: setting, pesómetro de la línea y presión de entrada de aceite
