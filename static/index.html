@@ -2370,6 +2370,7 @@ function renderSensorList() {
       <label>Mostrar alarmas de las últimas:
         <select onchange="setVentana(this.value)">
           <option value="1" ${ventanaHoras===1?'selected':''}>1 hora</option>
+          <option value="2" ${ventanaHoras===2?'selected':''}>2 horas</option>
           <option value="4" ${ventanaHoras===4?'selected':''}>4 horas</option>
           <option value="8" ${ventanaHoras===8?'selected':''}>8 horas</option>
           <option value="12" ${ventanaHoras===12?'selected':''}>12 horas</option>
@@ -3652,7 +3653,7 @@ function renderPanelAlarmas() {
   const fmtH = d => d ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
   const selector = `<label>Monitorear alarmas de las últimas:
         <select onchange="setVentana(this.value)">
-          ${[1, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
+          ${[1, 2, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
         </select></label>`;
   let html = `<div class="card"><h2>Panel general de alarmas</h2>${htmlBarraPanel('alarmas', selector, fmtH(alarmasGlobalEn))}
     <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización.
