@@ -3877,7 +3877,7 @@ function filaNivelHarnero(a) {
       <div>${graficoAnilloRebote(x)}</div>
     </details>`;
   const corr = x.corriente_max != null
-    ? `Corriente ${fmtValor(x.corriente_max)} A<div class="pa-sub">${x.corriente_alza != null ? (x.corriente_alza >= 0 ? '+' : '') + fmtValor(x.corriente_alza) + ' A' : ''}${x.detencion ? ' · detenido ' + horaCorta(x.detencion) : ''}</div>`
+    ? `Corriente ${fmtValor(x.corriente_max)} A<div class="pa-sub">${x.corriente_alza != null ? (x.corriente_alza >= 0 ? '+' : '') + fmtValor(x.corriente_alza) + ' A' : ''}${x.detencion ? ' · detenido ' + horaCorta(x.detencion) : ''}${x.chancador_detencion ? ' · chancador detenido ' + horaCorta(x.chancador_detencion) : ''}</div>`
     : '-';
   return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: combina varios sensores">${ICO_INTELIGENTE} Inteligente</td>
     <td style="text-align:left;font-weight:600;">${a.short}</td>

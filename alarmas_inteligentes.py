@@ -1084,9 +1084,10 @@ NIVEL_CRUCE_ANTES = 300    # s: las señales asociadas se miran desde 5 min ante
 NIVEL_CRUCE_DESPUES = 300  # s: ... hasta 5 min después
 NIVEL_VIB_VAR = 0.3        # variación relativa de la vibración que se informa (30 %)
 NIVEL_ALIM_VAR = 10.0      # puntos de %: cambio de velocidad del alimentador que se informa
-NIVEL_CR_ALZA = 5.0        # puntos de %: alza de la corriente del chancador que se informa
+NIVEL_CR_ALZA = 10.0        # puntos de %: alza de la corriente del chancador que se informa
 NIVEL_CORREA_VAR = 10.0    # %: variación de la corriente de la correa que se informa
 NIVEL_TOLVA_VAR = 10.0     # puntos de %: cambio del nivel de la tolva que se informa
+NIVEL_DESPUES_SEG = 1200   # s: detención del harnero o del chancador hasta 20 min después del episodio
 NIVEL_GRAF_SEG = 2700      # s: el gráfico muestra 45 min antes del episodio
 
 
@@ -1122,6 +1123,8 @@ def _episodios_nivel(lit: List[list], h: float, operando) -> List[dict]:
         if not operando(e["ini"], NIVEL_PREVIO_SEG):
             continue
         base = _mediana([v for _, v in _en(lit, e["ini"] - NIVEL_BASE_SEG, e["ini"] - 60)])
+        if base is None:   # sin datos previos (ej. tras reiniciar el servidor): el nivel después del episodio
+            base = _mediana([v for _, v in _en(lit, e["fin_real"] + 60, e["fin_real"] + NIVEL_BASE_SEG)])
         if base is None or e["max"] - base < NIVEL_ALZA_MIN:
             continue
         e["base"] = base
@@ -1160,7 +1163,7 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
     fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
     hh = lambda t: _iso(t)[11:16]
     nombre = _nombre_equipo(eq)
-    g_a, g_b = ini - NIVEL_GRAF_SEG, min(max(fin + 1800, ini + 3600), max(p[0] for p in lit + corr))
+    g_a, g_b = ini - NIVEL_GRAF_SEG, min(max(fin + NIVEL_DESPUES_SEG + 300, ini + 3600), max(p[0] for p in lit + corr))
     g_b = max(g_b, fin + 60)
     series = [dict(tag=cfg["lit"], nombre=f"Nivel mineral {cfg['lit'].split(':')[-1]} [%]", eje="vib",
                    puntos=[[t, round(v, 1)] for t, v in _en(lit, g_a, g_b)]),
@@ -1169,16 +1172,20 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
     hallazgos, contexto = [], {}
     # Corriente del harnero: alza frente a la mediana previa y detención posterior
     c_base = _mediana([v for _, v in _en(corr, a_ref, b_ref)])
+    if c_base is None:   # PI guarda la corriente solo al cambiar: el último valor antes del episodio
+        c_base = corr_f(ini - 60)
     c_ev = _en(corr, ini - 60, b_ev)
     c_max = max(c_ev, key=lambda p: p[1]) if c_ev else None
     alza_corr = (c_max[1] - c_base) if c_max and c_base is not None else None
-    parada = next((t for t, v in _en(corr, ini, fin + NIVEL_CRUCE_DESPUES) if v <= HARNERO_ON), None)
+    parada = next((t for t, v in _en(corr, ini, fin + NIVEL_DESPUES_SEG) if v <= HARNERO_ON), None)
     contexto["corriente"] = dict(tag=cfg["corr"], antes=round(c_base, 1) if c_base is not None else None,
                                  maximo=round(c_max[1], 1) if c_max else None, alza=round(alza_corr, 1) if alza_corr is not None else None,
                                  detencion=_iso(parada) if parada else None)
     if alza_corr is not None and alza_corr >= 2:
         txt_corr = (f"Corriente del harnero subió de {fmt(c_base, 0)} a {fmt(c_max[1], 0)} [A] (+{fmt(alza_corr, 0)} A"
                     f" a las {hh(c_max[0])}).")
+    elif c_base is not None and not c_ev:
+        txt_corr = f"Corriente del harnero sin registros durante el episodio (último valor {fmt(c_base, 0)} [A])."
     elif c_base is not None:
         txt_corr = f"Corriente del harnero sin alza ({fmt(c_base, 0)} [A] antes, máximo {fmt(c_max[1] if c_max else c_base, 0)} [A])."
     else:
@@ -1208,14 +1215,15 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
         fp = _pts_tag(por_tag, ft)
         fb = _mediana([v for _, v in _en(fp, a_ref, ini - NIVEL_CRUCE_ANTES)])
         f_antes = [v for _, v in _en(fp, ini - NIVEL_CRUCE_ANTES, ini)]
-        f_ev = [(t, v) for t, v in _en(fp, ini, b_ev)]
+        f_ev = [(t, v) for t, v in _en(fp, ini - 120, b_ev)]
         if fb is None or not (f_antes or f_ev):
             continue
         n_fe = _nombre_equipo(ft)
         txt = None
         if f_ev and min(v for _, v in f_ev) <= FEEDER_ON < fb:
             t_d = next(t for t, v in f_ev if v <= FEEDER_ON)
-            txt = f"alimentador {n_fe} detenido a las {hh(t_d)} (venía a {fmt(fb, 0)} [%])"
+            txt = f"alimentador {n_fe} detenido a las {hh(t_d)} (venía a {fmt(fb, 0)} [%]; posible enclavamiento por nivel alto)"
+            contexto["alimentador_detenido"] = _iso(t_d)
         elif f_antes and max(f_antes) - fb >= NIVEL_ALIM_VAR:
             txt = f"alimentador {n_fe} aceleró antes del alza de {fmt(fb, 0)} a {fmt(max(f_antes), 0)} [%]"
         elif f_ev and fb - min(v for _, v in f_ev) >= NIVEL_ALIM_VAR:
@@ -1223,21 +1231,45 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
         if txt:
             hallazgos.append(txt)
             series.append(dict(tag=ft, nombre=f"Velocidad {n_fe} [%]", eje="otro", puntos=[[t, round(v, 1)] for t, v in _en(fp, g_a, g_b)]))
-    # Chancador de la línea: alza de corriente o peaks sobre 100 %
+    # Chancador de la línea (recibe el sobretamaño del harnero): alza de corriente, quedó en vacío o se detuvo
+    # hasta NIVEL_DESPUES_SEG después (ej. 145-SN-009 el 09-12-2026: elemento extraño en el chute de descarga
+    # hacia el CR010, que se detuvo para retirarlo)
     cr = cfg.get("chancador")
     mt = (CHANCADORES_FILTRO.get(cr) or {}).get("motor")
+    cr_parada = cr_vacio = None
     if mt:
         mp = _pts_tag(por_tag, mt)
         mb = _mediana([v for _, v in _en(mp, a_ref, b_ref)])
         m_ev = _en(mp, a_ev, b_ev)
-        if mb is not None and m_ev:
-            m_max = max(v for _, v in m_ev)
-            contexto["chancador"] = dict(tag=mt, antes=round(mb, 1), maximo=round(m_max, 1))
+        n_cr = _nombre_equipo(cr)
+        if mb is not None and mb > MOTOR_ON:
+            m_desp = _en(mp, ini - 60, fin + NIVEL_DESPUES_SEG)
+            cr_parada = next((t for t, v in m_desp if v <= MOTOR_ON), None)
+            carga = CARGA_CHANCADOR.get(cr)
+            if carga and mb >= carga:
+                ini_v = None   # en vacío: 1 min seguido bajo la corriente con carga, antes de detenerse
+                for t, v in m_desp:
+                    if cr_parada is not None and t >= cr_parada:
+                        break
+                    if v < carga:
+                        ini_v = ini_v or t
+                        if t - ini_v >= 60:
+                            cr_vacio = ini_v
+                            break
+                    else:
+                        ini_v = None
+            m_max = max((v for _, v in m_ev), default=mb)
+            contexto["chancador"] = dict(tag=mt, antes=round(mb, 1), maximo=round(m_max, 1),
+                                         vacio=_iso(cr_vacio) if cr_vacio else None, detencion=_iso(cr_parada) if cr_parada else None)
             if m_max - mb >= NIVEL_CR_ALZA or (m_max >= 100 > mb):
-                hallazgos.append(f"corriente chancador {_nombre_equipo(cr)} subió de {fmt(mb, 0)} a {fmt(m_max, 0)} [%]")
-                series.append(dict(tag=mt, nombre=f"Corriente {_nombre_equipo(cr)} [%]", eje="otro", puntos=[[t, round(v, 1)] for t, v in _en(mp, g_a, g_b)]))
-            elif max(v for _, v in m_ev) <= MOTOR_ON < mb:
-                hallazgos.append(f"chancador {_nombre_equipo(cr)} detenido")
+                hallazgos.append(f"corriente chancador {n_cr} subió de {fmt(mb, 0)} a {fmt(m_max, 0)} [%]")
+            if cr_vacio:
+                hallazgos.append(f"chancador {n_cr} quedó en vacío a las {hh(cr_vacio)} (corriente de {fmt(mb, 0)} a bajo {fmt(carga, 0)} [%])")
+            if cr_parada:
+                hallazgos.append(f"chancador {n_cr} detenido a las {hh(cr_parada)}"
+                                 + (f" ({fmt((cr_parada - e['t_max']) / 60, 0)} min después del máximo de nivel)" if cr_parada > e["t_max"] else ""))
+            if m_max - mb >= NIVEL_CR_ALZA or cr_vacio or cr_parada:
+                series.append(dict(tag=mt, nombre=f"Corriente {n_cr} [%]", eje="otro", puntos=[[t, round(v, 1)] for t, v in _en(mp, g_a, g_b)]))
     # Pesómetro de la línea: variación del tonelaje
     pes = PESOMETRO_LINEA.get(cr)
     if pes:
@@ -1251,7 +1283,8 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
             if (w_max / wb - 1) * 100 >= PESOMETRO_VAR:
                 hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) subió de {miles(wb)} a {miles(w_max)} [t/h]")
             elif (1 - w_min / wb) * 100 >= 3 * PESOMETRO_VAR:
-                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) bajó de {miles(wb)} a {miles(w_min)} [t/h]")
+                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) bajó de {miles(wb)} a {miles(max(w_min, 0))} [t/h]"
+                                 + (" (línea detenida)" if w_min <= 100 else ""))
             if any(pes[1] in x for x in hallazgos):
                 series.append(dict(tag=pes[0], nombre=f"Pesómetro {pes[1]} [t/h]", eje="propia", puntos=[[t, round(v)] for t, v in _en(wp, g_a, g_b)]))
     # Correa de distribución de la línea: variación de la corriente
@@ -1286,6 +1319,8 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
         motivos.append("sostenido")
     if parada:
         motivos.append("detención")
+    if cr_parada:
+        motivos.append("chancador detenido")
     if n >= NIVEL_CRIT_EVENTOS:
         motivos.append("repetido")
     nivel = "crit" if motivos else "warn"
@@ -1295,13 +1330,21 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
              + txt_corr + _texto_cruce(hallazgos, " Sin cambios en vibraciones, alimentador, chancador, pesómetro ni tolva."))
     if n >= 2:
         texto += f" {n} episodios en las últimas {fmt((lit[-1][0] - lit[0][0]) / 3600, 0)} h ({', '.join(hh(x['ini']) for x in eps[-8:])})."
-    texto += (" Posible sobrecarga o embancamiento del harnero: revisar alimentación, mallas y descarga."
-              if nivel == "crit" else " Revisar alimentación del harnero.")
+    if cr and (cr_parada or cr_vacio):
+        diag = (f" Posible elemento extraño o atollo en el chute de descarga del harnero hacia el {_nombre_equipo(cr)}:"
+                f" revisar el chute antes de volver a alimentar.")
+    elif nivel == "crit":
+        diag = " Posible sobrecarga o embancamiento del harnero: revisar alimentación, mallas y chute de descarga."
+    else:
+        diag = " Revisar alimentación y chute de descarga del harnero."
+    contexto["diagnostico"] = diag.strip()
+    texto += diag
     return dict(texto=texto, tipo="nivel_harnero", titulo="Alza de nivel de mineral", contexto=contexto, equipo=eq, nombre=nombre,
                 tag=cfg["lit"], nivel=nivel, motivos=motivos, valor=round(e["max"], 1), unidad="%", t=_iso(e["t_max"]), t_seg=e["t_max"],
                 inicio=_iso(ini), duracion_s=round(e["dur"]), nivel_previo=round(base, 1), n_eventos=n, eventos=[_iso(x["ini"]) for x in eps],
                 corriente_antes=contexto["corriente"]["antes"], corriente_max=contexto["corriente"]["maximo"],
                 corriente_alza=contexto["corriente"]["alza"], detencion=contexto["corriente"]["detencion"],
+                chancador_detencion=_iso(cr_parada) if cr_parada else None, diagnostico=contexto["diagnostico"],
                 limite_h=h, limite_nombre=f"H nivel {fmt(h, 0)} %", marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
 
 
@@ -1356,10 +1399,9 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
         otros = [b for b in niveles if b is not a and abs(b["t_seg"] - a["t_seg"]) <= OTRO_CR_SEG]
         if otros:
             a["simultaneos"] = [dict(equipo=b["nombre"], t=b["t"]) for b in otros]
-            a["texto"] = a["texto"].replace(" Posible sobrecarga", " Alza de nivel también en " + ", ".join(
-                f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + ". Posible sobrecarga", 1).replace(
-                " Revisar alimentación del harnero.", " Alza de nivel también en " + ", ".join(
-                f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + ". Revisar alimentación del harnero.", 1)
+            diag = " " + a["contexto"].get("diagnostico", "")
+            a["texto"] = a["texto"][: len(a["texto"]) - len(diag)] + " Alza de nivel también en " + ", ".join(
+                f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + "." + diag
     out.extend(niveles)
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
