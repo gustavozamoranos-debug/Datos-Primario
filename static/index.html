@@ -546,7 +546,9 @@ function textoAlarma(s) {
   const valor = a.valor != null
     ? `${fmt(a.valor)}${uni}`
     : '';
-  const limite = s.desdeSenal ? 'Enviada desde señal' : a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}` : (a.nivel || '');
+  // Enviadas desde señal sin límite superado: los límites del sensor, igual que en las demás filas
+  const limite = a.limite != null ? `${a.nivel} ${fmt(a.limite)}${uni}`
+    : s.desdeSenal ? limitesSensor(s, m && m[2]).replace(/<br>/g, ' / ') : (a.nivel || '');
   const hora = a.horaEvento || (a.hora != null ? `${String(a.hora).padStart(2, '0')}:00` : '');
   return { desc: desc || s.short, valor, limite, hora, uni };
 }
@@ -3456,6 +3458,21 @@ function infoSensorGlobal(tag) {
 function fechaLocalStr(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+// Peor valor de la ventana de un sensor sin límite superado (enviado desde señal): el máximo, o el
+// mínimo si el sensor solo tiene límites bajos, con su hora; así la fila trae la misma información
+function peorValorVentana(tag, rows) {
+  const u = UMBRALES[tag] || {};
+  const bajo = (u.alarma_baja != null || u.alarma_bajo_bajo != null) && u.alarma_alta == null && u.alarma_alta_alta == null;
+  const campo = bajo ? 'minimo' : 'maximo';
+  const filas = rows.filter(r => r[campo] != null);
+  if (!filas.length) return {};
+  const fila = filas.reduce((x, y) => (bajo ? y[campo] < x[campo] : y[campo] > x[campo]) ? y : x);
+  const ts = fila[campo + '_ts'];
+  return { valor: fila[campo], horaEvento: ts ? String(ts).replace('T', ' ').slice(11, 16) : `${String(fila.hora).padStart(2, '0')}:00` };
+}
+// Último valor de cada sensor del resumen horario (para las señales enviadas desde alarmas que el
+// detector de señal no trae con valor actual)
+let ultimoAlarmas = {};
 async function cargarAlarmasGlobal() {
   try {
     const desde = new Date(Date.now() - (ventanaHoras - 1) * 3600e3);
@@ -3467,6 +3484,12 @@ async function cargarAlarmasGlobal() {
     agregarDiferenciales(filas);
     const porTag = {};
     filas.forEach(r => { (porTag[r.tag.toUpperCase()] = porTag[r.tag.toUpperCase()] || []).push(r); });
+    ultimoAlarmas = {};
+    Object.entries(porTag).forEach(([T, rows]) => {
+      const u = [...rows].sort((x, y) => (x.fecha + String(x.hora).padStart(2, '0')).localeCompare(y.fecha + String(y.hora).padStart(2, '0'))).pop();
+      const v = u ? (u.final != null ? u.final : u.promedio) : null;
+      if (v != null) ultimoAlarmas[T] = { v, actualizado: u.fecha_proceso ? fechaUTC(u.fecha_proceso) : null };
+    });
     const out = [];
     Object.keys(UMBRALES).forEach(tag => {
       const rows = porTag[tag.toUpperCase()];
@@ -3515,7 +3538,7 @@ async function cargarAlarmasGlobal() {
       const q = calidadDe(tag);
       const marcado = fechaUTC(f.creado_en);
       out.push({ tag, tagFb: f.tag, desdeSenal: true, st: 'warn',
-        alarma: { nivel: 'Usuario', horaEvento: marcado ? horaActualizado(marcado) : '' },
+        alarma: { nivel: 'Usuario', ...peorValorVentana(tag, rows), ...(rows.length ? {} : { horaEvento: marcado ? horaActualizado(marcado) : '' }) },
         actualizado: ult && ult.fecha_proceso ? fechaUTC(ult.fecha_proceso) : null,
         actual: ult ? (ult.final != null ? ult.final : ult.promedio) : (q && q.ultimo ? q.ultimo.v : null),
         short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
@@ -3533,6 +3556,7 @@ async function cargarAlarmasGlobal() {
     b.classList.toggle('con-alarmas', alarmasGlobal.some(a => a.st === 'crit'));
   }
   if (viewMode === 'alarmas') renderPanelAlarmas();
+  else if (viewMode === 'senal') renderPanelSenal();   // valor actual de las enviadas desde alarmas
 }
 
 let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado (por panel)
@@ -4535,8 +4559,9 @@ function senalGlobal(soloDatos = false) {
     if (!eqId) return;
     const eq = EQUIPOS.find(e => e.id === eqId);
     const info = infoSensorGlobal(tag);
-    const actualizado = fechaUTC(q.subido_en);
-    out.push({ tag, tagOrig: q.tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+    const ua = !q.ultimo ? ultimoAlarmas[tag.toUpperCase()] : null;
+    const actualizado = (ua && ua.actualizado) || fechaUTC(q.subido_en);
+    out.push({ tag, tagOrig: q.tag, st, problemas: enVentana, actualizado, ultimo: q.ultimo || (ua ? { v: ua.v, t: null } : null), short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
   });
   return out;
 }
@@ -4575,7 +4600,7 @@ function renderPanelSenal() {
       <td${rs} style="text-align:left;font-weight:600;">${a.short}</td>
       <td${rs} style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;"><div class="calidad-prob ${probs[0].activo ? '' : 'hist'}">${probs[0].activo ? '•' : '◦'} ${textoProblema(probs[0])}</div></td>
-      <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
+      <td${rs}>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo && a.ultimo.t ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
       <td${rs} style="text-align:left;white-space:nowrap;" title="${escHtml(tituloLimites(probs))}">${limitesSensor(a, m && m[2])}</td>
       <td class="fb-celda">${botonesFeedback(a, probs[0])}</td>` + probs.slice(1).map(p => `</tr>${tr}${celdaProb(p)}`).join('');
   }, !!calidadGenerado);
@@ -4607,7 +4632,7 @@ function htmlProblemasDatos() {
     return `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tag)}">
       <td style="text-align:left;font-weight:600;">${a.short}</td><td style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;">${a.problemas.map(p => textoProblema(p)).join('<br>')}</td>
-      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
+      <td>${a.ultimo ? fmtValor(a.ultimo.v) + (m && m[2] ? ' ' + m[2] : '') : '-'}<div class="pa-sub">${a.ultimo && a.ultimo.t ? horaCorta(a.ultimo.t) : horaActualizado(a.actualizado)}</div></td>
       <td style="text-align:left;white-space:nowrap;" title="${escHtml(tituloLimites(a.problemas))}">${limitesSensor(a, m && m[2])}</td></tr>`;
   }).join('');
   return `<div class="card"><details><summary><b>Problemas de datos (${l.length})</b> · datos que no llegan o se cortaron en PI; no son fallas de la planta</summary>
@@ -4661,7 +4686,7 @@ function botonesFeedbackAlarma(a) {
   const det = escHtml(jsStr(`${t.desc}: ${t.valor} (${t.limite}) ${t.hora}`));
   const nivel = escHtml(jsStr((a.alarma && a.alarma.nivel) || ''));
   const no = `<button type="button" class="fb-falso" title="No real: oculta esta alarma de este sensor por ${FB_ALARMA_HORAS} h" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${nivel}', '${det}', this)">👎</button>`;
-  const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', 'warn', '${det}', this)">${ICO_SENAL}</button>`;
+  const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', '${a.st === 'crit' ? 'crit' : 'warn'}', '${det}', this)">${ICO_SENAL}</button>`;
   if (f && f.veredicto === 'real') return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmada como alarma real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
   return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}</span>`;
 }

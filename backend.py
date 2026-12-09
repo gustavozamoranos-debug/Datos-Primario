@@ -739,7 +739,7 @@ def _aplicar_feedback(data: dict) -> dict:
         tag = (s.get("tag") or "").upper()
         if tag in manuales:
             f = manuales[tag]
-            s = dict(s, problemas=[{"regla": "manual", "nivel": "warn", "activo": True, "confirmado": True,
+            s = dict(s, problemas=[{"regla": "manual", "nivel": "crit" if f.get("nivel") == "crit" else "warn", "activo": True, "confirmado": True,
                                     "detalle": f.get("detalle") or "marcado por el usuario",
                                     "desde": None, "hasta": None}] + list(s.get("problemas") or []))
         probs, descartados = [], []
