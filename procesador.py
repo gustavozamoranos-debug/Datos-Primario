@@ -280,6 +280,35 @@ def es_sobre_sin_carga(idx, pts, umbral=100):
             return True
     return False
 
+# Peaks >= 100 % del chancador primario (estándar DGM-RG-423, criterio ya aprobado): un peak se cuenta
+# solo si ocurre al menos PEAK_SEPARACION_SEG después del peak anterior; los que llegan antes son parte
+# de la misma ráfaga y se juntan con él (cuenta una vez, con el máximo de la ráfaga). Una racha de
+# puntos seguidos >= 100 % es un solo peak; la separación se mide desde el último punto >= 100 %.
+PEAK_SEPARACION_SEG = 60
+
+
+def peaks_primario(pts: list, separacion: float = PEAK_SEPARACION_SEG) -> list:
+    """pts: puntos ordenados del archivo completo (no por hora, para no cortar ráfagas en el cambio de
+    hora). Devuelve un dict por peak contado: i (índice del primer punto), t, v (máximo), t_max, n (peaks juntados)."""
+    eventos, ult_sobre, en_racha = [], None, False
+    for i, p in enumerate(pts):
+        v = p.get("value")
+        if v is None or p.get("is_bad") or v < 100:
+            en_racha = False
+            continue
+        t = p["time"]
+        if not en_racha:
+            if ult_sobre is None or (t - ult_sobre).total_seconds() >= separacion:
+                eventos.append({"i": i, "t": t, "v": v, "t_max": t, "n": 1})
+            else:
+                eventos[-1]["n"] += 1   # ráfaga: menos de 60 s desde el peak anterior
+        en_racha = True
+        ult_sobre = t
+        if v > eventos[-1]["v"]:
+            eventos[-1]["v"], eventos[-1]["t_max"] = v, t
+    return eventos
+
+
 def clasificar_punto(value: Optional[float], is_bad: bool, prev_values: list = None) -> str:
     """Replica la lógica de BL del Excel"""
     if is_bad or value is None or value == 0:
@@ -496,6 +525,12 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
     for key in tiempos:
         by_date_hour.setdefault(key, [])
 
+    # Primario: peaks >= 100 % con la regla de los 60 s, sobre todo el archivo y repartidos en la hora en que parten
+    peaks_hora = defaultdict(list)
+    if is_corriente:
+        for e in peaks_primario(points):
+            peaks_hora[(e["t"].date().isoformat(), e["t"].hour)].append(e)
+
     estado_motor = _estado_motor_fn(motor, umbrales, umbral_det)
     for (fecha, h), pts in sorted(by_date_hour.items()):
         
@@ -576,30 +611,17 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
             if vals_sin:
                 hora_data["promedio_sin_carga"] = round(sum(vals_sin) / len(vals_sin), 2)
             
+            # Un registro por peak contado (regla de 60 s); el nivel (100/150/180) es el máximo de la ráfaga
+            # y la carga se mira en los 5 puntos previos al inicio del peak.
             peaks = []
-            for i, p in enumerate(pts):
-                v = p.get("value")
-                if v is None:
-                    continue
-                if v >= 100:
-                    # Lista de peaks con hora exacta, para el resumen del turno
-                    peaks.append({"ts": p["time"].strftime("%Y-%m-%dT%H:%M:%S"), "v": round(v, 2),
-                                  "carga": "sin" if es_sobre_sin_carga(i, pts, 100 if v < 150 else (150 if v < 180 else 180)) else "con"})
-                if 100 <= v <= 149:
-                    if es_sobre_sin_carga(i, pts, 100):
-                        hora_data["sobre_100_sin"] += 1
-                    else:
-                        hora_data["sobre_100_con"] += 1
-                elif 150 <= v <= 179:
-                    if es_sobre_sin_carga(i, pts, 150):
-                        hora_data["sobre_150_sin"] += 1
-                    else:
-                        hora_data["sobre_150_con"] += 1
-                elif v >= 180:
-                    if es_sobre_sin_carga(i, pts, 180):
-                        hora_data["sobre_180_sin"] += 1
-                    else:
-                        hora_data["sobre_180_con"] += 1
+            for e in peaks_hora.get((fecha, h), []):
+                v = e["v"]
+                nivel = 100 if v < 150 else (150 if v < 180 else 180)
+                sin = es_sobre_sin_carga(e["i"], points, 100)
+                peaks.append({"ts": e["t_max"].strftime("%Y-%m-%dT%H:%M:%S"), "v": round(v, 2),
+                              "carga": "sin" if sin else "con", "n": e["n"],
+                              "inicio": e["t"].strftime("%Y-%m-%dT%H:%M:%S")})
+                hora_data[f"sobre_{nivel}_{'sin' if sin else 'con'}"] += 1
 
         if is_corriente and len(pts) >= 2:
             hora_data["peaks"] = peaks

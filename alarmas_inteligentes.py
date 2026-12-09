@@ -822,6 +822,74 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
                  activaciones=[_iso(x[0]) for x in anormales], g_desde=g_a, g_hasta=g_b, series=series)]
 
 
+# ===== Corriente del carro (tripper) de la CV023 =====
+# La corriente en PI (S147CV023:C1) es la suma de los 4 motorreductores del carro. Con el carro en
+# movimiento (tramos de ~70 s) opera entre 21 y 23 A, independiente del tonelaje. PI la toma cada 5 s.
+# - Baja: si cae un motorreductor (por sobrecarga, ej. rieles sucios) la corriente baja a 16-17 A
+#   (Gustavo, 08-12-2026, 17:00). Alarma si en movimiento queda bajo CARRO_BAJA_A por CARRO_BAJA_SEG o más.
+# - Alta: al partir cada movimiento hay un peak de hasta ~32 A que dura una lectura (5 s) y es normal.
+#   Alarma solo si se mantiene sobre CARRO_ALTA_A por CARRO_ALTA_SEG o más (2 lecturas seguidas).
+# Cada condición es advertencia; crítica si se repite en CARRO_CRIT movimientos en los datos en memoria (12 h).
+CARROS = {"S147CV023": "S147CV023:C1"}
+CARRO_ON = 5.0          # A: sobre esto el carro está en movimiento
+CARRO_BAJA_A = 18.0     # A: bajo esto en movimiento = cayó un motorreductor (normal 21-23 A)
+CARRO_BAJA_SEG = 20     # s: tiempo bajo CARRO_BAJA_A para alarmar (4 lecturas; evita la partida/detención)
+CARRO_ALTA_A = 25.0     # A: sobre esto sostenido = sobrecarga
+CARRO_ALTA_SEG = 10     # s: tiempo sobre CARRO_ALTA_A para alarmar (el peak de partida dura 5 s)
+CARRO_CRIT = 3          # movimientos con la condición para pasar a crítica
+
+
+def evaluar_carro(eq: str, tag: str, por_tag: Dict[str, dict]) -> List[dict]:
+    pts = sorted((p for p in (por_tag.get(tag.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
+    if len(pts) < 2:
+        return []
+    t_fin = pts[-1][0]
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    nombre = f"{eq[1:4]}-CV-{eq[-3:]}"
+    out = []
+    reglas = (
+        ("carro_baja", lambda v: CARRO_ON < v < CARRO_BAJA_A, CARRO_BAJA_SEG, min, CARRO_BAJA_A,
+         f"L {fmt(CARRO_BAJA_A, 0)} A por {CARRO_BAJA_SEG} s", "Corriente baja del carro",
+         lambda n, ext, dur: (f"{nombre}: Corriente del carro baja ({fmt(ext)} [A], lo normal es 21-23 A) con el carro en movimiento "
+                              f"durante {fmt(dur, 0)} s. Posible motorreductor del carro caído por sobrecarga: revisar en terreno "
+                              f"(motorreductores y limpieza de rieles).")),
+        ("carro_alta", lambda v: v > CARRO_ALTA_A, CARRO_ALTA_SEG, max, CARRO_ALTA_A,
+         f"H {fmt(CARRO_ALTA_A, 0)} A por {CARRO_ALTA_SEG} s", "Corriente alta sostenida del carro",
+         lambda n, ext, dur: (f"{nombre}: Corriente del carro alta y sostenida ({fmt(ext)} [A] máximo, sobre {fmt(CARRO_ALTA_A, 0)} A "
+                              f"durante {fmt(dur, 0)} s; lo normal es 21-23 A con un peak breve al partir). Posible sobrecarga del "
+                              f"carro: revisar rieles y motorreductores.")),
+    )
+    for tipo, cond, seg_min, extremo, lim, lim_nombre, titulo, texto_fn in reglas:
+        tramos, ini, vals = [], None, []
+        for t, v in pts:
+            if cond(v):
+                if ini is None:
+                    ini, vals = t, []
+                vals.append(v)
+            elif ini is not None:
+                tramos.append((ini, t, extremo(vals)))
+                ini = None
+        if ini is not None:
+            tramos.append((ini, t_fin, extremo(vals)))
+        malos = [x for x in tramos if x[1] - x[0] >= seg_min]
+        if not malos:
+            continue
+        a, b, ext = malos[-1]
+        n = len(malos)
+        texto = texto_fn(n, ext, b - a) + f" Última vez a las {_iso(a)[11:16]}."
+        if n >= 2:
+            lista = ", ".join(_iso(x[0])[11:16] for x in malos[-8:])
+            texto += f" {n} movimientos con esta condición en las últimas {fmt((t_fin - pts[0][0]) / 3600, 0)} h ({'…, ' if n > 8 else ''}{lista})."
+        g_a, g_b = max(malos[0][0] - 600, a - 3 * 3600), min(t_fin, b + GRAF_SEG)
+        out.append(dict(texto=texto, tipo=tipo, titulo=titulo, contexto={}, equipo=eq, tag=tag, nivel="crit" if n >= CARRO_CRIT else "warn",
+                        valor=round(ext, 1), unidad="A", t=_iso(a), t_seg=a, duracion_s=round(b - a), n_eventos=n,
+                        limite_h=lim, limite_nombre=lim_nombre, marca="última vez", eventos=[_iso(x[0]) for x in malos],
+                        g_desde=g_a, g_hasta=g_b,
+                        series=[dict(tag=tag, nombre="Corriente carro CV023 [A]", eje="vib",
+                                     puntos=[[t, round(v, 2)] for t, v in _en(pts, g_a, g_b)])]))
+    return out
+
+
 def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
@@ -848,6 +916,11 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
             out.extend(evaluar_uph(eq, motor_tag, por_tag))
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma corriente/UPH {eq}: {type(e).__name__}: {e}")
+    for eq, tag in CARROS.items():
+        try:
+            out.extend(evaluar_carro(eq, tag, por_tag))
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma carro {eq}: {type(e).__name__}: {e}")
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
         previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
