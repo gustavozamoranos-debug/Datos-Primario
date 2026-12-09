@@ -890,6 +890,143 @@ def evaluar_carro(eq: str, tag: str, por_tag: Dict[str, dict]) -> List[dict]:
     return out
 
 
+# ===== Diferencial de corriente entre motores de correas multimotor =====
+# Los motores de una misma correa deben repartirse la carga. Como lo reportan los operadores: promedio de
+# corriente de cada motor y diferencial entre cada par de motores (valor absoluto, nombrado con el mayor
+# primero para que sea positivo: M3-M1), junto al tonelaje promedio del periodo. Alarma si algún
+# diferencial supera DIF_MOTORES_H puntos de % (Gustavo, 09-12-2026).
+# Pesómetros: 120CV001 su propio WIT014; 145CV012 el del apilador (C150APIL:WIT, sigue a la CV012 con
+# r = 0,90 por hora); las correas 220 el de la CV005 (S220CV001:WIT_RET dejó de llegar el 01-12-2026).
+CORREAS_DIF = {
+    "120CV001": dict(motores=["S120CV001:II", "S120CV001002:II", "S120CV001003:II"], pesometro="S120CV001:WIT014"),
+    "145CV012": dict(motores=["S145CV01201:II", "S145CV01202:II", "S145CV01203:II"], pesometro="C150APIL:WIT"),
+    "220CV001": dict(motores=["S220CV001_M1:II", "S220CV001_M2:II"], pesometro="S220CV005:WIT"),
+    "220CV002": dict(motores=["S220CV002_M1:II", "S220CV002_M2:II"], pesometro="S220CV005:WIT"),
+    "220CV007": dict(motores=["S220CV007_M1:II", "S220CV007_M2:II"], pesometro="S220CV005:WIT"),
+    "220CV008": dict(motores=["S220CV008_M1:II", "S220CV008_M2:II"], pesometro="S220CV005:WIT"),
+}
+DIF_MOTORES_H = 10.0        # puntos de %: diferencial promedio sobre esto = advertencia
+DIF_MOTORES_CRIT = 20.0     # puntos de %: sobre esto = crítica
+DIF_VENTANA_SEG = 3600      # s: periodo del promedio (última hora con datos)
+DIF_OPERANDO_MIN = 30       # min: mínimo de minutos con la correa operando en el periodo
+DIF_ON = 10.0               # %: todos los motores sobre esto = correa operando con carga
+DIF_MAX_VALIDO = 200.0      # %: sobre esto es un peak de señal (las 220 tienen lecturas de 400-800 %)
+DIF_VIGENCIA_SEG = 600      # s: un valor de PI se usa hasta 10 min después (se guarda solo al cambiar)
+DIF_GRAF_SEG = 6 * 3600     # s: horas que muestra el gráfico
+
+
+def _por_minuto(puntos: List[list], a: float, b: float, max_valido: float = None) -> Dict[int, float]:
+    """Valor de cada minuto en [a, b): promedio de las lecturas del minuto o, sin lecturas, el último
+    valor (hasta DIF_VIGENCIA_SEG de antigüedad). Las lecturas sobre max_valido se descartan."""
+    pts = [(t, v) for t, v in (puntos or []) if v is not None and (max_valido is None or v <= max_valido)]
+    pts.sort()
+    out, i, ult = {}, bisect_left(pts, (a - DIF_VIGENCIA_SEG,)), None
+    for m in range(int(a // 60), int(b // 60)):
+        t0, t1, vs = m * 60, m * 60 + 60, []
+        while i < len(pts) and pts[i][0] < t1:
+            if pts[i][0] >= t0:
+                vs.append(pts[i][1])
+            ult = pts[i]
+            i += 1
+        if vs:
+            out[m] = sum(vs) / len(vs)
+        elif ult is not None and t0 - ult[0] <= DIF_VIGENCIA_SEG:
+            out[m] = ult[1]
+    return out
+
+
+def _dif_periodo(motores: Dict[str, Dict[int, float]], minutos: List[int]):
+    """Promedios por motor en los minutos con todos los motores operando, y diferenciales por par."""
+    ok = [m for m in minutos if all(m in s and s[m] > DIF_ON for s in motores.values())]
+    if len(ok) < DIF_OPERANDO_MIN:
+        return None, None, ok
+    prom = {n: sum(s[m] for m in ok) / len(ok) for n, s in motores.items()}
+    nombres = list(prom)
+    difs = []
+    for i in range(len(nombres)):
+        for j in range(i + 1, len(nombres)):
+            a, b = nombres[i], nombres[j]
+            if prom[a] < prom[b]:
+                a, b = b, a
+            difs.append(dict(par=f"{a}-{b}", valor=prom[a] - prom[b]))
+    return prom, difs, ok
+
+
+def evaluar_diferencial(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dict]:
+    pts = {f"M{i}": (por_tag.get(tag.upper()) or {}).get("puntos") or [] for i, tag in enumerate(cfg["motores"], 1)}
+    if any(not p for p in pts.values()):
+        return None
+    # Fin del periodo: el último instante con datos de todos los motores
+    t_fin = min(max(t for t, v in p if v is not None) for p in pts.values() if any(v is not None for _, v in p))
+    a = t_fin - DIF_VENTANA_SEG
+    por_min = {n: _por_minuto(p, a - 2 * DIF_VENTANA_SEG, t_fin, DIF_MAX_VALIDO) for n, p in pts.items()}
+    minutos = list(range(int(a // 60), int(t_fin // 60)))
+    prom, difs, ok = _dif_periodo(por_min, minutos)
+    if not prom:
+        return None
+    peor = max(difs, key=lambda d: d["valor"])
+    if peor["valor"] <= DIF_MOTORES_H:
+        return None
+    nivel = "crit" if peor["valor"] > DIF_MOTORES_CRIT else "warn"
+    # Las dos horas previas, para ver si el diferencial es sostenido
+    previas = []
+    for k in (1, 2):
+        _, dp, _ = _dif_periodo(por_min, [m - 60 * k for m in minutos])
+        if dp:
+            previas.append(next((d for d in dp if set(d["par"].split("-")) == set(peor["par"].split("-"))), None))
+    # Tonelaje promedio en los mismos minutos y corriente máxima de cada motor en el periodo
+    pes = cfg.get("pesometro")
+    wp = _por_minuto((por_tag.get((pes or "").upper()) or {}).get("puntos") or [], a, t_fin) if pes else {}
+    w_ok = [wp[m] for m in ok if m in wp]
+    ton = sum(w_ok) / len(w_ok) if w_ok else None
+    maximos = {n: max((v for t, v in p if a <= t <= t_fin and v is not None and v <= DIF_MAX_VALIDO), default=None)
+               for n, p in pts.items()}
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    miles = lambda v: f"{v:,.0f}".replace(",", ".")
+    nombre = f"{eq[:3]}-CV-{eq[-3:]}"
+    texto = (f"{eq}: Diferencial de corriente entre motores sobre {fmt(DIF_MOTORES_H, 0)} %"
+             + (f", con un tonelaje promedio de {miles(ton)} [t/h]" if ton is not None else "")
+             + f" (promedio {_iso(a)[11:16]}–{_iso(t_fin)[11:16]}, {len(ok)} min operando). "
+             + "Corrientes promedio: " + ", ".join(f"{n} {fmt(v)} [%]" for n, v in prom.items()) + ". "
+             + "Diferenciales: " + ", ".join(f"{d['par']} {fmt(d['valor'])} [%]" for d in sorted(difs, key=lambda d: -d["valor"])) + ".")
+    alto = peor["par"].split("-")[0]
+    if maximos.get(alto) is not None and maximos[alto] >= 100:
+        texto += f" Motor {alto} presenta alza de corriente con máximo de {fmt(maximos[alto], 0)} [%]."
+    if previas:
+        sost = all(p and p["valor"] > DIF_MOTORES_H for p in previas)
+        if previas[0]:
+            texto += (f" Hora previa: {previas[0]['par']} {fmt(previas[0]['valor'])} [%]"
+                      + (" (diferencial sostenido en las últimas 3 h)." if sost and len(previas) == 2 else "."))
+    # Gráfico: promedios de 5 min de cada motor, el diferencial mayor y el tonelaje (escala propia)
+    g_a = t_fin - DIF_GRAF_SEG
+    def cinco(p, mv=DIF_MAX_VALIDO):
+        cajas: Dict[int, list] = {}
+        for t, v in p:
+            if v is not None and g_a <= t <= t_fin and (mv is None or v <= mv):
+                cajas.setdefault(int(t // 300), []).append(v)
+        return {k: sum(c) / len(c) for k, c in cajas.items()}
+    c5 = {n: cinco(p) for n, p in pts.items()}
+    series = [dict(tag=tag, nombre=f"Corriente {n} [%]", eje="otro", puntos=[[k * 300 + 150, round(v, 1)] for k, v in sorted(c5[n].items())])
+              for n, tag in zip(pts, cfg["motores"])]
+    m_alto, m_bajo = peor["par"].split("-")
+    dif5 = [[k * 300 + 150, round(c5[m_alto][k] - c5[m_bajo][k], 1)] for k in sorted(c5[m_alto])
+            if k in c5[m_bajo] and c5[m_alto][k] > DIF_ON and c5[m_bajo][k] > DIF_ON]
+    series.append(dict(tag=f"S{eq}:DIF", nombre=f"Diferencial {peor['par']} [%]", eje="vib", puntos=dif5))
+    if pes:
+        w5 = cinco((por_tag.get(pes.upper()) or {}).get("puntos") or [], None)
+        if w5:
+            series.append(dict(tag=pes, nombre=f"Tonelaje {pes} [t/h]", eje="propia", puntos=[[k * 300 + 150, round(v)] for k, v in sorted(w5.items())]))
+    r1 = lambda v: round(v, 1) if v is not None else None
+    return dict(texto=texto, tipo="diferencial_motores", titulo="Diferencial de corriente entre motores", contexto={},
+                equipo=eq, nombre=nombre, tag=cfg["motores"][0], nivel=nivel, valor=r1(peor["valor"]), unidad="%", par=peor["par"],
+                t=_iso(t_fin), t_seg=t_fin, desde=_iso(a), minutos=len(ok), promedios={n: r1(v) for n, v in prom.items()},
+                diferenciales=[dict(par=d["par"], valor=r1(d["valor"])) for d in difs], maximos={n: r1(v) for n, v in maximos.items()},
+                tonelaje=round(ton) if ton is not None else None, pesometro=pes,
+                previas=[r1(p["valor"]) if p else None for p in previas],
+                limite_h=DIF_MOTORES_H, limite_nombre=f"H diferencial {fmt(DIF_MOTORES_H, 0)} %", marca="fin del promedio",
+                g_desde=g_a, g_hasta=t_fin, series=series)
+
+
 def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
@@ -921,6 +1058,13 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
             out.extend(evaluar_carro(eq, tag, por_tag))
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma carro {eq}: {type(e).__name__}: {e}")
+    for eq, cfg in CORREAS_DIF.items():
+        try:
+            d = evaluar_diferencial(eq, cfg, por_tag)
+            if d:
+                out.append(d)
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma diferencial {eq}: {type(e).__name__}: {e}")
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
         previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
