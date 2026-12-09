@@ -3493,7 +3493,7 @@ async function cargarAlarmasGlobal() {
         const info = infoSensorGlobal(tag);
         const eq = EQUIPOS.find(e => e.id === eqId);
         out.push({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Inteligente', valor: x.valor, horaEvento: horaCorta(x.t), limite: x.limite_h },
-          actual: x.valor, actualizado: null, short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
+          actual: x.valor, actualizado: null, short: x.tipo === 'diferencial_motores' ? x.nombre : info.short, desc: x.tipo === 'diferencial_motores' ? x.titulo : info.desc, eqId, area: eq ? eq.area : 'chancado' });
       });
     } catch (e) { console.warn('alarmas inteligentes', e); }
     // Sensores enviados por el usuario desde el panel de problemas de señal
@@ -3842,8 +3842,30 @@ function filaEventoCarro(a) {
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
 }
+// Diferencial de corriente entre motores de una correa (promedios de la última hora con la correa operando)
+function filaDiferencialMotores(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const clave = a.tag + '@' + x.tipo;
+  const proms = Object.entries(x.promedios || {}).map(([m, v]) => `${m} ${fmtValor(v)} %`).join(' · ');
+  const sub = `${proms}${x.tonelaje != null ? ' · ' + x.tonelaje.toLocaleString('es-CL') + ' t/h' : ''}`;
+  const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
+  const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
+      <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
+      <div>${graficoAnilloRebote(x)}</div>
+    </details>`;
+  return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: combina varios sensores">${ICO_INTELIGENTE} Inteligente</td>
+    <td style="text-align:left;font-weight:600;">${a.short}</td>
+    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
+    <td style="${color}font-weight:600;">${escHtml(x.par)} ${fmtValor(x.valor)} %<div class="pa-sub">${horaCorta(x.desde)}–${horaCorta(x.t)}</div></td>
+    <td>${(x.diferenciales || []).filter(d => d.par !== x.par).map(d => `${escHtml(d.par)} ${fmtValor(d.valor)} %`).join('<br>') || '-'}<div class="pa-sub">${x.minutos} min operando</div></td>
+    <td>${escHtml(x.limite_nombre || '')}</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
+}
 function filaAlarmaInteligente(a) {
   const x = a.intel;
+  if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
   if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
   if (x.tipo === 'peaks_100' || x.tipo === 'uph_anormal') return filaEventoChancador(a);
   if (x.tipo === 'carro_baja' || x.tipo === 'carro_alta') return filaEventoCarro(a);
