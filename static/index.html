@@ -152,6 +152,8 @@ button.con-problemas { background: #4f46e5 !important; }
 .panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
 .pa-hist { background: #e2e8f0; color: #475569; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
 .pa-bar button.pa-volver { background: #1e293b; color: white; border-color: #1e293b; }
+.pa-bar button.pa-informe { background: #1e3a5f; color: white; border-color: #1e3a5f; font-weight: 600; }
+.pa-bar button.pa-informe:disabled { opacity: 0.6; cursor: wait; }
 .pa-sub { font-size: 0.72rem; color: var(--muted); font-weight: normal; }
 .pa-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.85rem; }
 .pa-bar select { padding: 4px 6px; border: 1px solid #9ca3af; border-radius: 4px; font-family: inherit; }
@@ -3656,7 +3658,8 @@ function renderPanelAlarmas() {
   const selector = `<label>Monitorear alarmas de las últimas:
         <select onchange="setVentana(this.value)">
           ${[1, 2, 4, 8, 12].map(h => `<option value="${h}" ${ventanaHoras === h ? 'selected' : ''}>${h === 1 ? '1 hora' : h + ' horas'}</option>`).join('')}
-        </select></label>`;
+        </select></label>
+      <button type="button" class="pa-informe" onclick="generarInformeAlarmasPDF(this)" title="Descarga un PDF con las alarmas de las últimas 12 horas (turno A y B), Chancado y Ripios por separado: resumen, tablas por turno, tendencias y alarmas inteligentes">📄 Informe PDF 12 h</button>`;
   let html = `<div class="card"><h2>Panel general de alarmas</h2>${htmlBarraPanel('alarmas', selector, fmtH(alarmasGlobalEn))}
     <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización.
     Haz clic en un equipo para desplegar sus alarmas, en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla y gráfico del sensor.</p>`;
@@ -3677,6 +3680,581 @@ function renderPanelAlarmas() {
   }, !!alarmasGlobalEn);
   setMainHTML(html + htmlListaNoReales(true) + `</div>`);
 }
+
+// ===== Informe PDF de alarmas: últimas 12 horas, por turno (TA 07–19, TB 19–07), Chancado y Ripios =====
+// Usa los mismos datos y reglas del panel de alarmas: resumen horario de /api/alarmas_base evaluado hora a
+// hora con evaluarAlarmaFilas (motor funcionando, límites H/HH/L/LL), las alarmas inteligentes de
+// /api/alarmas_inteligentes y la retroalimentación «No real» / «Problema de señal» vigente.
+// jsPDF y AutoTable se cargan desde /static/vendor solo al pedir el informe.
+const INF_HORAS = 12;
+const INF_AREAS = [['chancado', 'Chancado'], ['ripios', 'Ripios']];
+const INF_COL = { crit: '#dc2626', warn: '#f59e0b', intel: '#7c3aed', TA: '#2563eb', TB: '#0f766e', ok: '#e2e8f0' };
+const INF_TIPOS = {
+  filtro_saturacion: 'Saturación de filtro', anillo_rebote: 'Anillo de rebote', peaks_100: 'Peaks de corriente al 100 %',
+  uph_anormal: 'Activación anormal de UPH', carro_baja: 'Carro en posición baja', carro_alta: 'Carro en posición alta',
+  diferencial_motores: 'Diferencial de corriente entre motores', nivel_harnero: 'Alza de nivel de mineral'
+};
+
+function infCargarScript(src) {
+  return new Promise((ok, mal) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar ' + src));
+    document.head.appendChild(s);
+  });
+}
+async function infAsegurarJsPDF() {
+  if (!window.jspdf) await infCargarScript('/static/vendor/jspdf.umd.min.js');
+  if (!window.jspdf.jsPDF.API.autoTable) await infCargarScript('/static/vendor/jspdf.plugin.autotable.min.js');
+}
+// Las fuentes estándar del PDF solo tienen Latin-1 (más algunos signos): el resto se reemplaza
+function infTxt(s) {
+  return String(s == null ? '' : s)
+    .replace(/[→⇒]/g, '->').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/[−━┅]/g, '-').replace(/Δ/g, 'dif.')
+    .replace(/[^\x00-\xFF–—…•‘’“”€]/g, '');
+}
+const inf2 = n => String(n).padStart(2, '0');
+const infFmt = v => v == null || isNaN(v) ? '-' : fmtValor(v);
+const infDiaSem = d => ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][d.getDay()];
+function infFechaCorta(f) { const [y, m, d] = f.split('-'); return `${d}-${m}`; }
+
+// Turno al que pertenece una hora local: TA 07–19 del día; TB 19–07 (00–06 es el TB del día anterior)
+function infTurnoDe(fecha, hora) {
+  if (hora >= 7 && hora < 19) return { clave: `${fecha}_TA`, turno: 'TA', fecha };
+  if (hora >= 19) return { clave: `${fecha}_TB`, turno: 'TB', fecha };
+  const d = new Date(fecha + 'T12:00:00'); d.setDate(d.getDate() - 1);
+  const f = fechaLocalStr(d);
+  return { clave: `${f}_TB`, turno: 'TB', fecha: f };
+}
+function infTurnoNombre(t) {
+  const d = new Date(t.fecha + 'T12:00:00'), sig = new Date(d); sig.setDate(d.getDate() + 1);
+  return t.turno === 'TA'
+    ? `Turno A · ${infDiaSem(d)} ${infFechaCorta(t.fecha)} (07:00–19:00)`
+    : `Turno B · ${infDiaSem(d)} ${infFechaCorta(t.fecha)} 19:00 – ${infDiaSem(sig)} ${infFechaCorta(fechaLocalStr(sig))} 07:00`;
+}
+function infNombreEquipo(eqId, tag) {
+  const eq = EQUIPOS.find(e => e.id === eqId);
+  return infTxt(!eq ? nombreEquipoDeTag(tag) : eq.harnero ? eq.titulo : eq.label);
+}
+
+// Junta los datos del informe
+async function infDatos() {
+  const ahora = new Date();
+  const ini = new Date(ahora); ini.setMinutes(0, 0, 0); ini.setHours(ini.getHours() - (INF_HORAS - 1));
+  const horas = [];
+  for (let i = 0; i < INF_HORAS; i++) {
+    const d = new Date(ini.getTime() + i * 3600e3);
+    const fecha = fechaLocalStr(d), hora = d.getHours();
+    horas.push({ fecha, hora, clave: fecha + '_' + hora, etq: inf2(hora) + ':00', ...{ turno: infTurnoDe(fecha, hora) } });
+  }
+  const idxHora = Object.fromEntries(horas.map((h, i) => [h.clave, i]));
+  const turnos = [];
+  horas.forEach(h => { if (!turnos.find(t => t.clave === h.turno.clave)) turnos.push({ ...h.turno, horas: [] }); turnos.find(t => t.clave === h.turno.clave).horas.push(h); });
+
+  const res = await fetch(`/api/alarmas_base?desde_fecha=${fechaLocalStr(ini)}&desde_hora=${ini.getHours()}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Error al leer el resumen horario');
+  const filas = (data.resultados || []).filter(r => idxHora[r.fecha + '_' + r.hora] != null);
+  filas.forEach(r => { r.tag = canonTag(r.tag); });
+  agregarDiferenciales(filas);
+  const porTag = {};
+  filas.forEach(r => { (porTag[r.tag.toUpperCase()] = porTag[r.tag.toUpperCase()] || []).push(r); });
+
+  // Alarmas convencionales, hora a hora
+  const sensores = [];
+  Object.keys(UMBRALES).forEach(tag => {
+    const rows = porTag[tag.toUpperCase()];
+    if (!rows || !rows.length) return;
+    const eqId = equipoIdDeTag(tag);
+    const eq = EQUIPOS.find(e => e.id === eqId);
+    const area = eq ? eq.area : 'chancado';
+    if (!INF_AREAS.some(([id]) => id === area)) return;
+    const corrTag = corrienteEquipo(tag);
+    const filasCorr = corrTag && corrTag.toUpperCase() !== tag.toUpperCase() ? (porTag[corrTag.toUpperCase()] || []) : null;
+    const porHora = {};
+    rows.forEach(r => {
+      const ev = evaluarAlarmaFilas(tag, [r], filasCorr);
+      if (ev.st !== 'ok') porHora[r.fecha + '_' + r.hora] = { st: ev.st, ...ev.alarma };
+    });
+    if (!Object.keys(porHora).length) return;
+    const info = infoSensorGlobal(tag);
+    const peor = Object.values(porHora).find(x => x.st === 'crit') || Object.values(porHora)[0];
+    if (alarmaDescartada({ tag, st: peor.st, alarma: peor })) return;
+    const t = textoAlarma({ tag, desc: info.desc, short: info.short, alarma: peor });
+    sensores.push({ tag, short: infTxt(info.short), desc: infTxt(t.desc), uni: infTxt(t.uni.trim()), eqId, area,
+      eqNombre: infNombreEquipo(eqId, tag), porHora,
+      filas: Object.fromEntries(rows.map(r => [r.fecha + '_' + r.hora, r])) });
+  });
+
+  // Alarmas inteligentes dentro de la ventana
+  const desdeIso = `${fechaLocalStr(ini)}T${inf2(ini.getHours())}:00:00`;
+  const inteligentes = [];
+  try {
+    const ri = await fetch('/api/alarmas_inteligentes');
+    const di = ri.ok ? await ri.json() : { alarmas: [] };
+    (di.alarmas || []).forEach(x => {
+      if (!x.t || x.t < desdeIso) return;
+      const tag = canonTag(x.tag);
+      const eqId = equipoIdDeTag(tag);
+      if (!eqId) return;
+      const eq = EQUIPOS.find(e => e.id === eqId);
+      const area = eq ? eq.area : 'chancado';
+      if (!INF_AREAS.some(([id]) => id === area)) return;
+      if (alarmaDescartada({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Inteligente', valor: x.valor } })) return;
+      const fecha = x.t.slice(0, 10), hora = parseInt(x.t.slice(11, 13), 10);
+      const turno = infTurnoDe(fecha, hora);
+      inteligentes.push({ x, tag, eqId, area, eqNombre: x.tipo === 'diferencial_motores' && x.nombre ? infTxt(x.nombre) : infNombreEquipo(eqId, tag),
+        st: x.nivel === 'crit' ? 'crit' : 'warn', clave: fecha + '_' + hora, turno, hora: x.t.slice(11, 16) });
+    });
+  } catch (e) { console.warn('informe: alarmas inteligentes', e); }
+  inteligentes.sort((a, b) => a.x.t.localeCompare(b.x.t));
+  // Datos crudos de PI (últimas 12 h del último TXT) de los equipos con alarma, para las tendencias
+  const crudos = {};
+  try {
+    const pref = [...new Set(sensores.map(s => (EQUIPOS.find(e => e.id === s.eqId) || {}).prefijos).filter(Boolean)
+      .flatMap(p => p.split(',')).map(p => p.trim()).filter(Boolean))];
+    if (pref.length) {
+      const rc = await fetch(`/api/crudos?prefijos=${encodeURIComponent(pref.join(','))}`);
+      const dc = rc.ok ? await rc.json() : { crudos: [] };
+      (dc.crudos || []).forEach(c => {
+        const pts = (c.puntos || []).map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v), crudo: true }));
+        if (pts.length) crudos[canonTag(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
+      });
+      agregarDiferencialesCrudos(crudos);
+    }
+  } catch (e) { console.warn('informe: crudos', e); }
+  return { ahora, ini, horas, turnos, sensores, inteligentes, crudos };
+}
+
+// Resumen de un sensor dentro de un turno: horas en alarma, peor nivel, valor y hora
+function infResumenTurno(s, turno) {
+  const hs = turno.horas.map(h => s.porHora[h.clave]).filter(Boolean);
+  if (!hs.length) return null;
+  const st = hs.some(x => x.st === 'crit') ? 'crit' : 'warn';
+  const cand = hs.filter(x => x.st === st);
+  const bajo = x => x.nivel === 'L' || x.nivel === 'LL';
+  const peor = cand.reduce((p, x) => !p ? x : (bajo(x) ? x.valor < p.valor : x.valor > p.valor) ? x : p, null);
+  const hEv = peor.horaEvento || (peor.hora != null ? inf2(peor.hora) + ':00' : '');
+  return { st, n: hs.length, nivel: peor.nivel || '', valor: peor.valor, limite: peor.limite, hora: hEv };
+}
+
+// ---------- Gráficos (canvas → PNG) ----------
+function infCanvas(wmm, hmm) {
+  const k = 7;   // px por mm (≈180 dpi); se guardan en JPEG para que el PDF quede liviano
+  const c = document.createElement('canvas');
+  c.width = Math.round(wmm * k); c.height = Math.round(hmm * k);
+  const g = c.getContext('2d'); g.scale(k, k);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, wmm, hmm);
+  g.font = '2.6px Helvetica, Arial, sans-serif'; g.textBaseline = 'middle';
+  return { c, g };
+}
+// Barras horizontales: registros de alarma por equipo y turno (horas-sensor + eventos inteligentes)
+function infGraficoBarras(equipos, turnos, wmm) {
+  const fila = 5, top = 9, izq = 62, der = 14;
+  const hmm = top + equipos.length * fila + 4;
+  const { c, g } = infCanvas(wmm, hmm);
+  const maxV = Math.max(1, ...equipos.map(e => turnos.reduce((a, t) => a + (e.porTurno[t.clave] || 0), 0)));
+  const ancho = wmm - izq - der, X = v => izq + v / maxV * ancho;
+  // Leyenda
+  let lx = izq;
+  turnos.forEach(t => {
+    g.fillStyle = INF_COL[t.turno]; g.fillRect(lx, 2.2, 3, 3);
+    g.fillStyle = '#334155'; g.textAlign = 'left';
+    const etq = `${t.turno === 'TA' ? 'Turno A' : 'Turno B'} ${infFechaCorta(t.fecha)}`;
+    g.fillText(etq, lx + 4, 3.8); lx += g.measureText(etq).width + 10;
+  });
+  // Grilla
+  const paso = maxV <= 10 ? 1 : maxV <= 25 ? 5 : maxV <= 60 ? 10 : 20;
+  g.strokeStyle = '#e2e8f0'; g.lineWidth = 0.2; g.fillStyle = '#94a3b8'; g.textAlign = 'center';
+  for (let v = 0; v <= maxV; v += paso) {
+    g.beginPath(); g.moveTo(X(v), top - 1); g.lineTo(X(v), hmm - 3); g.stroke();
+    g.fillText(String(v), X(v), hmm - 1.6);
+  }
+  equipos.forEach((e, i) => {
+    const y = top + i * fila;
+    g.fillStyle = '#1e293b'; g.textAlign = 'right';
+    let nom = e.nombre; while (g.measureText(nom).width > izq - 3 && nom.length > 4) nom = nom.slice(0, -2);
+    g.fillText(nom === e.nombre ? nom : nom + '…', izq - 2, y + fila / 2);
+    let x0 = 0;
+    turnos.forEach(t => {
+      const v = e.porTurno[t.clave] || 0;
+      if (!v) return;
+      g.fillStyle = INF_COL[t.turno];
+      g.fillRect(X(x0), y + 1, X(x0 + v) - X(x0), fila - 2);
+      if (X(x0 + v) - X(x0) > 4) { g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(String(v), (X(x0) + X(x0 + v)) / 2, y + fila / 2); }
+      x0 += v;
+    });
+    g.fillStyle = '#334155'; g.textAlign = 'left'; g.fillText(String(x0), X(x0) + 1.2, y + fila / 2);
+  });
+  return { img: c.toDataURL('image/jpeg', 0.88), h: hmm };
+}
+// Mapa hora a hora: filas = equipos, columnas = 12 horas, color = peor estado, número = sensores en alarma
+function infGraficoMapa(equipos, horas, wmm) {
+  const fila = 5, top = 10, izq = 62, der = 3;
+  const hmm = top + equipos.length * fila + 9;
+  const { c, g } = infCanvas(wmm, hmm);
+  const cw = (wmm - izq - der) / horas.length;
+  g.textAlign = 'center'; g.fillStyle = '#475569';
+  horas.forEach((h, j) => {
+    g.fillText(h.etq, izq + j * cw + cw / 2, top - 2.5);
+    g.fillStyle = INF_COL[h.turno.turno]; g.fillRect(izq + j * cw + 0.3, top - 7.4, cw - 0.6, 1.6); g.fillStyle = '#475569';
+  });
+  equipos.forEach((e, i) => {
+    const y = top + i * fila;
+    g.fillStyle = '#1e293b'; g.textAlign = 'right';
+    let nom = e.nombre; while (g.measureText(nom).width > izq - 3 && nom.length > 4) nom = nom.slice(0, -2);
+    g.fillText(nom === e.nombre ? nom : nom + '…', izq - 2, y + fila / 2);
+    horas.forEach((h, j) => {
+      const cel = e.porHora[h.clave];
+      g.fillStyle = !cel ? '#f1f5f9' : cel.st === 'crit' ? INF_COL.crit : INF_COL.warn;
+      g.fillRect(izq + j * cw + 0.3, y + 0.4, cw - 0.6, fila - 0.8);
+      if (cel) {
+        g.fillStyle = cel.st === 'crit' ? '#fff' : '#422006'; g.textAlign = 'center';
+        g.fillText(String(cel.n) + (cel.intel ? ' ★' : ''), izq + j * cw + cw / 2, y + fila / 2);
+      }
+    });
+  });
+  // Cambio de turno
+  horas.forEach((h, j) => {
+    if (j && h.turno.clave !== horas[j - 1].turno.clave) {
+      g.strokeStyle = '#0f172a'; g.lineWidth = 0.5; g.setLineDash([1, 0.8]);
+      g.beginPath(); g.moveTo(izq + j * cw, top - 8); g.lineTo(izq + j * cw, top + equipos.length * fila + 1); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#0f172a'; g.textAlign = 'left'; g.fillText('cambio de turno', izq + j * cw + 0.8, top + equipos.length * fila + 2.6);
+    }
+  });
+  // Leyenda
+  const ly = hmm - 3.2; let lx = izq;
+  [[INF_COL.crit, 'Crítica (HH / LL / activación)'], [INF_COL.warn, 'Alerta (H / L)'], [INF_COL.TA, 'Turno A'], [INF_COL.TB, 'Turno B']].forEach(([col, t]) => {
+    g.fillStyle = col; g.fillRect(lx, ly - 1.5, 3, 3); g.fillStyle = '#334155'; g.textAlign = 'left';
+    g.fillText(t, lx + 4, ly); lx += g.measureText(t).width + 9;
+  });
+  g.fillText('Número = sensores en alarma esa hora · ★ = alarma inteligente', lx, ly);
+  return { img: c.toDataURL('image/jpeg', 0.88), h: hmm };
+}
+// Tendencia estilo PI ProcessBook (la misma del panel principal): fondo gris, grilla negra, colores de PI,
+// escala múltiple, límites de alarma en rojo. Crudos de PI donde existen y resumen horario (promedio) antes.
+function infGraficoPI(titulo, sens, D, wmm) {
+  const hPlot = 46, hLey = 4.2 * Math.ceil(sens.length / 2) + 2, hmm = hPlot + hLey;
+  const { c, g } = infCanvas(wmm, hmm);
+  const t0 = D.ini.getTime(), t1 = t0 + INF_HORAS * PI_HORA;
+  const top = 6, bot = 6, left = 0.5, right = 0.5, iw = wmm - left - right, ih = hPlot - top - bot;
+  const X = t => left + (t - t0) / (t1 - t0) * iw;
+  g.font = '2.7px Tahoma, Verdana, sans-serif';
+  g.fillStyle = '#808080'; g.fillRect(0, 0, wmm, hmm);
+  g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(infTxt(titulo), 1.5, 3);
+  g.strokeStyle = '#000'; g.lineWidth = 0.25; g.strokeRect(left, top, iw, ih);
+  // Grilla de 1 hora
+  for (let t = t0 + PI_HORA; t < t1; t += PI_HORA) { g.beginPath(); g.moveTo(X(t), top); g.lineTo(X(t), top + ih); g.stroke(); }
+  for (let k = 1; k < 6; k++) { const y = top + ih * k / 6; g.beginPath(); g.moveTo(left, y); g.lineTo(left + iw, y); g.stroke(); }
+  // Cambio de turno
+  D.horas.forEach((h, j) => {
+    if (!j || h.turno.clave === D.horas[j - 1].turno.clave) return;
+    const x = X(t0 + j * PI_HORA);
+    g.strokeStyle = '#fff'; g.lineWidth = 0.35; g.setLineDash([1.2, 1]); g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + ih); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#fff'; g.fillText(`Turno ${h.turno.turno === 'TA' ? 'A' : 'B'} →`.replace('→', '>'), x + 0.8, top + ih - 1.5);
+  });
+  const trazas = sens.map((s, i) => {
+    const horarios = D.horas.map(h => { const r = s.filas[h.clave]; return r && r.promedio != null ? { t: new Date(`${h.fecha}T${inf2(h.hora)}:30:00`).getTime(), v: Number(r.promedio) } : null; }).filter(Boolean);
+    const cr = D.crudos[s.tag.toUpperCase()];
+    const pts = (cr ? horarios.filter(p => p.t < cr.desde).concat(cr.pts) : horarios).filter(p => p.t >= t0 - PI_HORA && p.t <= t1);
+    const vs = pts.filter(p => p.v != null && p.t >= t0).map(p => p.v);
+    let lo = vs.length ? Math.min(...vs) : 0, hi = vs.length ? Math.max(...vs) : 100;
+    // El límite que alarmó entra en la escala, para ver cuánto se pasó
+    Object.values(s.porHora).forEach(a => { if (a.limite != null) { lo = Math.min(lo, a.limite); hi = Math.max(hi, a.limite); } });
+    const esc = piEscalaNice(lo, hi);
+    return { s, color: PI_COLORES[i % PI_COLORES.length], pts, esc, crudo: !!cr };
+  });
+  // Escala de cada traza con su color (máximo arriba, mínimo abajo), como la escala múltiple de PI
+  trazas.forEach((tr, i) => {
+    g.fillStyle = tr.color; g.textAlign = 'left';
+    const f = v => String(Math.round(v * 100) / 100).replace('.', ',');
+    g.fillText(f(tr.esc.hi), left + 1 + i * 11, top + 2.5);
+    g.fillText(f(tr.esc.lo), left + 1 + i * 11, top + ih - 1.5);
+  });
+  g.save(); g.beginPath(); g.rect(left, top, iw, ih); g.clip();
+  trazas.forEach(tr => {
+    const Y = v => top + (1 - (v - tr.esc.lo) / ((tr.esc.hi - tr.esc.lo) || 1)) * ih;
+    const u = UMBRALES[tr.s.tag] || {};
+    Object.keys(UMBRAL_LABELS).forEach(k => {
+      if (u[k] == null || u[k] < tr.esc.lo || u[k] > tr.esc.hi) return;
+      g.strokeStyle = '#ff0000'; g.lineWidth = 0.3; g.beginPath(); g.moveTo(left, Y(u[k])); g.lineTo(left + iw, Y(u[k])); g.stroke();
+    });
+    g.strokeStyle = tr.color; g.lineWidth = 0.35; g.lineJoin = 'round'; g.beginPath();
+    let prev = null;
+    tr.pts.forEach(p => {
+      if (p.v == null) { prev = null; return; }
+      const sigue = prev && (p.crudo || p.t - prev.t <= 2 * PI_HORA);
+      if (sigue) g.lineTo(X(p.t), Y(p.v)); else g.moveTo(X(p.t), Y(p.v));
+      prev = p;
+    });
+    g.stroke();
+  });
+  g.restore();
+  // Barra inferior: inicio · duración · fin
+  g.fillStyle = '#fff';
+  g.textAlign = 'left'; g.fillText(fmtPI(t0), 1.5, hPlot - 2);
+  g.textAlign = 'center'; g.fillText(`${fmtDuracion(t1 - t0)}${trazas.some(t => t.crudo) ? ' · datos crudos de PI' : ' · promedio horario'}`, wmm / 2, hPlot - 2);
+  g.textAlign = 'right'; g.fillText(fmtPI(t1), wmm - 1.5, hPlot - 2);
+  // Leyenda (dos columnas), con el último valor
+  g.font = '2.5px Tahoma, Verdana, sans-serif';
+  trazas.forEach((tr, i) => {
+    const x = 1.5 + (i % 2) * (wmm / 2), y = hPlot + 2.2 + Math.floor(i / 2) * 4.2;
+    g.fillStyle = tr.color; g.fillRect(x, y - 1.2, 3.2, 2.4); g.strokeStyle = '#333'; g.lineWidth = 0.15; g.strokeRect(x, y - 1.2, 3.2, 2.4);
+    const ult = tr.pts.filter(p => p.v != null).slice(-1)[0];
+    const u = UMBRALES[tr.s.tag] || {};
+    const lim = Object.entries(UMBRAL_LABELS).filter(([k]) => u[k] != null).map(([k, [l]]) => `${l} ${fmtValor(u[k])}`).join(' · ');
+    let t = `${tr.s.short} · ${tr.s.desc}${tr.s.uni ? ' [' + tr.s.uni + ']' : ''}${ult ? ' · último ' + fmtValor(ult.v) : ''}${lim ? ' · ' + lim : ''}`;
+    g.fillStyle = '#fff'; g.textAlign = 'left';
+    while (g.measureText(t).width > wmm / 2 - 7 && t.length > 8) t = t.slice(0, -2);
+    g.fillText(infTxt(t), x + 4.4, y + 0.2);
+  });
+  return { img: c.toDataURL('image/jpeg', 0.88), h: hmm };
+}
+// Gráfico de una alarma inteligente: el mismo SVG del panel, pasado a PNG
+async function infGraficoInteligente(x) {
+  const html = x.tipo === 'filtro_saturacion' ? graficoAlarmaInteligente(x) : graficoAnilloRebote(x);
+  const m = html.match(/<svg[\s\S]*?<\/svg>/);
+  if (!m) return null;
+  const leyenda = [...html.slice(m.index + m[0].length).matchAll(/color:(#[0-9a-fA-F]{3,6})[^>]*>([^<]*)/g)].map(([, col, t]) => [col, infTxt(t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')).trim()]);
+  const svg = m[0].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" font-family="Helvetica, Arial, sans-serif" ');
+  const vb = (svg.match(/viewBox="0 0 (\d+) (\d+)"/) || [0, 760, 230]).slice(1).map(Number);
+  const img = new Image();
+  await new Promise((ok, mal) => { img.onload = ok; img.onerror = mal; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
+  const c = document.createElement('canvas'); c.width = vb[0] * 2.5; c.height = vb[1] * 2.5;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return { img: c.toDataURL('image/jpeg', 0.88), ratio: vb[1] / vb[0], leyenda };
+}
+
+// ---------- Documento ----------
+async function generarInformeAlarmasPDF(btn) {
+  const txtBtn = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Generando informe…'; }
+  try {
+    await infAsegurarJsPDF();
+    const D = await infDatos();
+    const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const W = 297, Hp = 210, M = 12, AW = W - 2 * M;
+    const gen = `${infDiaSem(D.ahora)} ${inf2(D.ahora.getDate())}-${inf2(D.ahora.getMonth() + 1)}-${D.ahora.getFullYear()} ${inf2(D.ahora.getHours())}:${inf2(D.ahora.getMinutes())}`;
+    const fin = new Date(D.ini.getTime() + INF_HORAS * 3600e3);
+    const rango = `${infFechaCorta(fechaLocalStr(D.ini))} ${inf2(D.ini.getHours())}:00 a ${infFechaCorta(fechaLocalStr(fin))} ${inf2(fin.getHours())}:00`;
+    let y = M;
+    const nuevaPagina = () => { doc.addPage(); y = M + 6; };
+    const espacio = h => { if (y + h > Hp - M - 6) nuevaPagina(); };
+    const titulo = (t, tam = 13, col = [15, 23, 42]) => {
+      espacio(tam * 0.6 + 4);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(tam); doc.setTextColor(...col);
+      doc.text(infTxt(t), M, y + tam * 0.35); y += tam * 0.45 + 3;
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(30, 41, 59);
+    };
+    const parrafo = (t, tam = 8.5, col = [71, 85, 105]) => {
+      doc.setFontSize(tam); doc.setTextColor(...col);
+      const lineas = doc.splitTextToSize(infTxt(t), AW);
+      espacio(lineas.length * tam * 0.42 + 1);
+      doc.text(lineas, M, y + tam * 0.3); y += lineas.length * tam * 0.42 + 2;
+    };
+    const imagen = (img, h, w = AW, x = M) => { espacio(h); doc.addImage(img, 'JPEG', x, y, w, h); y += h + 3; };
+    const tabla = (opc) => {
+      doc.autoTable({ startY: y, margin: { left: M, right: M, top: M + 6, bottom: M + 6 }, theme: 'grid',
+        styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 1.2, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [30, 41, 59], overflow: 'linebreak' },
+        headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold' }, ...opc });
+      y = doc.lastAutoTable.finalY + 4;
+    };
+    const colorNivel = st => st === 'crit' ? { fillColor: [255, 199, 206], textColor: [156, 0, 6], fontStyle: 'bold' } : { fillColor: [255, 235, 156], textColor: [156, 87, 0], fontStyle: 'bold' };
+
+    // Portada / resumen
+    doc.setFillColor(30, 58, 95); doc.rect(0, 0, W, 26, 'F');
+    doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text('Informe de alarmas · últimas 12 horas de operación', M, 11);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.text(infTxt(`Chancado y Ripios · ventana ${rango} · ${D.turnos.map(t => t.turno === 'TA' ? 'Turno A' : 'Turno B').join(' y ')}`), M, 18.5);
+    doc.setFontSize(8.5); doc.text(infTxt(`Generado ${gen}`), W - M, 18.5, { align: 'right' });
+    y = 33;
+    parrafo('Alarmas evaluadas hora a hora con el resumen horario de PI y los mismos límites del panel de alarmas (H/HH/L/LL y activaciones), '
+      + 'solo con el motor del equipo funcionando. Incluye las alarmas inteligentes (varios sensores) ocurridas en la ventana. No incluye las alarmas marcadas '
+      + '«No real» ni las enviadas a problemas de señal. «Horas en alarma» cuenta las horas en que el sensor estuvo sobre (o bajo) su límite.');
+
+    const resumenArea = (area, turno) => {
+      const ss = D.sensores.filter(s => s.area === area);
+      const rs = ss.map(s => turno ? infResumenTurno(s, turno) : null);
+      const conAl = turno ? ss.filter((s, i) => rs[i]) : ss;
+      const ints = D.inteligentes.filter(a => a.area === area && (!turno || a.turno.clave === turno.clave));
+      const eqs = new Set([...conAl.map(s => s.eqId), ...ints.map(a => a.eqId)]);
+      const horasSensor = conAl.reduce((a, s) => a + (turno ? infResumenTurno(s, turno).n : Object.keys(s.porHora).length), 0);
+      const crit = turno ? rs.filter(r => r && r.st === 'crit').length : ss.filter(s => Object.values(s.porHora).some(x => x.st === 'crit')).length;
+      return [eqs.size, conAl.length, crit, conAl.length - crit, horasSensor, ints.length, ints.filter(a => a.st === 'crit').length];
+    };
+    titulo('Resumen por área y turno', 12);
+    const filasRes = [];
+    INF_AREAS.forEach(([id, nom]) => {
+      D.turnos.forEach(t => filasRes.push([nom, infTxt(infTurnoNombre(t)), `${t.horas[0].etq} – ${inf2((t.horas[t.horas.length - 1].hora + 1) % 24)}:00 (${t.horas.length} h)`, ...resumenArea(id, t)]));
+      filasRes.push([{ content: `${nom} · total 12 h`, colSpan: 3, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }, ...resumenArea(id, null).map(v => ({ content: v, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }))]);
+    });
+    tabla({ head: [['Área', 'Turno', 'Horas en el informe', 'Equipos con alarma', 'Sensores con alarma', 'Sensores críticos', 'Sensores en alerta', 'Horas en alarma', 'Alarmas inteligentes', 'Inteligentes críticas']],
+      body: filasRes, columnStyles: { 3: { halign: 'center' }, 4: { halign: 'center' }, 5: { halign: 'center' }, 6: { halign: 'center' }, 7: { halign: 'center' }, 8: { halign: 'center' }, 9: { halign: 'center' } } });
+
+    // Equipos más afectados (las dos áreas)
+    const equiposDe = area => {
+      const ids = [...new Set([...D.sensores.filter(s => s.area === area).map(s => s.eqId), ...D.inteligentes.filter(a => a.area === area).map(a => a.eqId)])];
+      return ids.map(id => {
+        const ss = D.sensores.filter(s => s.eqId === id), ints = D.inteligentes.filter(a => a.eqId === id);
+        const porTurno = {}, porHora = {};
+        D.turnos.forEach(t => { porTurno[t.clave] = ss.reduce((a, s) => a + t.horas.filter(h => s.porHora[h.clave]).length, 0) + ints.filter(a => a.turno.clave === t.clave).length; });
+        D.horas.forEach(h => {
+          const en = ss.filter(s => s.porHora[h.clave]), iv = ints.filter(a => a.clave === h.clave);
+          if (!en.length && !iv.length) return;
+          porHora[h.clave] = { n: en.length + iv.length, intel: iv.length > 0, st: [...en.map(s => s.porHora[h.clave].st), ...iv.map(a => a.st)].includes('crit') ? 'crit' : 'warn' };
+        });
+        const crit = ss.some(s => Object.values(s.porHora).some(x => x.st === 'crit')) || ints.some(a => a.st === 'crit');
+        const total = Object.values(porTurno).reduce((a, b) => a + b, 0);
+        return { id, nombre: ss[0] ? ss[0].eqNombre : ints[0].eqNombre, ss, ints, porTurno, porHora, crit, total };
+      }).sort((a, b) => b.crit - a.crit || b.total - a.total || a.nombre.localeCompare(b.nombre));
+    };
+
+    for (const [area, nomArea] of INF_AREAS) {
+      nuevaPagina();
+      doc.setFillColor(30, 58, 95); doc.rect(M, y - 4, AW, 9, 'F');
+      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(nomArea, M + 3, y + 2);
+      doc.setFont('helvetica', 'normal'); y += 9;
+      const eqs = equiposDe(area);
+      if (!eqs.length) { parrafo(`Sin alarmas en ${nomArea} en las últimas 12 horas.`, 10, [21, 128, 61]); continue; }
+      const r = resumenArea(area, null);
+      parrafo(`${r[0]} equipo${r[0] === 1 ? '' : 's'} con alarma · ${r[1]} sensor${r[1] === 1 ? '' : 'es'} (${r[2]} crítico${r[2] === 1 ? '' : 's'}) · ${r[4]} horas en alarma · ${r[5]} alarma${r[5] === 1 ? '' : 's'} inteligente${r[5] === 1 ? '' : 's'}.`, 9.5, [30, 41, 59]);
+
+      // Gráficos de resumen
+      const gb = infGraficoBarras(eqs, D.turnos, AW);
+      espacio(gb.h + 14);
+      titulo('Alarmas por equipo y turno', 10.5);
+      parrafo('Barras: horas en alarma de todos los sensores del equipo más los eventos inteligentes, separadas por turno.', 7.5);
+      imagen(gb.img, gb.h);
+      const gm = infGraficoMapa(eqs, D.horas, AW);
+      espacio(gm.h + 9);
+      titulo('Mapa de alarmas hora a hora', 10.5);
+      imagen(gm.img, gm.h);
+
+      // Tablas por turno
+      for (const t of D.turnos) {
+        const filasT = [];
+        eqs.forEach(e => {
+          e.ss.map(s => [s, infResumenTurno(s, t)]).filter(([, rr]) => rr)
+            .sort(([, a], [, b]) => (a.st === b.st ? 0 : a.st === 'crit' ? -1 : 1) || b.n - a.n)
+            .forEach(([s, rr]) => filasT.push([e.nombre, s.short, s.desc,
+              { content: rr.nivel, styles: colorNivel(rr.st) },
+              { content: `${infFmt(rr.valor)}${s.uni ? ' ' + s.uni : ''}`, styles: colorNivel(rr.st) }, rr.hora,
+              rr.limite != null ? `${infFmt(rr.limite)}${s.uni ? ' ' + s.uni : ''}` : '-', `${rr.n} de ${t.horas.length}`]));
+        });
+        nuevaPaginaSiPoco(doc, () => y, 30, nuevaPagina);
+        titulo(`${nomArea} · ${infTurnoNombre(t)}`, 11, t.turno === 'TA' ? [37, 99, 235] : [15, 118, 110]);
+        if (!filasT.length) parrafo('Sin alarmas convencionales en este turno.', 8.5, [21, 128, 61]);
+        else tabla({ head: [['Equipo', 'Sensor', 'Descripción', 'Nivel', 'Peor valor', 'Hora', 'Límite', 'Horas en alarma']], body: filasT,
+          columnStyles: { 0: { cellWidth: 48 }, 1: { cellWidth: 30, fontStyle: 'bold' }, 3: { cellWidth: 14, halign: 'center' }, 4: { cellWidth: 24, halign: 'right' }, 5: { cellWidth: 13, halign: 'center' }, 6: { cellWidth: 22, halign: 'right' }, 7: { cellWidth: 22, halign: 'center' } } });
+        const intsT = D.inteligentes.filter(a => a.area === area && a.turno.clave === t.clave);
+        if (intsT.length) {
+          parrafo('Alarmas inteligentes del turno', 8.5, [91, 33, 182]);
+          tabla({ head: [['Hora', 'Equipo', 'Tipo', 'Nivel', 'Valor', 'Información adicional']],
+            body: intsT.map(a => [a.hora, a.eqNombre, infTxt(INF_TIPOS[a.x.tipo] || a.x.titulo || a.x.tipo), { content: a.st === 'crit' ? 'Crítica' : 'Alerta', styles: colorNivel(a.st) },
+              a.x.valor != null ? infFmt(a.x.valor) : '-', infTxt(a.x.texto || '')]),
+            headStyles: { fillColor: [91, 33, 182], textColor: 255, fontStyle: 'bold' },
+            columnStyles: { 0: { cellWidth: 12, halign: 'center' }, 1: { cellWidth: 42 }, 2: { cellWidth: 40 }, 3: { cellWidth: 15, halign: 'center' }, 4: { cellWidth: 16, halign: 'right' } } });
+        }
+      }
+
+      // Detalle por equipo: tendencia estilo PI y tabla horaria, como en el panel principal
+      const conSens = eqs.filter(e => e.ss.length);
+      if (conSens.length) {
+        nuevaPagina();
+        titulo(`${nomArea} · Detalle por equipo (tendencia y tabla horaria)`, 11);
+        parrafo('Tendencia: sensores con alarma del equipo, con los límites de alarma en rojo y el cambio de turno en línea blanca. '
+          + 'Tabla: promedio, máximo y mínimo de cada hora con los colores del panel principal (rojo = crítico, amarillo = alerta).', 7.5);
+        const POR_GRAF = 6;
+        for (const e of conSens) {
+          const sens = [...e.ss].sort((a, b) => Object.values(b.porHora).some(x => x.st === 'crit') - Object.values(a.porHora).some(x => x.st === 'crit') || Object.keys(b.porHora).length - Object.keys(a.porHora).length);
+          for (let i = 0; i < sens.length; i += POR_GRAF) {
+            const gp = infGraficoPI(e.nombre + (sens.length > POR_GRAF ? ` (${i / POR_GRAF + 1}/${Math.ceil(sens.length / POR_GRAF)})` : ''), sens.slice(i, i + POR_GRAF), D, AW);
+            // Título, gráfico y el comienzo de la tabla quedan en la misma página
+            espacio(gp.h + (i ? 3 : 10) + (i + POR_GRAF >= sens.length ? 16 : 0));
+            if (!i) titulo(e.nombre, 10, [30, 58, 95]);
+            imagen(gp.img, gp.h);
+          }
+          const CAMPOS = [['promedio', 'Promedio'], ['maximo', 'Máximo'], ['minimo', 'Mínimo']];
+          const body = [];
+          sens.forEach(s => CAMPOS.forEach(([campo, lbl], k) => {
+            const fila = k === 0 ? [{ content: `${s.short}${s.uni ? ' [' + s.uni + ']' : ''}`, rowSpan: CAMPOS.length, styles: { fontStyle: 'bold', valign: 'middle' } }] : [];
+            fila.push(lbl);
+            D.horas.forEach(h => {
+              const r = s.filas[h.clave], v = r ? r[campo] : null;
+              if (v == null) { fila.push({ content: '-', styles: { textColor: [156, 163, 175] } }); return; }
+              const st = estadoCampo(s.tag, campo, Number(v));
+              fila.push(st === 'ok' ? infFmt(v) : { content: infFmt(v), styles: colorNivel(st) });
+            });
+            body.push(fila);
+          }));
+          tabla({ head: [['Sensor', 'Variable', ...D.horas.map(h => ({ content: h.etq, styles: { fillColor: h.turno.turno === 'TA' ? [37, 99, 235] : [15, 118, 110] } }))]], body,
+            styles: { font: 'helvetica', fontSize: 6.8, cellPadding: 0.8, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [30, 41, 59], halign: 'right' },
+            headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold', halign: 'center' },
+            columnStyles: { 0: { cellWidth: 36, halign: 'left' }, 1: { cellWidth: 16, halign: 'left' } } });
+        }
+      }
+
+      // Gráficos de las alarmas inteligentes
+      const MAX_INT = 8;
+      const ints = D.inteligentes.filter(a => a.area === area && (a.x.series || []).some(s => (s.puntos || []).length));
+      if (ints.length) {
+        nuevaPagina();
+        titulo(`${nomArea} · Alarmas inteligentes (detalle)`, 11, [91, 33, 182]);
+        const gw = (AW - 6) / 2;
+        let k = 0, alto = 0;
+        for (const a of ints.slice(0, MAX_INT)) {
+          let gi = null;
+          try { gi = await infGraficoInteligente(a.x); } catch (e) { console.warn('informe: gráfico inteligente', e); }
+          if (!gi) continue;
+          const gh = gw * gi.ratio;
+          doc.setFontSize(7);
+          const desc = doc.splitTextToSize(infTxt('Información adicional: ' + (a.x.texto || '')), gw);
+          const h = 5 + desc.length * 3 + gh + Math.ceil(gi.leyenda.length / 2) * 3 + 4;
+          if (k % 2 === 0) { espacio(h); alto = 0; }
+          const x0 = M + (k % 2) * (gw + 6);
+          let yy = y;
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...(a.st === 'crit' ? [156, 0, 6] : [156, 87, 0]));
+          doc.text(infTxt(`${a.hora} · ${a.eqNombre} · ${INF_TIPOS[a.x.tipo] || a.x.tipo} (${a.turno.turno === 'TA' ? 'Turno A' : 'Turno B'})`), x0, yy + 3); yy += 5;
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(71, 85, 105);
+          doc.text(desc, x0, yy + 2); yy += desc.length * 3;
+          doc.addImage(gi.img, 'JPEG', x0, yy, gw, gh); yy += gh + 1;
+          // Leyenda con el color de cada serie (dos columnas)
+          gi.leyenda.forEach(([col, t], j) => {
+            const xl = x0 + (j % 2) * gw / 2, yl = yy + 2.5 + Math.floor(j / 2) * 3;
+            const rgb = col.length === 4 ? col.slice(1).split('').map(c => parseInt(c + c, 16)) : [1, 3, 5].map(k => parseInt(col.slice(k, k + 2), 16));
+            doc.setFillColor(...rgb); doc.rect(xl, yl - 1.6, 3, 1.4, 'F');
+            doc.setTextColor(51, 65, 85); doc.text(doc.splitTextToSize(t.replace(/^[-\s]+/, ''), gw / 2 - 5)[0], xl + 4, yl);
+          });
+          yy += Math.ceil(gi.leyenda.length / 2) * 3;
+          alto = Math.max(alto, yy - y + 4);
+          k++;
+          if (k % 2 === 0) y += alto;
+        }
+        if (k % 2) y += alto;
+        if (ints.length > MAX_INT) parrafo(`Se muestran ${MAX_INT} de ${ints.length} alarmas inteligentes; el resto está en las tablas por turno.`, 7.5);
+      }
+    }
+
+    // Encabezado y pie en todas las páginas
+    const nPag = doc.getNumberOfPages();
+    for (let p = 1; p <= nPag; p++) {
+      doc.setPage(p);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(100, 116, 139);
+      if (p > 1) doc.text(infTxt(`Informe de alarmas · Chancado y Ripios · ${rango}`), M, 7);
+      doc.text(infTxt(`Generado ${gen} · datos PI (resumen horario) · datos-primario`), M, Hp - 5);
+      doc.text(`Página ${p} de ${nPag}`, W - M, Hp - 5, { align: 'right' });
+    }
+    const nombre = `Informe_alarmas_12h_${fechaLocalStr(D.ahora)}_${inf2(D.ahora.getHours())}${inf2(D.ahora.getMinutes())}.pdf`;
+    doc.save(nombre);
+    return nombre;
+  } catch (e) {
+    console.error('informe PDF', e);
+    alert('No se pudo generar el informe: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
+  }
+}
+function nuevaPaginaSiPoco(doc, getY, min, nuevaPagina) { if (getY() + min > 210 - 18) nuevaPagina(); }
 
 // Fila de una alarma inteligente (varios sensores). Por ahora: saturación del filtro de lubricación
 // de chancadores, con la tendencia del PDIT y en cuánto llegaría a H y HH.
