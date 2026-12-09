@@ -555,7 +555,9 @@ function checkAndNotify(alerts) {
   if (!nuevas.length) return;
   const icon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>';
   const aviso = (titulo, body, alClic) => {
-    const n = new Notification(titulo, { body, icon });
+    // requireInteraction: el aviso queda en pantalla hasta que el usuario lo cierre o haga clic
+    // (sin esto, Windows/Chrome lo ocultan a los pocos segundos).
+    const n = new Notification(titulo, { body, icon, requireInteraction: true });
     n.onclick = () => { window.focus(); alClic(); n.close(); };
   };
   if (nuevas.length > 4) {
