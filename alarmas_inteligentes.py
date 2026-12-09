@@ -228,11 +228,13 @@ VIB_H = 40.0              # %: alarma H de vibración del anillo (sobre esto el 
 VIB_PICO = 15.0           # %: mínimo para considerar un peak (lo normal es 3-8 %)
 VIB_FACTOR = 2.5          # el peak debe ser al menos 2,5 veces la mediana de la media hora previa
 VIB_SENSORES_MIN = 2      # sensores con peak a la vez
+VIB_SENSORES_FUERTE = 3   # sensores sobre VIB_H: con esto se avisa aunque la corriente no pase 100 % ni haya filtros de carga
 VIB_JUNTAR_SEG = 120      # peaks separados por menos de esto son el mismo evento
 VIB_BASE_SEG = 1800       # ventana previa para la mediana de cada sensor
 VIB_DESPUES_SEG = 360     # ventana posterior (1-6 min) para la mediana de cada sensor
 OTRO_CR_SEG = 600         # salto de anillo en otro chancador hasta 10 min antes: se menciona
 CARGA_RECIENTE_SEG = 900  # alimentador partido hace menos de esto: el evento fue al recibir carga
+CARGA_EXCLUYE_SEG = 300   # advertencias (corriente < 100 %): se descartan solo si el alimentador partió hace menos de esto
 MOTOR_PREVIO_SEG = 300    # el chancador debe venir operando al menos 5 min (no es la partida)
 UPH_ON = 10.0             # %: UPH activada
 EVENTOS_MAX = 3           # eventos más recientes que se informan por chancador
@@ -401,7 +403,8 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
                 partida = None
             feeders.append(dict(tag=ft, nombre=ft.split(":")[0][1:].replace("FE", "-FE-"), puntos=fp,
                                 antes=round(fb, 1) if fb is not None else None, evento=round(fe, 1) if fe is not None else None,
-                                despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None))
+                                despues=round(fd, 1) if fd is not None else None, partida=_iso(partida) if partida else None,
+                                partida_seg=partida))
         # Clasificación según los criterios de la planta
         if m_max is None:
             continue
@@ -432,7 +435,11 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             # ni al comenzar a recibir carga (partida de alimentador) ni en vacío
             if not (n40 >= 2 or (n40 and nbad)):
                 continue
-            if any(f["partida"] for f in feeders) or (feeders and alim < ALIM_MIN) or (m_base or 0) < VACIO_CORR:
+            # Partida del alimentador: solo en los primeros minutos (ej. CR010 09-12-2026 10:57, peak 7,6 min después de la partida)
+            # Con VIB_SENSORES_FUERTE o más sensores sobre 40 % se avisa siempre (Gustavo, 09-12-2026)
+            if n40 < VIB_SENSORES_FUERTE and (
+                    any(f["partida_seg"] is not None and t_peak - f["partida_seg"] < CARGA_EXCLUYE_SEG for f in feeders)
+                    or (feeders and alim < ALIM_MIN) or (m_base or 0) < VACIO_CORR):
                 continue
         elif feeders and alim < ALIM_MIN:
             motivo = "sin alimentación (operación en vacío)"
