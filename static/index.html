@@ -2761,7 +2761,8 @@ function menuVariablesResumen(tag, safeTag, fields, summaryVisible) {
     </div>`;
 }
 
-// Peaks de corriente >= 100 % del turno, de mayor a menor, con hora exacta y carga.
+// Peaks de corriente >= 100 % del turno, de mayor a menor, con hora exacta y carga. Cada fila es un peak
+// contado con la regla de 60 s (procesador.peaks_primario): la ráfaga dice cuántos peaks juntó.
 // Rojo: >= 125 (trip). Amarillo: >= 115 (alarma alta).
 // Cuántos peaks se muestran (los mayores primero); se recuerda en el navegador
 let peaksMax = parseInt(localStorage.getItem('peaksMax') || '10', 10) || 0;
@@ -2780,15 +2781,16 @@ function tablaPeaksTurno(clavesTurno) {
   if (!peaks.length) {
     h += `<p style="color:var(--muted);">Sin peaks sobre 100 % en este turno.</p>`;
   } else {
-    h += `<table class="hours-table peaks-table"><thead><tr><th>#</th><th>Corriente</th><th>Hora</th><th>Carga</th></tr></thead><tbody>`;
+    h += `<table class="hours-table peaks-table"><thead><tr><th>#</th><th>Corriente</th><th>Hora</th><th>Carga</th><th title="Peaks a menos de 60 s del anterior: se juntan en uno (DGM-RG-423)">Ráfaga</th></tr></thead><tbody>`;
     (peaksMax ? peaks.slice(0, peaksMax) : peaks).forEach((p, i) => {
       const cls = p.v >= 125 ? 'peak-crit' : p.v >= 115 ? 'peak-warn' : '';
       const [f, hr] = String(p.ts).split('T');
-      h += `<tr class="${cls}"><td>${i + 1}</td><td>${fmt(p.v)} %</td><td title="${f}">${hr || p.ts}</td><td>${p.carga === 'sin' ? 'Sin carga' : 'Con carga'}</td></tr>`;
+      h += `<tr class="${cls}"><td>${i + 1}</td><td>${fmt(p.v)} %</td><td title="${f}">${hr || p.ts}</td><td>${p.carga === 'sin' ? 'Sin carga' : 'Con carga'}</td><td>${(p.n || 1) > 1 ? p.n + ' peaks' : ''}</td></tr>`;
     });
     h += `</tbody></table>`;
     if (peaksMax && peaks.length > peaksMax) h += `<div style="color:var(--muted);font-size:0.75rem;margin-top:4px;">Se muestran ${peaksMax} de ${peaks.length}. <a href="#" onclick="event.preventDefault(); setPeaksMax(0)">Ver todos</a></div>`;
     h += pie;
+    h += `<div style="color:var(--muted);font-size:0.75rem;margin-top:4px;">Un peak cuenta solo si ocurre 60 s o más después del anterior; los que llegan antes se juntan con él (DGM-RG-423).</div>`;
   }
   if (sinLista) h += `<div style="color:var(--muted);font-size:0.75rem;margin-top:6px;">Hay horas con peaks procesadas antes de esta función; aparecerán cuando PI vuelva a enviarlas.</div>`;
   return h + `</div>`;
@@ -3484,7 +3486,7 @@ async function cargarAlarmasGlobal() {
       // Eventos (anillo de rebote): solo los ocurridos dentro de la ventana elegida
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
-        if (['anillo_rebote', 'peaks_100', 'uph_anormal'].includes(x.tipo) && x.t < desdeEv) return;
+        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta'].includes(x.tipo) && x.t < desdeEv) return;
         const tag = canonTag(x.tag);
         const eqId = equipoIdDeTag(tag);
         if (!eqId) return;
@@ -3819,10 +3821,32 @@ function filaEventoChancador(a) {
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
 }
+// Corriente del carro (tripper) de la CV023: baja (motorreductor caído) o alta sostenida (sobrecarga)
+function filaEventoCarro(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const clave = a.tag + '@' + x.tipo;
+  const baja = x.tipo === 'carro_baja';
+  const sub = `${x.n_eventos} movimiento${x.n_eventos === 1 ? '' : 's'} del carro ${baja ? 'bajo' : 'sobre'} ${Math.round(x.limite_h)} A · normal 21–23 A`;
+  const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
+  const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
+      <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
+      <div>${graficoAnilloRebote(x)}</div>
+    </details>`;
+  return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: evalúa los datos crudos">${ICO_INTELIGENTE} Inteligente</td>
+    <td style="text-align:left;font-weight:600;">${a.short}</td>
+    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${sub}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} A<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>Durante ${x.duracion_s} s<div class="pa-sub">${baja ? 'mínimo del tramo' : 'máximo del tramo'}</div></td>
+    <td>${escHtml(x.limite_nombre || '')}</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
+}
 function filaAlarmaInteligente(a) {
   const x = a.intel;
   if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
   if (x.tipo === 'peaks_100' || x.tipo === 'uph_anormal') return filaEventoChancador(a);
+  if (x.tipo === 'carro_baja' || x.tipo === 'carro_alta') return filaEventoCarro(a);
   const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
   const fl = v => Math.round(v);
   const eta = (lim, h, iso) => `${lim} en ${durTexto(h)}${h > 0 ? ` (${horaPrevista(iso, h)})` : ''}`;
