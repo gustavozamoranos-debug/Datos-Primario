@@ -18,6 +18,12 @@ señal, y se muestran en el panel de alarmas.
    operando. Se exige el peak en al menos 2 sensores a la vez para no confundirlo con un problema de
    señal de un solo sensor. La corriente del motor no siempre sube en ese momento, así que no se
    exige: se informa junto al setting y a si hubo o no activación de la UPH.
+
+3. Alza del nivel de mineral en harneros secundarios y terciarios (140-SN-001 ... 145-SN-010)
+   El nivel (LIT) sobre H por más de una lectura con el harnero operando, con alza sobre la mediana de la
+   media hora previa. Se cruza con la corriente del harnero, sus vibraciones, el alimentador, el chancador,
+   el pesómetro y la correa de la línea, y la tolva. Advertencia por el nivel solo; crítica si la corriente
+   del harnero sube, el nivel se sostiene, el harnero se detiene o se repite.
 """
 import re
 from bisect import bisect_left
@@ -1034,6 +1040,271 @@ def evaluar_diferencial(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optiona
                 g_desde=g_a, g_hasta=t_fin, series=series)
 
 
+# ===== Alza del nivel de mineral en harneros secundarios y terciarios =====
+# El sensor de nivel (LIT) sobre la malla mide la cama de mineral. Con el harnero operando, un alza
+# brusca indica sobrecarga o embancamiento (más alimentación de la que el harnero alcanza a clasificar,
+# malla tapada, harnero que pierde amplitud). Se cruza con la corriente del motor del harnero (sube con la
+# carga), sus vibraciones (bajan si el harnero se ahoga), el alimentador, el chancador y el pesómetro de la
+# línea, la correa de distribución y la tolva (Gustavo, 09-12-2026).
+# Límite H por harnero sobre lo normal de cada sensor (03-12 al 09-12-2026, horas con el harnero operando):
+# SN005/006/008/009/010 no pasan de 11 % (SN009 llegó a 74 % el 09-12 a las 11:29 con la corriente de
+# 39 a 54 A); SN001 llega a 29 %, SN002 a 27 %, SN003 a 42 % y SN007 a 33 % en operación normal.
+_VIT = lambda pref, letras: [f"{pref}{c}" for c in letras]
+HARNEROS = {
+    "S140SN001": dict(lit="S140SN001:LIT001", corr="S140SN001:II", vib=_VIT("S140SN001:VIT035", "ABCDEFG"), h=35.0,
+                      alim=["S130FE002:SIT081", "S130FE003:SIT091"], chancador="S140CR002", correa=("S130CV002:II", "130-CV-002"), tolva=[]),
+    "S140SN002": dict(lit="S140SN002:LIT002", corr="S140SN002:II", vib=_VIT("S140SN002:VIT085", "ABCDEFG"), h=30.0,
+                      alim=["S130FE004:SIT001", "S130FE005:SIT011"], chancador="S140CR003", correa=None, tolva=[]),
+    "S140SN003": dict(lit="S140SN003:LIT003", corr="S140:SN003_AI", vib=_VIT("S140SN003:VIT135", "ABCDEFG"), h=50.0,
+                      alim=["S140FE006:SIT101", "S140FE007:SIT111"], chancador="S140CR004", correa=None, tolva=[]),
+    "S145SN005": dict(lit="S145_SN005:LIT206", corr="S145SN005:II", vib=_VIT("S145SN005:VIT150", "ABCDE"), h=20.0,
+                      alim=["S145FE010:SIT021"], chancador="S145CR006", correa=None, tolva=["S145BN011:LIT015", "S145BN011:LIT035"]),
+    "S145SN006": dict(lit="S145_SN006:LIT207", corr="S145SN006:II", vib=_VIT("S145SN006:VIT200", "ABCDE"), h=20.0,
+                      alim=["S145FE011:SIT041"], chancador="S145CR007", correa=None, tolva=["S145BN011:LIT015", "S145BN011:LIT035"]),
+    "S145SN007": dict(lit="S145_SN007:LIT208", corr="S145SN007:II", vib=_VIT("S145SN007:VIT250", "ABCDE"), h=40.0,
+                      alim=["S145FE012:SIT061"], chancador="S145CR008", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT055", "S145BN012:LIT075"]),
+    "S145SN008": dict(lit="S145_SN008:LIT209", corr="S145SN008:II", vib=_VIT("S145SN008:VIT300", "ABCDE"), h=20.0,
+                      alim=["S145FE013:SIT081"], chancador="S145CR009", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT055", "S145BN012:LIT075"]),
+    "S145SN009": dict(lit="S145_SN009:LIT210", corr="S145:SN009_AI", vib=_VIT("S145SN009:VIT350", "ABCDE"), h=20.0,
+                      alim=["S145FE014:SIT101"], chancador="S145CR010", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT115", "S145BN013:LIT118"]),
+    "S145SN010": dict(lit="S145_SN0010:LIT211", corr="S145:SN010_AI", vib=_VIT("S145SN010:VIT400", "ABCDE"), h=20.0,
+                      alim=["S145FE015:SIT121"], chancador="S145CR011", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT115", "S145BN013:LIT118"]),
+}
+HARNERO_ON = 15.0          # A: corriente sobre esto = harnero operando (normal 40-55 A)
+NIVEL_ALZA_MIN = 10.0      # puntos de %: el máximo debe superar al nivel previo (mediana) en al menos esto
+NIVEL_MAX_VALIDO = 100.5   # %: sobre esto es un peak de señal
+NIVEL_UNIR_SEG = 180       # s: lecturas sobre H separadas por menos de esto son el mismo episodio
+NIVEL_BASE_SEG = 1800      # s: ventana previa para el nivel y las señales de referencia
+NIVEL_PREVIO_SEG = 300     # s: el harnero debe venir operando al menos esto (no es la partida)
+NIVEL_CRIT_SEG = 300       # s: sobre H por esto o más = crítica
+NIVEL_CRIT_CORR = 8.0      # A: alza de la corriente del harnero que confirma la sobrecarga = crítica
+NIVEL_SOLO_CORR = 4.0      # A: alza de corriente que valida un episodio de una sola lectura sobre H
+NIVEL_CRIT_EVENTOS = 3     # episodios en los datos en memoria para pasar a crítica
+NIVEL_CRUCE_ANTES = 300    # s: las señales asociadas se miran desde 5 min antes del episodio
+NIVEL_CRUCE_DESPUES = 300  # s: ... hasta 5 min después
+NIVEL_VIB_VAR = 0.3        # variación relativa de la vibración que se informa (30 %)
+NIVEL_ALIM_VAR = 10.0      # puntos de %: cambio de velocidad del alimentador que se informa
+NIVEL_CR_ALZA = 5.0        # puntos de %: alza de la corriente del chancador que se informa
+NIVEL_CORREA_VAR = 10.0    # %: variación de la corriente de la correa que se informa
+NIVEL_TOLVA_VAR = 10.0     # puntos de %: cambio del nivel de la tolva que se informa
+NIVEL_GRAF_SEG = 2700      # s: el gráfico muestra 45 min antes del episodio
+
+
+def _pts_tag(por_tag: Dict[str, dict], tag: str, max_valido: float = None) -> List[list]:
+    return sorted((p for p in (por_tag.get((tag or "").upper()) or {}).get("puntos") or []
+                   if p[1] is not None and (max_valido is None or p[1] <= max_valido)), key=lambda p: p[0])
+
+
+def _nombre_equipo(tag: str) -> str:
+    """'S145FE014:SIT101' -> '145-FE-014', 'S145:SN009_AI' -> '145-SN-009'."""
+    m = re.search(r"(1[0-9]{2})[_:]?([A-Z]{2})0*(\d+)", tag.upper())
+    return f"{m.group(1)}-{m.group(2)}-{int(m.group(3)):03d}" if m else tag
+
+
+def _episodios_nivel(lit: List[list], h: float, operando) -> List[dict]:
+    """Tramos con el nivel sobre h (se unen lecturas separadas por menos de NIVEL_UNIR_SEG), con el harnero
+    operando desde NIVEL_PREVIO_SEG antes y un alza de al menos NIVEL_ALZA_MIN sobre la mediana previa."""
+    tramos, cur = [], None
+    for i, (t, v) in enumerate(lit):
+        if v >= h:
+            if cur and t - cur["fin"] <= NIVEL_UNIR_SEG:
+                cur["fin"], cur["n"] = t, cur["n"] + 1
+                if v > cur["max"]:
+                    cur["max"], cur["t_max"] = v, t
+            else:
+                cur = dict(ini=t, fin=t, n=1, max=v, t_max=t)
+                tramos.append(cur)
+        elif cur and cur["fin"] == lit[i - 1][0]:
+            cur["fin_real"] = t        # primera lectura bajo h: fin del tramo
+    out = []
+    for e in tramos:
+        e.setdefault("fin_real", e["fin"])
+        if not operando(e["ini"], NIVEL_PREVIO_SEG):
+            continue
+        base = _mediana([v for _, v in _en(lit, e["ini"] - NIVEL_BASE_SEG, e["ini"] - 60)])
+        if base is None or e["max"] - base < NIVEL_ALZA_MIN:
+            continue
+        e["base"] = base
+        e["dur"] = max(e["fin_real"] - e["ini"], 0)
+        out.append(e)
+    return out
+
+
+def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dict]:
+    lit = _pts_tag(por_tag, cfg["lit"], NIVEL_MAX_VALIDO)
+    corr = _pts_tag(por_tag, cfg["corr"])
+    if len(lit) < 2 or not corr:
+        return None
+    h = cfg["h"]
+    corr_f = _valor_fn(corr)
+
+    def operando(t, previo):
+        """Harnero operando en t y en los `previo` s anteriores (con corriente registrada)."""
+        if (corr_f(t) or 0) <= HARNERO_ON or (corr_f(t - previo) or 0) <= HARNERO_ON:
+            return False
+        return all(v > HARNERO_ON for _, v in _en(corr, t - previo, t))
+
+    def alza_corriente(ep):
+        cb = _mediana([v for _, v in _en(corr, ep["ini"] - NIVEL_BASE_SEG, ep["ini"] - 60)])
+        ce = [v for _, v in _en(corr, ep["ini"] - 60, ep["fin_real"] + 60)]
+        return max(ce) - cb if cb is not None and ce else 0.0
+
+    # Una sola lectura sobre H es un peak de señal, salvo que la corriente del harnero lo confirme
+    eps = [x for x in _episodios_nivel(lit, h, operando) if x["n"] >= 2 or alza_corriente(x) >= NIVEL_SOLO_CORR]
+    if not eps:
+        return None
+    e = eps[-1]
+    ini, fin, base = e["ini"], e["fin_real"], e["base"]
+    a_ref, b_ref = ini - NIVEL_BASE_SEG, ini - 60                  # referencia: la media hora previa
+    a_ev, b_ev = ini - NIVEL_CRUCE_ANTES, fin + NIVEL_CRUCE_DESPUES  # evento y sus alrededores
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    hh = lambda t: _iso(t)[11:16]
+    nombre = _nombre_equipo(eq)
+    g_a, g_b = ini - NIVEL_GRAF_SEG, min(max(fin + 1800, ini + 3600), max(p[0] for p in lit + corr))
+    g_b = max(g_b, fin + 60)
+    series = [dict(tag=cfg["lit"], nombre=f"Nivel mineral {cfg['lit'].split(':')[-1]} [%]", eje="vib",
+                   puntos=[[t, round(v, 1)] for t, v in _en(lit, g_a, g_b)]),
+              dict(tag=cfg["corr"], nombre="Corriente harnero [A]", eje="otro",
+                   puntos=[[t, round(v, 1)] for t, v in _en(corr, g_a, g_b)])]
+    hallazgos, contexto = [], {}
+    # Corriente del harnero: alza frente a la mediana previa y detención posterior
+    c_base = _mediana([v for _, v in _en(corr, a_ref, b_ref)])
+    c_ev = _en(corr, ini - 60, b_ev)
+    c_max = max(c_ev, key=lambda p: p[1]) if c_ev else None
+    alza_corr = (c_max[1] - c_base) if c_max and c_base is not None else None
+    parada = next((t for t, v in _en(corr, ini, fin + NIVEL_CRUCE_DESPUES) if v <= HARNERO_ON), None)
+    contexto["corriente"] = dict(tag=cfg["corr"], antes=round(c_base, 1) if c_base is not None else None,
+                                 maximo=round(c_max[1], 1) if c_max else None, alza=round(alza_corr, 1) if alza_corr is not None else None,
+                                 detencion=_iso(parada) if parada else None)
+    if alza_corr is not None and alza_corr >= 2:
+        txt_corr = (f"Corriente del harnero subió de {fmt(c_base, 0)} a {fmt(c_max[1], 0)} [A] (+{fmt(alza_corr, 0)} A"
+                    f" a las {hh(c_max[0])}).")
+    elif c_base is not None:
+        txt_corr = f"Corriente del harnero sin alza ({fmt(c_base, 0)} [A] antes, máximo {fmt(c_max[1] if c_max else c_base, 0)} [A])."
+    else:
+        txt_corr = ""
+    if parada:
+        txt_corr += f" El harnero se detuvo a las {hh(parada)}."
+    # Vibraciones del harnero: cambio de la mediana durante el episodio (el harnero ahogado pierde amplitud)
+    vibs = []
+    for vt in cfg.get("vib", []):
+        vp = _pts_tag(por_tag, vt)
+        vb = _mediana([v for _, v in _en(vp, a_ref, b_ref)])
+        en_ev = [v for _, v in _en(vp, ini - 60, fin + 120)]
+        if vb is None or not en_ev or vb < 0.5:
+            continue
+        v_min, v_max = min(en_ev), max(en_ev)
+        if v_min <= vb * (1 - NIVEL_VIB_VAR):
+            vibs.append((vt, "bajó", vb, v_min, vp))
+        elif v_max >= vb * (1 + NIVEL_VIB_VAR) and v_max - vb >= 0.5:
+            vibs.append((vt, "subió", vb, v_max, vp))
+    if vibs:
+        hallazgos.append("vibración " + ", ".join(f"{vt.split(':')[-1]} {d} de {fmt(vb)} a {fmt(vx)}" for vt, d, vb, vx, _ in vibs))
+        for vt, _, _, _, vp in vibs[:3]:
+            series.append(dict(tag=vt, nombre=f"Vibración {vt.split(':')[-1]}", eje="propia", puntos=[[t, round(v, 2)] for t, v in _en(vp, g_a, g_b)]))
+    contexto["vibraciones"] = [dict(tag=vt, cambio=d, antes=round(vb, 2), evento=round(vx, 2)) for vt, d, vb, vx, _ in vibs]
+    # Alimentadores: aceleraron antes del episodio, bajaron o se detuvieron
+    for ft in cfg.get("alim", []):
+        fp = _pts_tag(por_tag, ft)
+        fb = _mediana([v for _, v in _en(fp, a_ref, ini - NIVEL_CRUCE_ANTES)])
+        f_antes = [v for _, v in _en(fp, ini - NIVEL_CRUCE_ANTES, ini)]
+        f_ev = [(t, v) for t, v in _en(fp, ini, b_ev)]
+        if fb is None or not (f_antes or f_ev):
+            continue
+        n_fe = _nombre_equipo(ft)
+        txt = None
+        if f_ev and min(v for _, v in f_ev) <= FEEDER_ON < fb:
+            t_d = next(t for t, v in f_ev if v <= FEEDER_ON)
+            txt = f"alimentador {n_fe} detenido a las {hh(t_d)} (venía a {fmt(fb, 0)} [%])"
+        elif f_antes and max(f_antes) - fb >= NIVEL_ALIM_VAR:
+            txt = f"alimentador {n_fe} aceleró antes del alza de {fmt(fb, 0)} a {fmt(max(f_antes), 0)} [%]"
+        elif f_ev and fb - min(v for _, v in f_ev) >= NIVEL_ALIM_VAR:
+            txt = f"alimentador {n_fe} bajó de {fmt(fb, 0)} a {fmt(min(v for _, v in f_ev), 0)} [%]"
+        if txt:
+            hallazgos.append(txt)
+            series.append(dict(tag=ft, nombre=f"Velocidad {n_fe} [%]", eje="otro", puntos=[[t, round(v, 1)] for t, v in _en(fp, g_a, g_b)]))
+    # Chancador de la línea: alza de corriente o peaks sobre 100 %
+    cr = cfg.get("chancador")
+    mt = (CHANCADORES_FILTRO.get(cr) or {}).get("motor")
+    if mt:
+        mp = _pts_tag(por_tag, mt)
+        mb = _mediana([v for _, v in _en(mp, a_ref, b_ref)])
+        m_ev = _en(mp, a_ev, b_ev)
+        if mb is not None and m_ev:
+            m_max = max(v for _, v in m_ev)
+            contexto["chancador"] = dict(tag=mt, antes=round(mb, 1), maximo=round(m_max, 1))
+            if m_max - mb >= NIVEL_CR_ALZA or (m_max >= 100 > mb):
+                hallazgos.append(f"corriente chancador {_nombre_equipo(cr)} subió de {fmt(mb, 0)} a {fmt(m_max, 0)} [%]")
+                series.append(dict(tag=mt, nombre=f"Corriente {_nombre_equipo(cr)} [%]", eje="otro", puntos=[[t, round(v, 1)] for t, v in _en(mp, g_a, g_b)]))
+            elif max(v for _, v in m_ev) <= MOTOR_ON < mb:
+                hallazgos.append(f"chancador {_nombre_equipo(cr)} detenido")
+    # Pesómetro de la línea: variación del tonelaje
+    pes = PESOMETRO_LINEA.get(cr)
+    if pes:
+        wp = _pts_tag(por_tag, pes[0])
+        wb = _mediana([v for _, v in _en(wp, a_ref, b_ref)])
+        w_ev = [v for _, v in _en(wp, a_ev, b_ev)]
+        if wb and wb > 100 and w_ev:
+            w_max, w_min = max(w_ev), min(w_ev)
+            miles = lambda v: f"{v:,.0f}".replace(",", ".")
+            contexto["pesometro"] = dict(tag=pes[0], antes=round(wb), maximo=round(w_max), minimo=round(w_min))
+            if (w_max / wb - 1) * 100 >= PESOMETRO_VAR:
+                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) subió de {miles(wb)} a {miles(w_max)} [t/h]")
+            elif (1 - w_min / wb) * 100 >= 3 * PESOMETRO_VAR:
+                hallazgos.append(f"pesómetro línea {pes[2]} ({pes[1]}) bajó de {miles(wb)} a {miles(w_min)} [t/h]")
+            if any(pes[1] in x for x in hallazgos):
+                series.append(dict(tag=pes[0], nombre=f"Pesómetro {pes[1]} [t/h]", eje="propia", puntos=[[t, round(v)] for t, v in _en(wp, g_a, g_b)]))
+    # Correa de distribución de la línea: variación de la corriente
+    if cfg.get("correa"):
+        ct, cn = cfg["correa"]
+        cp = _pts_tag(por_tag, ct)
+        cb = _mediana([v for _, v in _en(cp, a_ref, b_ref)])
+        c_e = [v for _, v in _en(cp, a_ev, b_ev)]
+        if cb and cb > 5 and c_e:
+            c_hi, c_lo = max(c_e), min(c_e)
+            if (c_hi / cb - 1) * 100 >= NIVEL_CORREA_VAR:
+                hallazgos.append(f"corriente correa {cn} subió de {fmt(cb, 0)} a {fmt(c_hi, 0)}")
+            elif (1 - c_lo / cb) * 100 >= NIVEL_CORREA_VAR:
+                hallazgos.append(f"corriente correa {cn} bajó de {fmt(cb, 0)} a {fmt(c_lo, 0)}")
+    # Tolva que alimenta al harnero: cambio de nivel
+    for tt in cfg.get("tolva", []):
+        tp = _pts_tag(por_tag, tt, NIVEL_MAX_VALIDO)
+        tb = _mediana([v for _, v in _en(tp, a_ref, b_ref)])
+        t_e = [v for _, v in _en(tp, a_ev, b_ev)]
+        if tb is not None and t_e:
+            if max(t_e) - tb >= NIVEL_TOLVA_VAR:
+                hallazgos.append(f"nivel tolva {_nombre_equipo(tt)} ({tt.split(':')[-1]}) subió de {fmt(tb, 0)} a {fmt(max(t_e), 0)} [%]")
+            elif tb - min(t_e) >= NIVEL_TOLVA_VAR:
+                hallazgos.append(f"nivel tolva {_nombre_equipo(tt)} ({tt.split(':')[-1]}) bajó de {fmt(tb, 0)} a {fmt(min(t_e), 0)} [%]")
+    contexto["hallazgos"] = hallazgos
+    # Nivel: crítica si la corriente confirma la sobrecarga, si se sostiene, si el harnero se detuvo o si se repite
+    n = len(eps)
+    motivos = []
+    if alza_corr is not None and alza_corr >= NIVEL_CRIT_CORR:
+        motivos.append("corriente")
+    if e["dur"] >= NIVEL_CRIT_SEG:
+        motivos.append("sostenido")
+    if parada:
+        motivos.append("detención")
+    if n >= NIVEL_CRIT_EVENTOS:
+        motivos.append("repetido")
+    nivel = "crit" if motivos else "warn"
+    dur_txt = f"{fmt(e['dur'] / 60)} min" if e["dur"] >= 60 else f"{e['dur']:.0f} s"
+    texto = (f"{nombre}: Alza de nivel de mineral en el harnero a {fmt(e['max'])} [%] a las {hh(e['t_max'])} "
+             f"(H {fmt(h, 0)} %, nivel previo {fmt(base)} %), sobre H durante {dur_txt} con el harnero operando. "
+             + txt_corr + _texto_cruce(hallazgos, " Sin cambios en vibraciones, alimentador, chancador, pesómetro ni tolva."))
+    if n >= 2:
+        texto += f" {n} episodios en las últimas {fmt((lit[-1][0] - lit[0][0]) / 3600, 0)} h ({', '.join(hh(x['ini']) for x in eps[-8:])})."
+    texto += (" Posible sobrecarga o embancamiento del harnero: revisar alimentación, mallas y descarga."
+              if nivel == "crit" else " Revisar alimentación del harnero.")
+    return dict(texto=texto, tipo="nivel_harnero", titulo="Alza de nivel de mineral", contexto=contexto, equipo=eq, nombre=nombre,
+                tag=cfg["lit"], nivel=nivel, motivos=motivos, valor=round(e["max"], 1), unidad="%", t=_iso(e["t_max"]), t_seg=e["t_max"],
+                inicio=_iso(ini), duracion_s=round(e["dur"]), nivel_previo=round(base, 1), n_eventos=n, eventos=[_iso(x["ini"]) for x in eps],
+                corriente_antes=contexto["corriente"]["antes"], corriente_max=contexto["corriente"]["maximo"],
+                corriente_alza=contexto["corriente"]["alza"], detencion=contexto["corriente"]["detencion"],
+                limite_h=h, limite_nombre=f"H nivel {fmt(h, 0)} %", marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
+
+
 def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
@@ -1072,6 +1343,24 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
                 out.append(d)
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma diferencial {eq}: {type(e).__name__}: {e}")
+    niveles = []
+    for eq, cfg in HARNEROS.items():
+        try:
+            nv = evaluar_nivel_harnero(eq, cfg, por_tag)
+            if nv:
+                niveles.append(nv)
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma nivel harnero {eq}: {type(e).__name__}: {e}")
+    # Alza de nivel en otro harnero a la vez (±10 min): se menciona (misma alimentación o línea)
+    for a in niveles:
+        otros = [b for b in niveles if b is not a and abs(b["t_seg"] - a["t_seg"]) <= OTRO_CR_SEG]
+        if otros:
+            a["simultaneos"] = [dict(equipo=b["nombre"], t=b["t"]) for b in otros]
+            a["texto"] = a["texto"].replace(" Posible sobrecarga", " Alza de nivel también en " + ", ".join(
+                f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + ". Posible sobrecarga", 1).replace(
+                " Revisar alimentación del harnero.", " Alza de nivel también en " + ", ".join(
+                f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + ". Revisar alimentación del harnero.", 1)
+    out.extend(niveles)
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
         previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
