@@ -3487,7 +3487,7 @@ async function cargarAlarmasGlobal() {
       // Eventos (anillo de rebote): solo los ocurridos dentro de la ventana elegida
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
-        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta'].includes(x.tipo) && x.t < desdeEv) return;
+        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero'].includes(x.tipo) && x.t < desdeEv) return;
         const tag = canonTag(x.tag);
         const eqId = equipoIdDeTag(tag);
         if (!eqId) return;
@@ -3864,8 +3864,33 @@ function filaDiferencialMotores(a) {
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
 }
+// Alza del nivel de mineral en un harnero, cruzada con su corriente, vibraciones, alimentador, chancador y línea
+function filaNivelHarnero(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const clave = a.tag + '@' + x.tipo;
+  const dur = x.duracion_s >= 60 ? fmtValor(x.duracion_s / 60) + ' min' : x.duracion_s + ' s';
+  const sub = `Nivel previo ${fmtValor(x.nivel_previo)} % · sobre H ${dur}${x.n_eventos > 1 ? ` · ${x.n_eventos} episodios` : ''}`;
+  const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
+  const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
+      <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
+      <div>${graficoAnilloRebote(x)}</div>
+    </details>`;
+  const corr = x.corriente_max != null
+    ? `Corriente ${fmtValor(x.corriente_max)} A<div class="pa-sub">${x.corriente_alza != null ? (x.corriente_alza >= 0 ? '+' : '') + fmtValor(x.corriente_alza) + ' A' : ''}${x.detencion ? ' · detenido ' + horaCorta(x.detencion) : ''}</div>`
+    : '-';
+  return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: combina varios sensores">${ICO_INTELIGENTE} Inteligente</td>
+    <td style="text-align:left;font-weight:600;">${a.short}</td>
+    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} %<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>${corr}</td>
+    <td>${escHtml(x.limite_nombre || '')}</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
+}
 function filaAlarmaInteligente(a) {
   const x = a.intel;
+  if (x.tipo === 'nivel_harnero') return filaNivelHarnero(a);
   if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
   if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
   if (x.tipo === 'peaks_100' || x.tipo === 'uph_anormal') return filaEventoChancador(a);
