@@ -301,6 +301,9 @@ body.modo-movil #movilApp { display: block; max-width: 640px; margin: 0 auto; pa
 .mv-eq-val small { display: block; font-weight: normal; color: var(--muted); font-size: 0.72rem; }
 .mv-dot { width: 12px; height: 12px; border-radius: 50%; background: #94a3b8; flex: none; }
 .mv-dot.on { background: #22c55e; } .mv-dot.off { background: #ef4444; }
+.mv-dot.sin { background: transparent; }
+.mv-tag { display: block; color: var(--muted); font-size: 0.72rem; }
+.mv-sub-head { width: 100%; display: flex; justify-content: space-between; background: #f8fafc; color: var(--text); border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; font-weight: 600; text-align: left; }
 .mv-trend { margin-top: 8px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px; cursor: default; }
 .mv-trend canvas { width: 100%; display: block; }
 .mv-trend-tit { font-size: 0.8rem; font-weight: 600; margin-bottom: 4px; }
@@ -5270,41 +5273,47 @@ function mvHtmlEquipos() {
   return h;
 }
 
-// Húmeda (sin alarmas, como en la página completa): bombas del patio de estanques con su señal RUN
-// y corriente, y rectificadores con su corriente
-function mvHtmlHumeda() {
-  const filas = [];
-  HUMEDA_SENSORES.filter(r => r[4] === 'corriente' && (r[3] === 'HEW_Bombas' || /RECT\d+:II$/i.test(r[0]))).forEach(([tag, desc, uni, zona]) => {
-    const u = mvUltimo(tag);
-    let est = !u ? 'nd' : u.v >= (zona === 'HEW_Bombas' ? 1 : 0.5) ? 'on' : 'off';
-    const run = runDeCorriente(tag);
-    const ur = run ? mvUltimo(run) : null;
+// Húmeda (sin alarmas, como en la página completa): todos los sensores de la Nave EW, por los mismos
+// grupos que en la página completa. Bombas y rectificadores con punto verde/rojo (RUN o corriente).
+function mvFilaHumeda(r) {
+  const [tag, desc, uni, zona, cat] = r;
+  const u = mvUltimo(tag);
+  const esRun = /RUN/i.test(tag);
+  let est = null;
+  if (cat === 'corriente' && (zona === 'HEW_Bombas' || /RECT\d+:II$/i.test(tag))) {
+    est = !u ? 'nd' : u.v >= (zona === 'HEW_Bombas' ? 1 : 0.5) ? 'on' : 'off';
+    const run = runDeCorriente(tag), ur = run ? mvUltimo(run) : null;
     if (ur) est = ur.v >= 0.5 ? 'on' : 'off';
-    const nombre = zona === 'HEW_Bombas' ? 'Bomba ' + desc.replace(/\s*corriente bomba.*$/i, '') : desc.replace(/^Rect\d+\s*Corriente\s*/i, '');
-    filas.push({ tag, nombre, u, est, uni, grupo: zona === 'HEW_Bombas' ? 'Bombas patio de estanques' : 'Rectificadores' });
-  });
-  const nOn = filas.filter(f => f.est === 'on').length;
-  const sec = 'eq:humeda';
-  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('${sec}')">
-      <span>${mvAbierto[sec] ? '▼' : '▶'} Húmeda · Nave EW</span>
-      <span class="mv-resumen">${nOn}/${filas.length} operando</span></button>`;
-  if (mvAbierto[sec]) {
-    let grupo = '';
-    filas.forEach(f => {
-      if (f.grupo !== grupo) { grupo = f.grupo; h += `<h3 class="mv-area">${grupo}</h3>`; }
-      const clave = 'hu:' + f.tag;
-      const txt = f.est === 'on' ? 'operando' : f.est === 'off' ? 'detenido' : 'sin dato';
-      h += `<div class="mv-eq" onclick="mvAbrirTrend('${mvJs(clave)}', '${mvJs(f.tag)}', '${mvJs(f.nombre + ' · corriente')}')">
-          <div class="mv-eq-fila"><span class="mv-dot ${f.est}" title="${txt}"></span>
-            <span class="mv-eq-nom">${escHtml(f.nombre)}</span>
-            <span class="mv-eq-val">${f.u ? `${fmtValor(f.u.v)} ${f.uni}` : '—'}<small>${f.u ? f.u.hora : txt}</small></span></div>
-          ${mvTrend && mvTrend.clave === clave ? mvHtmlTrend() : ''}
-        </div>`;
-    });
-  }
-  return h + `</section>`;
+  } else if (esRun) est = !u ? 'nd' : u.v >= 0.5 ? 'on' : 'off';
+  const valor = !u ? '—' : esRun ? (u.v >= 0.5 ? 'En marcha' : 'Detenida') : `${fmtValor(u.v)}${uni ? ' ' + uni : ''}`;
+  const clave = 'hu:' + tag;
+  return `<div class="mv-eq" onclick="mvAbrirTrend('${mvJs(clave)}', '${mvJs(tag)}', '${mvJs(desc)}')">
+      <div class="mv-eq-fila">${est ? `<span class="mv-dot ${est}"></span>` : '<span class="mv-dot sin"></span>'}
+        <span class="mv-eq-nom">${escHtml(desc)}<small class="mv-tag">${escHtml(cortoHumeda(tag))}</small></span>
+        <span class="mv-eq-val">${valor}<small>${u ? u.hora : 'sin dato'}</small></span></div>
+      ${mvTrend && mvTrend.clave === clave ? mvHtmlTrend() : ''}
+    </div>`;
 }
-
+function mvHtmlHumeda() {
+  let h = '';
+  HUMEDA_AREAS.forEach(a => {
+    const sec = 'eq:humeda:' + a.id;
+    const sens = HUMEDA_SENSORES.filter(r => a.zonas.includes(r[3]));
+    const conDato = sens.filter(r => mvUltimo(r[0])).length;
+    h += `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('${mvJs(sec)}')">
+        <span>${mvAbierto[sec] ? '▼' : '▶'} Húmeda · ${escHtml(a.label)}</span>
+        <span class="mv-resumen">${sens.length} sensores${conDato < sens.length ? ` · ${conDato} con dato` : ''}</span></button>`;
+    if (mvAbierto[sec]) a.zonas.forEach(z => {
+      const lista = sens.filter(r => r[3] === z);
+      if (!lista.length) return;
+      const sz = 'hu:' + z;
+      h += `<button type="button" class="mv-sub-head" onclick="mvToggle('${mvJs(sz)}')"><span>${mvAbierto[sz] ? '▼' : '▶'} ${escHtml(HUMEDA_ZONA[z].nombre)}</span><span class="mv-resumen">${lista.length}</span></button>`;
+      if (mvAbierto[sz]) h += lista.map(mvFilaHumeda).join('');
+    });
+    h += `</section>`;
+  });
+  return h;
+}
 function mvHtmlSenal() {
   const lista = senalGlobal().filter(a => a.st !== 'hist').sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
   let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('senal')">
