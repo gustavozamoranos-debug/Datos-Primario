@@ -4745,7 +4745,7 @@ function filaEventoChancador(a) {
     <td style="text-align:left;font-weight:600;">${a.short}</td>
     <td style="text-align:left;white-space:normal;"><b>${titulo}</b><div class="pa-sub" style="text-align:left;">${sub}</div></td>
     <td style="${color}font-weight:600;">${valor}<div class="pa-sub">${horaCorta(x.t)}</div></td>
-    <td>${extra}<div class="pa-sub">${!peaks && x.setting != null ? 'Setting ' + fmtValor(x.setting) + ' mm' : ''}</div></td>
+    <td>${extra}<div class="pa-sub">${x.setting != null ? 'Setting ' + fmtValor(x.setting) + ' mm' : ''}${peaks && x.setting_cambio ? '<br>mod. ' + x.setting_cambio.t.slice(8, 10) + '-' + x.setting_cambio.t.slice(5, 7) + ' ' + (x.setting_cambio.aprox ? '~' : '') + horaCorta(x.setting_cambio.t) : ''}</div></td>
     <td>${lim}</td>
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;

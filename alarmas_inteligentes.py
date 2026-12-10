@@ -670,13 +670,87 @@ def _cruce_senales(eq: str, por_tag: Dict[str, dict], t_ep: float, fin: float, a
     return hallazgos, series_extra, contexto
 
 
+def _ts_resumen(v) -> Optional[float]:
+    """'2026-12-10 10:34:53+00' (hora local guardada como UTC, igual que los crudos) -> segundos."""
+    try:
+        return datetime.fromisoformat(str(v).replace(" ", "T")[:19]).replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _setting_ultimo(eq: str, por_tag: Dict[str, dict], fin: float, historial: Optional[Dict[str, List[dict]]] = None) -> Optional[dict]:
+    """Setting actual del chancador (último valor hasta fin) y su última modificación (Gustavo, 10-12-2026).
+    Busca el cambio primero en los crudos (12 h) y, si no lo hay, en los resúmenes horarios del setting
+    (historial: filas de resumenes del tag con fecha, hora, inicio, final, minimo, maximo, maximo_ts, minimo_ts)."""
+    zi_tag = ZI_CHANCADOR.get(eq)
+    if not zi_tag:
+        return None
+    zi = sorted((p for p in (por_tag.get(zi_tag.upper()) or {}).get("puntos") or [] if p[1] is not None and p[0] <= fin),
+                key=lambda p: p[0])
+    filas = sorted((historial or {}).get(zi_tag.upper()) or [], key=lambda f: (f.get("fecha") or "", f.get("hora") or 0))
+    if zi:
+        z_act = zi[-1][1]
+    else:
+        previas = [f for f in filas if f.get("final") is not None
+                   and _ts_resumen(f"{f.get('fecha')} {int(f.get('hora') or 0):02d}:00:00") is not None
+                   and _ts_resumen(f"{f.get('fecha')} {int(f.get('hora') or 0):02d}:00:00") <= fin]
+        if not previas:
+            return None
+        z_act = previas[-1]["final"]
+    out = dict(tag=zi_tag, actual=round(z_act, 2), cambio=None, desde_datos=None)
+    distinto = lambda v: v is not None and abs(v - z_act) >= SETTING_CAMBIO_MM
+    # 1) En los crudos
+    cambio = next(((t, v) for t, v in reversed(zi) if distinto(v)), None)
+    if cambio:
+        t_c = next((t for t, v in zi if t > cambio[0] and not distinto(v)), cambio[0])
+        out["cambio"] = dict(t=_iso(t_c), desde=round(cambio[1], 2), aprox=False)
+        return out
+    # 2) En los resúmenes horarios anteriores a los crudos
+    t0 = zi[0][0] if zi else fin
+    hora_seg = lambda f: _ts_resumen(f"{f.get('fecha')} {int(f.get('hora') or 0):02d}:00:00")
+    filas = [f for f in filas if hora_seg(f) is not None and hora_seg(f) < t0]
+    if filas:
+        out["desde_datos"] = _iso(hora_seg(filas[0]))
+    siguiente = None   # fila más nueva ya revisada (sin cambio)
+    for f in reversed(filas):
+        h = hora_seg(f)
+        if distinto(f.get("final")):
+            # El cambio fue después de esta hora: al inicio de la hora siguiente con datos
+            t_c = hora_seg(siguiente) if siguiente else (zi[0][0] if zi else h + 3600)
+            out["cambio"] = dict(t=_iso(t_c), desde=round(f["final"], 2), aprox=True)
+            return out
+        # Dentro de la hora: el último extremo que difiere del actual marca el momento del cambio
+        extremos = [(_ts_resumen(f.get(k + "_ts")), f.get(k)) for k in ("maximo", "minimo") if distinto(f.get(k))]
+        extremos = [(t, v) for t, v in extremos if t is not None]
+        if extremos or distinto(f.get("inicio")):
+            t_c, v_c = max(extremos) if extremos else (h, f.get("inicio"))
+            out["cambio"] = dict(t=_iso(t_c), desde=round(v_c, 2), aprox=not extremos)
+            return out
+        siguiente = f
+    return out
+
+
+def _texto_setting(s: Optional[dict]) -> str:
+    if not s:
+        return ""
+    fmt = lambda v: f"{v:.2f}".replace(".", ",")
+    c = s.get("cambio")
+    if c:
+        f = c["t"]
+        cuando = f"{f[8:10]}-{f[5:7]} {'~' if c.get('aprox') else ''}{f[11:16]}"
+        return f" Setting actual {fmt(s['actual'])} [mm], última modificación {cuando} (desde {fmt(c['desde'])} [mm])."
+    d = s.get("desde_datos")
+    return f" Setting actual {fmt(s['actual'])} [mm], sin modificaciones" + (f" desde el {d[8:10]}-{d[5:7]}." if d else " en los datos disponibles.")
+
+
 def _texto_cruce(hallazgos: List[str], sin_cambios: str = "") -> str:
     if hallazgos:
         return " Señales asociadas: " + "; ".join(hallazgos) + "."
     return sin_cambios
 
 
-def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optional[dict]:
+def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict],
+                    historial_setting: Optional[Dict[str, List[dict]]] = None) -> Optional[dict]:
     umbral, carga = PEAKS_UMBRAL.get(eq), CARGA_CHANCADOR.get(eq)
     motor = sorted((p for p in (por_tag.get(motor_tag.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
     if not umbral or len(motor) < 2:
@@ -729,7 +803,11 @@ def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> Optio
     series_extra += extra
     contexto.update(ctx)
     texto += _texto_cruce(hallazgos, " Sin cambios en setting, pesómetro, presión de aceite, temperaturas ni chancador primario.")
-    return dict(texto=texto, tipo="peaks_100", contexto=contexto, equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
+    st = _setting_ultimo(eq, por_tag, fin, historial_setting)
+    contexto["setting_ultimo"] = st
+    texto += _texto_setting(st)
+    return dict(texto=texto, tipo="peaks_100", contexto=contexto,
+                setting=st["actual"] if st else None, setting_cambio=(st or {}).get("cambio"), equipo=eq, tag=motor_tag, nivel="crit" if dur >= PEAKS_CRIT_SEG else "warn",
                 valor=n_max, t=_iso(fin), t_seg=fin, limite_h=100.0, limite_nombre="100 %", marca="último peak",
                 umbral=umbral, mediana=round(med, 1), maximo=round(v_max, 1), inicio=_iso(ini - PEAKS_VENTANA),
                 duracion_h=round(dur / 3600, 2), g_desde=a, g_hasta=b,
@@ -1348,7 +1426,7 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
                 limite_h=h, limite_nombre=f"H nivel {fmt(h, 0)} %", marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
 
 
-def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
+def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
     for eq, cfg in CHANCADORES_FILTRO.items():
@@ -1368,7 +1446,7 @@ def evaluar_todo(filas_crudos: List[dict]) -> List[dict]:
     for eq in CHANCADORES_ANILLO:
         motor_tag = CHANCADORES_FILTRO[eq]["motor"]
         try:
-            p = evaluar_peaks100(eq, motor_tag, por_tag)
+            p = evaluar_peaks100(eq, motor_tag, por_tag, historial_setting)
             if p:
                 out.append(p)
             out.extend(evaluar_uph(eq, motor_tag, por_tag))
