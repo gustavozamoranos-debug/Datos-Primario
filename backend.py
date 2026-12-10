@@ -673,11 +673,35 @@ def _liberar_memoria():
         pass
 
 
+_setting_cache = {"t": 0.0, "data": None}
+
+
+def _historial_setting():
+    """Resúmenes horarios de los settings (ZI) de los chancadores 2rios y 3rios de los últimos 30 días,
+    para la última modificación del setting en la alarma de peaks cuando no está en los crudos (cache 30 min)."""
+    if time.time() - _setting_cache["t"] < 1800 and _setting_cache["data"] is not None:
+        return _setting_cache["data"]
+    tags = sorted(set(alarmas_inteligentes.ZI_CHANCADOR.values()))
+    desde = (date.today() - timedelta(days=30)).isoformat()
+    try:
+        filas = _fetch_all(lambda: supabase.table("resumenes")
+                           .select("tag,fecha,hora,inicio,final,minimo,maximo,maximo_ts,minimo_ts")
+                           .in_("tag", tags).gte("fecha", desde).order("fecha").order("hora").order("tag"))
+        data = {}
+        for f in filas:
+            data.setdefault((f.get("tag") or "").upper(), []).append(f)
+    except Exception as e:
+        print(f"WARN historial setting: {type(e).__name__}: {e}")
+        data = _setting_cache["data"] or {}
+    _setting_cache.update(t=time.time(), data=data)
+    return data
+
+
 def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
     try:
-        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas)
+        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas, _historial_setting() if supabase else None)
     except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
