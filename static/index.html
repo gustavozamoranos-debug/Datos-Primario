@@ -130,6 +130,12 @@
 .empty-filter { font-size: 0.8rem; color: var(--muted); padding: 10px 4px; text-align: center; }
 .view-banner { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
 button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+/* Estado de marcha de una bomba (señal RUN) junto a su corriente */
+.run-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
+.run-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.run-on { background: #dcfce7; color: #166534; } .run-on .run-dot { background: #22c55e; }
+.run-off { background: #fee2e2; color: #991b1b; } .run-off .run-dot { background: #ef4444; }
+.run-nd { background: #f1f5f9; color: #64748b; } .run-nd .run-dot { background: #94a3b8; }
 button.con-alarmas { background: #dc2626 !important; }
 button.con-problemas { background: #4f46e5 !important; }
 .card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
@@ -1988,6 +1994,197 @@ function sensoresPlanta(eq, conEquipo) {
   }));
 }
 
+// Húmeda: sensores de la pantalla «Global Nave EW» de ProcessBook (analisis global EW.PDI, macro ListarTagsDisplay,
+// 10-12-2026) más la corriente de cada bomba del patio de estanques. [tag, descripción, unidad, zona, categoría]
+const HUMEDA_SENSORES = [
+  ["S500:IQI001_ACC", "Rect1 IQI001 Totalizador de Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
+  ["S500:IQI002_ACC", "Rect2 IQI002 Totalizador de Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
+  ["S500:IQI003_ACC", "Rect3 IQI003 Totalizador de Corriente Rectificador 3", "kA", "HEW_Rect", "corriente"],
+  ["S500:IQI004_ACC", "Rect4 IQI004 Totalizador de Corriente Rectificador 4", "kA", "HEW_Rect", "corriente"],
+  ["S500RECT01:II", "Rect1 Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
+  ["S500RECT02:II", "Rect2 Corriente Rectificador 2", "kA", "HEW_Rect", "corriente"],
+  ["S500RECT03:II", "Rect3 Corriente Rectificador 3", "kA", "HEW_Rect", "corriente"],
+  ["S500RECT04:II", "Rect4 Corriente Rectificador 4", "kA", "HEW_Rect", "corriente"],
+  ["S400:FIT270", "TK001 FIT270 Caudal Electrolito Rico a Celdas Bancos 1 y 2", "m³/h", "HEW_Bancos", "flujo"],
+  ["S400:FIT280", "TK001 FIT280 Caudal Electrolito Rico a Celdas Bancos 3 y 4", "m³/h", "HEW_Bancos", "flujo"],
+  ["S400:TIT265", "TIT265 Temperatura Electrolito ALIM CELDAS", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:FIT001", "BCO1 FIT001 CAUDAL ELECTROLITO A BANCO 1", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT011", "BCO1 FIT011 CAUDAL ELECTROLITO A BANCO 1", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT051", "BCO2 FIT051 CAUDAL ELECTROLITO A BANCO 2", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT061", "BCO2 FIT061 CAUDAL ELECTROLITO A BANCO 2", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT101", "BCO3 FIT101 CAUDAL ELECTROLITO A BANCO 3", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT111", "BCO3 FIT111 CAUDAL ELECTROLITO A BANCO 3", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT151", "BCO4 FIT151 CAUDAL ELECTROLITO A BANCO 4", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:FIT161", "BCO4 FIT161 CAUDAL ELECTROLITO A BANCO 4", "m³/h", "HEW_Bancos", "flujo"],
+  ["S500:TIT002A", "BCO1 TIT002A ELECTROLITO RICO A BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT002B", "BCO1 TIT002B ELECTROLITO RICO A BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT012A", "BCO1 TIT012A ELECTROLITO RET. BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT012B", "BCO1 TIT012B ELECTROLITO RET. BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT052A", "Rect2 TIT052A ELECTROLITO RICO A BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT052B", "Rect2 TIT052B ELECTROLITO RICO A BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT062A", "Rect2 TIT062A ELECTROLITO RET. BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT062B", "Rect2 TIT062B ELECTROLITO RET. BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT102A", "Rect3 TIT102A ELECTROLITO RICO A BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT102B", "Rect3 TIT102B ELECTROLITO RICO A BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT112A", "Rect3 TIT112A ELECTROLITO RET. BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT112B", "Rect3 TIT112B ELECTROLITO RET. BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT152A", "TIT152A TEMP. ELECTROLITO ALIM. CELDAS", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT152B", "TIT152B ELECTROLITO POBRE BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT162A", "TIT162A ELECTROLITO RICO A BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
+  ["S500:TIT162B", "TIT162B ELECTROLITO RICO A BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
+  ["S400:FIT110", "HX009 FIT110 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
+  ["S400:FIT120", "HX010 FIT120 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
+  ["S400:FIT130", "HX012 FIT130 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
+  ["S400:PDIT072", "HX008 PDIT072 Presion Diferencial Electrolito Intercambiador", "kPa", "HEW_HX", "presiones"],
+  ["S400:PIT080", "FL010/013 PIT080 Presion Electrolito rico a Filtro", "kPa", "HEW_HX", "presiones"],
+  ["S400:TIT052A", "HX008 TIT052A Temperatura Electrolito Rico", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT052B", "HX008 TIT052B Temperatura Electrolito Rico", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT052C", "HX011 TIT052C Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT065", "HX007 TIT065 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT075", "HX008 TIT075 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT085", "HX011 TIT085 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT115", "HX009 TIT115 Temperatura Electrolito Rico a Bancos 1 y 2", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT125", "HX010 TIT125 Temperatura Electrolito Rico a Bancos 3 y 4", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT135", "HX012 TIT135 Temperatura Electrolito Rico a Banco", "°C", "HEW_HX", "temperaturas"],
+  ["S400:TIT002", "TK004 TIT002 Temperatura Electrolito Rico Estanque", "°C", "HEW_TK", "temperaturas"],
+  ["S400TK001:FIT002", "TK001 Caudal acido a estanque TK001", "m³/h", "HEW_TK", "flujo"],
+  ["S400TK001:LIT202", "TK001 Nivel Electrolito Rico Estanque Circulacion", "%", "HEW_TK", "nivel"],
+  ["S400TK004:LIT001", "TK004 LIT001 400: TK004 Nivel Electrolito Rico Estanque", "%", "HEW_TK", "nivel"],
+  ["S400PP001:AI", "TK001 PP001 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP001:RUN", "TK001 PP001 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP002:AI", "TK001 PP002 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP002:RUN", "TK001 PP002 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP003:AI", "TK001 PP003 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP003:RUN", "TK001 PP003 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP004:AI", "TK001 PP004 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP004:RUN", "TK001 PP004 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP005:AI", "TK001 PP005 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP005:RUN", "TK001 PP005 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP006:AI", "TK001 PP006 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP006:RUN", "TK001 PP006 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP007014:AI", "TK001 PP007 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP007014:RUN", "TK001 PP007014 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP008014:AI", "TK001 PP008 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP008014:RUN", "TK001 PP008014 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP009001:AI", "TK001 PP009 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP009001:RUN", "TK001 PP009001 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP011001:II", "TK004 PP011 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP011001:RUN", "TK004 PP011 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP011001:SP", "SetPoint PP011 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
+  ["S400PP011001:ST", "TK004 PP011 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
+  ["S400PP012001:II", "TK004 PP012 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP012001:RUN", "TK004 PP012 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP012001:SP", "SetPoint PP012 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
+  ["S400PP012001:ST", "TK004 PP012 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
+  ["S400PP013001:II", "TK004 PP013 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP013001:RUN", "TK004 PP013 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP013001:SP", "SetPoint PP013 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
+  ["S400PP013001:ST", "TK004 PP013 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
+  ["S400PP014001:II", "TK004 PP014 corriente bomba", "A", "HEW_Bombas", "corriente"],
+  ["S400PP014001:RUN", "TK004 PP014 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
+  ["S400PP014001:SP", "SetPoint PP014 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
+  ["S400PP014001:ST", "TK004 PP014 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
+  ["LIMS:500AX001", "Analisis Cu+2, g/l ENTRADA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
+  ["LIMS:500AX003", "Analisis Cu+2, g/l SALIDA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
+  ["LIMS:500AX004", "Analisis Cu+2, g/l SALIDA CELDAS COMERCIALES BANCO 3 y 4 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
+  ["LIMS:500AX005", "Analisis H+, g/l ENTRADA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
+  ["LIMS:500AX007", "Analisis H+, g/l SALIDA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
+  ["LIMS:500AX008", "Analisis H+, g/l SALIDA CELDAS COMERCIALES BANCO 3 y 4 c/4 horas", "g/l", "HEW_LIMS", "analisis"]
+];
+// [id, área, nombre de la zona]
+const HUMEDA_ZONAS = [
+  ["HEW_Rect", "Nave EW", "Rectificadores"],
+  ["HEW_Bancos", "Nave EW", "Bancos de celdas: flujos y temperaturas"],
+  ["HEW_HX", "Nave EW", "Intercambiadores y filtros"],
+  ["HEW_TK", "Nave EW", "Estanques TK-001 y TK-004"],
+  ["HEW_Bombas", "Nave EW", "Bombas patio de estanques"],
+  ["HEW_LIMS", "Nave EW", "Análisis químicos (LIMS)"]
+];
+const HUMEDA_ZONA = {};
+HUMEDA_ZONAS.forEach(([id, area, nombre]) => { HUMEDA_ZONA[id] = { id, area, nombre }; });
+const HUMEDA_INFO = {};
+HUMEDA_SENSORES.forEach(r => { if (!HUMEDA_INFO[r[0].toUpperCase()]) HUMEDA_INFO[r[0].toUpperCase()] = r; });
+const CAT_HUMEDA = {
+  corriente: { label: 'Corriente', color: '#f97316' },
+  estado: { label: 'Estado (marcha / válvulas)', color: '#64748b' },
+  flujo: { label: 'Flujo / caudal', color: '#22c55e' },
+  nivel: { label: 'Nivel', color: '#3b82f6' },
+  presiones: { label: 'Presiones', color: '#14b8a6' },
+  temperaturas: { label: 'Temperaturas', color: '#ef4444' },
+  analisis: { label: 'Análisis químicos', color: '#a855f7' },
+  valvulas: { label: 'Válvulas (% abertura)', color: '#eab308' },
+  velocidad: { label: 'Velocidad / tasa', color: '#06b6d4' },
+  otros: { label: 'Otros', color: '#0ea5e9' },
+};
+// Bomba de un tag, para unir la corriente con su señal RUN:
+// "S400PP007014:AI" y "S400PP007014:RUN" -> "400PP007"; "S622:PP017_RUN" -> "622PP017"
+function bombaHumeda(tag) {
+  const m = String(tag).toUpperCase().match(/^S?(\d{3})\D*?:?(PP\d{3})/);
+  return m ? m[1] + m[2] : null;
+}
+const HUMEDA_RUN = {};
+HUMEDA_SENSORES.forEach(r => { if (/RUN/i.test(r[0]) && bombaHumeda(r[0])) HUMEDA_RUN[bombaHumeda(r[0])] = r[0]; });
+function runDeCorriente(tag) {
+  const r = HUMEDA_INFO[String(tag).toUpperCase()];
+  return r && r[4] === 'corriente' ? HUMEDA_RUN[bombaHumeda(tag)] || null : null;
+}
+// Estado según la señal RUN (1 = funcionando, 0 = detenido) en la última hora con dato
+function estadoRun(runTag) {
+  const T = runTag.toUpperCase();
+  const rows = currentData.filter(r => (r.tag || '').toUpperCase() === T);
+  if (!rows.length) return null;
+  const ult = rows.reduce((a, b) => (`${a.fecha}${String(a.hora).padStart(2, '0')}` >= `${b.fecha}${String(b.hora).padStart(2, '0')}` ? a : b));
+  const v = ult.final != null ? ult.final : ult.promedio;
+  return v == null ? null : v >= 0.5;
+}
+// Indicador verde (operando) / rojo (detenido) junto a la corriente de una bomba
+function badgeRun(tag) {
+  const run = runDeCorriente(tag);
+  if (!run) return '';
+  const e = estadoRun(run);
+  const [cls, txt] = e == null ? ['run-nd', 'sin dato'] : e ? ['run-on', 'operando'] : ['run-off', 'detenido'];
+  return ` <span class="run-badge ${cls}" title="${run}: ${txt}"><span class="run-dot"></span>${txt}</span>`;
+}
+// Nombre corto: el sensor, con el equipo delante cuando lo hay ("PP001 AI", "TK001 LIT202", "TIT265")
+function cortoHumeda(tag) {
+  const [base, ...resto] = tag.split(':');
+  const sen = resto.join(':');
+  if (!sen) return tag;
+  const eq = /^(SCWF|LIMS)$/i.test(base) ? '' : base.replace(/^[SC]?\d{3}_?/i, '');
+  return eq ? `${eq} ${sen}` : sen;
+}
+function sensoresHumeda(zonas, conZona) {
+  const vistos = new Set();
+  return HUMEDA_SENSORES.filter(r => zonas.includes(r[3])).filter(r => {
+    const k = r[0].toUpperCase();   // en la vista de un área, un tag compartido por dos zonas va una vez
+    if (vistos.has(k)) return false;
+    vistos.add(k); return true;
+  }).map(([tag, desc, uni, zona, cat]) => ({
+    tag, short: cortoHumeda(tag),
+    desc: desc + (uni ? ` [${uni}]` : ''), params: 1, vars: 3, cat, zona
+  }));
+}
+// Prefijos para pedir al servidor solo estos tags: si una zona tiene 6 o más tags con la misma
+// base («S310RE:…», «SCWF:…») se pide la base completa; si no, cada tag.
+function prefijosHumeda(zonas) {
+  const tags = [...new Set(HUMEDA_SENSORES.filter(r => zonas.includes(r[3])).map(r => r[0]))];
+  const porBase = {};
+  tags.forEach(t => { const b = t.split(':')[0]; (porBase[b] = porBase[b] || []).push(t); });
+  const out = [];
+  Object.entries(porBase).forEach(([b, ts]) => {
+    if (ts.length >= 6 && /[A-Z]/i.test(b.slice(1))) out.push(b.replace(/[^A-Za-z0-9_]/g, '_') + '_');
+    else ts.forEach(t => out.push(t.replace(/[^A-Za-z0-9_]/g, '_')));
+  });
+  return [...new Set(out)].join(',');
+}
+// Áreas de la sección Húmeda, en orden, con sus zonas
+const HUMEDA_AREAS = [];
+HUMEDA_ZONAS.forEach(([id, area]) => {
+  let a = HUMEDA_AREAS.find(x => x.label === area);
+  if (!a) { a = { id: 'H_' + area.replace(/[^A-Za-z0-9]/g, ''), label: area, zonas: [] }; HUMEDA_AREAS.push(a); }
+  a.zonas.push(id);
+});
+
 const EQUIPOS = [
   { id: 'primario', label: 'Chancador primario', titulo: 'Monitoreo Chancado Primario', prefijos: 'S110CR,C120' },
   { id: 'secundarios', label: 'Harneros secundarios (todos)', titulo: 'Harneros secundarios', prefijos: PREF_HARN_SEC, grupo: ['S140SN001', 'S140SN002', 'S140SN003'] },
@@ -2003,6 +2200,12 @@ const EQUIPOS = [
     ...g.eqs.map(e => ({ id: e, area: gid === 'tambores' ? 'tambores' : 'chancado', label: (/TB\d+$/.test(e) ? 'Tripper ' : '') + nombrePlanta(e), titulo: `${tipoPlanta(e)} ${nombrePlanta(e)}`, prefijos: prefijosPlanta([e]), planta: e })),
   ]),
 ];
+// Húmeda: por cada área, «(todas)» con sus zonas como categorías y cada zona por separado
+HUMEDA_AREAS.forEach(a => {
+  if (a.zonas.length > 1)
+    EQUIPOS.push({ id: a.id, area: 'humeda', label: `${a.label} (todas)`, titulo: `Húmeda · ${a.label}`, prefijos: prefijosHumeda(a.zonas), grupoHumeda: a.zonas });
+  a.zonas.forEach(z => EQUIPOS.push({ id: z, area: 'humeda', label: HUMEDA_ZONA[z].nombre, titulo: `Húmeda · ${a.label} · ${HUMEDA_ZONA[z].nombre}`, prefijos: prefijosHumeda([z]), humeda: z }));
+});
 EQUIPOS.forEach(e => { if (!e.area) e.area = 'chancado'; });
 // Secciones del selector y sus subcategorías
 const AREAS = [
@@ -2014,6 +2217,9 @@ const AREAS = [
     ['Correas', ['correasChanc', ...PLANTA_GRUPOS.correasChanc.eqs]]] },
   { id: 'tambores', label: 'Tambores acidificadores', grupos: [['', ['tambores', ...PLANTA_GRUPOS.tambores.eqs]]] },
   { id: 'ripios', label: 'Ripios', grupos: [['', ['RC001']], ['Correas', ['correas', ...RIPIOS_CORREAS]], ['Otros equipos', ['ME001', 'ME002', 'TB001']]] },
+  // Húmeda todavía no entra al panel de alarmas ni al de problemas de señal (Gustavo, 10-12-2026)
+  { id: 'humeda', label: 'Húmeda', sinPaneles: true,
+    grupos: HUMEDA_AREAS.map(a => [a.label, [...(a.zonas.length > 1 ? [a.id] : []), ...a.zonas]]) },
 ];
 let equipoId = localStorage.getItem('equipo') || 'primario';
 if (!EQUIPOS.find(e => e.id === equipoId)) equipoId = 'primario';
@@ -2032,6 +2238,23 @@ function sensoresHarnero(eq, conEquipo) {
   }));
 }
 function construirStructure(eqDef) {
+  if (eqDef.humeda) {
+    const sens = sensoresHumeda([eqDef.humeda], false), out = {};
+    Object.entries(CAT_HUMEDA).forEach(([id, c]) => {
+      const lista = sens.filter(x => x.cat === id);
+      if (lista.length) out[id] = { label: c.label, color: c.color, sensors: lista };
+    });
+    return out;
+  }
+  if (eqDef.grupoHumeda) {
+    const out = {}, vistos = new Set();
+    eqDef.grupoHumeda.forEach(z => {
+      const lista = sensoresHumeda([z], true).filter(x => !vistos.has(x.tag.toUpperCase()));
+      lista.forEach(x => vistos.add(x.tag.toUpperCase()));
+      if (lista.length) out[z] = { label: HUMEDA_ZONA[z].nombre, color: '#0ea5e9', sensors: lista };
+    });
+    return out;
+  }
   if (eqDef.planta) {
     const sens = sensoresPlanta(eqDef.planta, false), out = {};
     Object.entries(CAT_PLANTA).forEach(([id, c]) => {
@@ -2085,6 +2308,7 @@ const TAG_CANON = {};
   .forEach(st => Object.values(st).forEach(c => c.sensors.forEach(x => { TAG_CANON[normTag(x.tag)] = x.tag; })));
 RIPIOS_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
 PLANTA_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
+HUMEDA_SENSORES.forEach(r => { if (!TAG_CANON[normTag(r[0])]) TAG_CANON[normTag(r[0])] = r[0]; });
 function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
 let STRUCTURE = construirStructure(equipoActual());
@@ -2459,7 +2683,7 @@ function renderSensorList() {
         const opacity = s.hasData ? '1' : '0.55';
         html += `<div class="sensor-item ${active}" style="opacity:${opacity}" onclick="toggleSelect('${s.tag}', event)">
           <div class="sensor-info">
-            <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeCalidad(s.tag)}</div>
+            <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeRun(s.tag)}${badgeCalidad(s.tag)}</div>
             <div class="sensor-meta">${s.desc}</div>
           </div>
         </div>`;
@@ -2613,7 +2837,7 @@ function renderMultiDetail() {
 
     html += `
       <div class="card" id="card-${normTag(tag)}">
-        <h2>${info ? info.short : tag} <span style="font-weight:normal;font-size:0.9rem;color:var(--muted);">· ${info ? info.desc : ''}</span></h2>
+        <h2>${info ? info.short : tag}${badgeRun(tag)} <span style="font-weight:normal;font-size:0.9rem;color:var(--muted);">· ${info ? info.desc : ''}</span></h2>
         <table class="hours-table">
           <thead><tr><th style="text-align:left;">Variable ${filterMenu}</th>${headers}</tr></thead>
           <tbody>${body}</tbody>
@@ -3249,7 +3473,7 @@ function dibujarPI() {
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tendencia" font-family="Tahoma, Verdana, sans-serif">`;
   svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#808080"/>`;
-  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().planta ? nombrePlanta(equipoActual().planta) : equipoActual().grupoPlanta ? equipoActual().titulo : equipoActual().area === 'ripios' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
+  svg += `<text x="6" y="16" font-size="13" fill="#ffffff">${equipoActual().harnero ? equipoActual().harnero.slice(1) : equipoActual().planta ? nombrePlanta(equipoActual().planta) : equipoActual().grupoPlanta ? equipoActual().titulo : equipoActual().area === 'ripios' || equipoActual().area === 'humeda' ? equipoActual().label : (equipoActual().grupo ? equipoActual().titulo : "110-CR-001")}</text>`;
   svg += `<rect x="${left}" y="${top}" width="${iw}" height="${ih}" fill="none" stroke="#000" stroke-width="1"/>`;
 
   // Grilla vertical con intervalos de tiempo redondos
@@ -3623,7 +3847,7 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
   let html = `<div class="pa-areas">`;
   // Columnas del panel: Chancado con Tambores acidificadores debajo a la izquierda, Ripios a la derecha
   const enCols = new Set(PA_COLUMNAS.flat());
-  const cols = [...PA_COLUMNAS, ...AREAS.filter(a => !enCols.has(a.id)).map(a => [a.id])];
+  const cols = [...PA_COLUMNAS, ...AREAS.filter(a => !enCols.has(a.id) && !a.sinPaneles).map(a => [a.id])];
   cols.forEach(col => {
   html += `<div class="pa-col">`;
   col.map(id => AREAS.find(a => a.id === id)).filter(Boolean).forEach(area => {
