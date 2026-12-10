@@ -261,9 +261,75 @@ button.con-problemas { background: #4f46e5 !important; }
 .turno-tabla td:first-child { color: #1e3a8a; font-weight: 600; }
 .turno-tabla td.num { background: #000; color: #fff; text-align: right; font-weight: 700; min-width: 60px; border: 2px solid #f5f0c8; }
 .turno-tabla td.uni { color: #1e3a8a; font-size: 12px; }
+
+/* ===== Vista para celular ===== */
+#movilApp { display: none; }
+.btn-vista-movil { display: none; }
+@media (max-width: 760px) { .btn-vista-movil { display: inline-block; } }
+body.modo-movil { background: #f1f5f9; }
+body.modo-movil > header, body.modo-movil > #status, body.modo-movil > .layout { display: none !important; }
+body.modo-movil #movilApp { display: block; max-width: 640px; margin: 0 auto; padding: 0 10px 40px; font-size: 15px; }
+.mv-head { position: sticky; top: 0; z-index: 5; background: #f1f5f9; display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 8px; gap: 8px; }
+.mv-titulo { font-size: 1.15rem; font-weight: 700; }
+.mv-acciones { display: flex; gap: 6px; }
+.mv-acciones button { padding: 8px 12px; font-size: 0.9rem; }
+.mv-acciones .mv-sec-btn { background: #fff; color: var(--text); border: 1px solid var(--border); }
+.mv-h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 4px 6px; }
+.mv-sec { background: #fff; border: 1px solid var(--border); border-radius: 10px; margin-top: 10px; overflow: hidden; }
+.mv-sec-head { width: 100%; display: flex; justify-content: space-between; align-items: center; background: #fff; color: var(--text); border: 0; border-radius: 0; padding: 13px 12px; font-size: 1rem; font-weight: 600; text-align: left; }
+.mv-resumen { font-weight: normal; color: var(--muted); font-size: 0.85rem; display: inline-flex; align-items: center; gap: 4px; }
+.mv-cuenta { min-width: 24px; text-align: center; border-radius: 12px; padding: 1px 8px; font-size: 0.85rem; font-weight: 700; background: #e2e8f0; color: #334155; }
+.mv-cuenta.crit { background: #FFC7CE; color: #9C0006; } .mv-cuenta.warn { background: #FFEB9C; color: #9C5700; } .mv-cuenta.ok { background: #dcfce7; color: #166534; }
+.mv-ventana { padding: 0 12px 6px; color: var(--muted); font-size: 0.85rem; }
+.mv-ventana select { padding: 3px 6px; font-size: 0.85rem; }
+.mv-area { margin: 8px 12px 4px; font-size: 0.85rem; color: var(--muted); }
+.mv-alarma, .mv-senal { margin: 6px 10px 8px; padding: 10px; border-radius: 8px; border-left: 5px solid #f59e0b; background: #fffbeb; }
+.mv-alarma.crit, .mv-senal.crit { border-left-color: #dc2626; background: #fef2f2; }
+.mv-alarma { cursor: pointer; }
+.mv-al-top { display: flex; gap: 8px; align-items: center; margin-bottom: 3px; }
+.mv-nivel { font-size: 0.75rem; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: #FFEB9C; color: #9C5700; }
+.mv-nivel.crit { background: #FFC7CE; color: #9C0006; }
+.mv-al-eq { font-weight: 600; font-size: 0.9rem; }
+.mv-al-desc { font-size: 0.9rem; }
+.mv-al-sub { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+.mv-al-val { font-size: 0.85rem; margin-top: 4px; }
+.mv-eq { border-top: 1px solid var(--border); padding: 10px 12px; cursor: pointer; }
+.mv-eq-fila { display: flex; align-items: center; gap: 8px; }
+.mv-eq-nom { flex: 1; font-size: 0.92rem; }
+.mv-eq-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mv-eq-val small { display: block; font-weight: normal; color: var(--muted); font-size: 0.72rem; }
+.mv-dot { width: 12px; height: 12px; border-radius: 50%; background: #94a3b8; flex: none; }
+.mv-dot.on { background: #22c55e; } .mv-dot.off { background: #ef4444; }
+.mv-trend { margin-top: 8px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px; cursor: default; }
+.mv-trend canvas { width: 100%; display: block; }
+.mv-trend-tit { font-size: 0.8rem; font-weight: 600; margin-bottom: 4px; }
+.mv-nota { color: var(--muted); font-size: 0.8rem; }
+.mv-ok { color: #15803d; font-weight: 600; margin: 4px 12px 12px; }
+.mv-error { color: #b91c1c; margin: 4px 12px 12px; }
+.mv-tabs { display: flex; gap: 6px; margin: 2px 0 4px; }
+.mv-tabs button { flex: 1; background: #fff; color: var(--text); border: 1px solid var(--border); padding: 9px; font-size: 0.95rem; font-weight: 600; }
+.mv-tabs button.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+#mvResumen { display: none; }
+body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEstado { display: none; }
+.mv-res-ctl { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mv-res-ctl label { font-size: 0.8rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.mv-res-ctl label.ancho { grid-column: 1 / -1; }
+.mv-res-ctl label.check { flex-direction: row; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--text); }
+.mv-res-ctl select { width: 100%; padding: 8px; font-size: 0.95rem; }
+#mvResumen #status:empty { display: none; }
+#mvResumen #status { margin-top: 8px; }
+#mvResumen #main .card { padding: 10px; margin-top: 10px; border-radius: 10px; }
+#mvResumen #main h2 { font-size: 1.05rem; }
+#mvResumen #main h2 > button, #mvResumen .view-banner { display: none; }
+#mvResumen .hours-table.resumen-auto { width: 100%; min-width: 0; }
+#mvResumen .hours-table.resumen-auto th, #mvResumen .hours-table.resumen-auto td { padding: 6px 8px; white-space: normal; }
+#mvResumen .hours-table.resumen-auto td:nth-child(2), #mvResumen .hours-table.resumen-auto td:nth-child(3) { white-space: nowrap; }
+#mvResumen .resumen-con-peaks { display: block; }
+#mvResumen .resumen-con-peaks > div { min-width: 0; }
 </style>
 </head>
 <body>
+<div id="movilApp"><div id="mvTop"></div><div id="mvEstado"></div><div id="mvResumen"><div id="mvResCtl"></div></div></div>
 <header>
   <div>
     <h1 id="titulo">Monitoreo Chancado Primario</h1>
@@ -283,6 +349,7 @@ button.con-problemas { background: #4f46e5 !important; }
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
+    <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
     <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
 </header>
@@ -526,7 +593,7 @@ function setVentana(val) {
 }
 
 
-let notifPermission = Notification.permission;
+let notifPermission = 'Notification' in window ? Notification.permission : 'denied';
 let lastNotified = new Set();
 
 function requestNotifPermission() {
@@ -567,7 +634,8 @@ function checkAndNotify(alerts) {
   const aviso = (titulo, body, alClic) => {
     // requireInteraction: el aviso queda en pantalla hasta que el usuario lo cierre o haga clic
     // (sin esto, Windows/Chrome lo ocultan a los pocos segundos).
-    const n = new Notification(titulo, { body, icon, requireInteraction: true });
+    let n;
+    try { n = new Notification(titulo, { body, icon, requireInteraction: true }); } catch (e) { return; }   // Chrome de Android no lo permite
     n.onclick = () => { window.focus(); alClic(); n.close(); };
   };
   if (nuevas.length > 4) {
@@ -615,6 +683,7 @@ async function cargarCalidad() {
   } catch (e) { calidadError = e.message; console.warn('Calidad de señal:', e.message); }
   actualizarBotonSenal();
   if (viewMode === 'senal') renderPanelSenal();
+  renderMovil();
 }
 function calidadDe(tag) {
   const t = (tag || '').toUpperCase();
@@ -2501,6 +2570,7 @@ function ajustarPorFeedback(s) {
 // Actualización continua de datos cada 60 segundos
 setInterval(() => {
   if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
+  if (MODO_MOVIL && mvPantalla !== 'resumen') return;   // celular: solo con el resumen abierto
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
   if (fechaInput.value) cargar();
 }, 60000);
@@ -3794,6 +3864,7 @@ async function cargarAlarmasGlobal() {
   }
   if (viewMode === 'alarmas') renderPanelAlarmas();
   else if (viewMode === 'senal') renderPanelSenal();   // valor actual de las enviadas desde alarmas
+  renderMovil();
 }
 
 let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado (por panel)
@@ -5050,15 +5121,328 @@ function enfocarSensorPendiente() {
   if (currentData.length) enfocarTag = null;   // con datos ya cargados no se vuelve a mover
 }
 
-document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
-document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
-setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
+// ===== Vista simplificada para celular =====
+// Se abre sola en pantallas angostas, salvo que el usuario elija «Página completa» (vuelve con «Vista celular»).
+// Muestra alarmas activas, estado de equipos, problemas de señal y una tendencia de 12 h al tocar.
+// Usa los mismos datos y reglas que los paneles de la página completa (Gustavo, 10-12-2026).
+const MOVIL_ANGOSTA = window.matchMedia('(max-width: 760px)').matches;
+const MODO_MOVIL = MOVIL_ANGOSTA && localStorage.getItem('vista') !== 'completa';
+let mvAbierto = JSON.parse(localStorage.getItem('mvAbierto') || '{"alarmas":true}');
+let mvTrend = null;   // { clave, tag, titulo }
+let mvPantalla = localStorage.getItem('mvPantalla') === 'resumen' ? 'resumen' : 'estado';
+let mvEquipoRes = localStorage.getItem('mvEquipoRes') || 'primario';
+if (!EQUIPOS.find(e => e.id === mvEquipoRes)) mvEquipoRes = 'primario';
+let mvResumenIniciado = false;
+let mvCrudos = {};    // tag -> { en, pts }
 
-initEquipos();
-depurarSeleccion();
-renderSensorList();
-cargarCalidad();
-setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
+function irVistaCompleta() {
+  localStorage.setItem('vista', 'completa');
+  location.reload();
+}
+function irVistaMovil() {
+  localStorage.removeItem('vista');
+  location.reload();
+}
+function mvToggle(sec) {
+  mvAbierto[sec] = !mvAbierto[sec];
+  localStorage.setItem('mvAbierto', JSON.stringify(mvAbierto));
+  renderMovil();
+}
+// Corriente que dice si el equipo está operando
+function mvCorrienteTag(eqId) {
+  if (eqId === 'primario') return 'S110CR001:II';
+  const e = EQUIPOS.find(x => x.id === eqId);
+  if (!e) return null;
+  if (e.harnero) return corrienteHarnero(e.harnero);
+  const fuente = e.ripios ? RIPIOS_SENSORES : PLANTA_SENSORES;
+  const c = fuente.find(x => x[3] === eqId && x[4] === 'corriente' && !/DIF/i.test(x[0]));
+  return c ? c[0] : null;
+}
+// Último valor de un sensor: el crudo más reciente del detector de señal o, si no, el del resumen horario
+function mvUltimo(tag) {
+  const T = canonTag(tag).toUpperCase();
+  const q = calidadData[T];
+  if (q && q.ultimo && q.ultimo.v != null) return { v: Number(q.ultimo.v), hora: horaCorta(q.ultimo.t) };
+  const u = ultimoAlarmas[T];
+  return u ? { v: Number(u.v), hora: u.actualizado ? horaActualizado(u.actualizado) : '' } : null;
+}
+function mvNombreEq(eqId) {
+  const e = EQUIPOS.find(x => x.id === eqId);
+  if (!e) return eqId || '';
+  if (e.id === 'primario') return 'Chancador primario';
+  if (e.harnero) return 'Harnero ' + e.label;
+  if (e.planta) return `${tipoPlanta(e.planta)} ${nombrePlanta(e.planta)}`;
+  if (RIPIOS_CORREAS.includes(e.id)) return 'Correa ' + e.label;
+  return e.label;
+}
+function mvEquiposArea(area) {
+  return area.grupos.flatMap(([, ids]) => ids).filter(id => {
+    const e = EQUIPOS.find(x => x.id === id);
+    return e && !e.grupo && !e.grupoRipios && !e.grupoPlanta;
+  });
+}
+function mvNivelTxt(a) {
+  const n = (a.alarma && a.alarma.nivel) || '';
+  return n === 'Inteligente' ? 'Inteligente' : n === 'Usuario' ? 'Usuario' : n || (a.st === 'crit' ? 'Crítica' : 'Alerta');
+}
+function mvJs(x) { return String(x).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+
+function mvHtmlAlarmas() {
+  const lista = [...alarmasGlobal].sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
+  const nCrit = lista.filter(a => a.st === 'crit').length;
+  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('alarmas')">
+      <span>${mvAbierto.alarmas ? '▼' : '▶'} Alarmas activas</span>
+      <span class="mv-cuenta ${nCrit ? 'crit' : lista.length ? 'warn' : 'ok'}">${lista.length}</span></button>`;
+  if (!mvAbierto.alarmas) return h + `</section>`;
+  h += `<div class="mv-ventana">Últimas <select onchange="setVentana(this.value)">${[1, 2, 4, 8, 12].map(v => `<option value="${v}" ${ventanaHoras === v ? 'selected' : ''}>${v} h</option>`).join('')}</select></div>`;
+  if (alarmasGlobalError) h += `<p class="mv-error">No se pudieron cargar las alarmas: ${escHtml(alarmasGlobalError)}</p>`;
+  else if (!alarmasGlobalEn) h += `<p class="mv-nota">Cargando…</p>`;
+  else if (!lista.length) h += `<p class="mv-ok">✓ Sin alarmas presentes</p>`;
+  AREAS.filter(ar => !ar.sinPaneles).forEach(ar => {
+    const deArea = lista.filter(a => a.area === ar.id);
+    if (!deArea.length) return;
+    h += `<h3 class="mv-area">${ar.label} · ${deArea.length}</h3>`;
+    deArea.forEach(a => {
+      const t = textoAlarma(a);
+      const clave = 'al:' + a.tag + ':' + (a.intel ? a.intel.tipo : '');
+      const desc = a.intel ? (a.intel.titulo || t.desc) : t.desc;
+      const actual = a.actual != null && !a.intel ? `${fmtValor(a.actual)}${t.uni}` : '';
+      h += `<div class="mv-alarma ${a.st}" onclick="mvAbrirTrend('${mvJs(clave)}', '${mvJs(a.tag)}', '${mvJs(a.short + ' · ' + desc)}')">
+          <div class="mv-al-top"><span class="mv-nivel ${a.st}">${escHtml(mvNivelTxt(a))}</span><span class="mv-al-eq">${escHtml(mvNombreEq(a.eqId))}</span></div>
+          <div class="mv-al-desc"><b>${escHtml(a.short)}</b> · ${escHtml(desc)}</div>
+          ${a.intel && a.intel.texto ? `<div class="mv-al-sub">${escHtml(a.intel.texto)}</div>` : ''}
+          <div class="mv-al-val">${t.valor ? `Alarma <b>${t.valor}</b>${t.hora ? ' a las ' + t.hora : ''}` : (t.hora ? 'a las ' + t.hora : '')}
+            ${actual ? ` · Ahora <b>${actual}</b>` : ''}${t.limite && !a.intel ? ` · Límite ${escHtml(t.limite)}` : ''}</div>
+          ${mvTrend && mvTrend.clave === clave ? mvHtmlTrend() : ''}
+        </div>`;
+    });
+  });
+  return h + `</section>`;
+}
+
+function mvHtmlEquipos() {
+  let h = '';
+  AREAS.filter(ar => !ar.sinPaneles).forEach(ar => {
+    const ids = mvEquiposArea(ar);
+    const filas = ids.map(id => {
+      const tag = mvCorrienteTag(id);
+      const u = tag ? mvUltimo(tag) : null;
+      const est = !u ? 'nd' : u.v >= UMBRAL_MOTOR_ON ? 'on' : 'off';
+      const al = alarmasGlobal.filter(a => a.eqId === id);
+      const crit = al.some(a => a.st === 'crit');
+      return { id, tag, u, est, al, crit };
+    });
+    const nOn = filas.filter(f => f.est === 'on').length;
+    const nAl = filas.reduce((s, f) => s + f.al.length, 0);
+    const sec = 'eq:' + ar.id;
+    h += `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('${sec}')">
+        <span>${mvAbierto[sec] ? '▼' : '▶'} ${ar.label}</span>
+        <span class="mv-resumen">${nOn}/${filas.length} operando${nAl ? ` · <span class="mv-cuenta ${filas.some(f => f.crit) ? 'crit' : 'warn'}">${nAl}</span>` : ''}</span></button>`;
+    if (mvAbierto[sec]) {
+      filas.forEach(f => {
+        const clave = 'eq:' + f.id;
+        const txt = f.est === 'on' ? 'operando' : f.est === 'off' ? 'detenido' : 'sin dato';
+        h += `<div class="mv-eq" ${f.tag ? `onclick="mvAbrirTrend('${mvJs(clave)}', '${mvJs(f.tag)}', '${mvJs(mvNombreEq(f.id) + ' · corriente')}')"` : ''}>
+            <div class="mv-eq-fila"><span class="mv-dot ${f.est}" title="${txt}"></span>
+              <span class="mv-eq-nom">${escHtml(mvNombreEq(f.id))}</span>
+              ${f.al.length ? `<span class="mv-cuenta ${f.crit ? 'crit' : 'warn'}" title="Alarmas">${f.al.length}</span>` : ''}
+              <span class="mv-eq-val">${f.u ? `${fmtValor(f.u.v)} %` : '—'}<small>${f.u ? f.u.hora : txt}</small></span></div>
+            ${mvTrend && mvTrend.clave === clave ? mvHtmlTrend() : ''}
+          </div>`;
+      });
+    }
+    h += `</section>`;
+  });
+  return h;
+}
+
+function mvHtmlSenal() {
+  const lista = senalGlobal().filter(a => a.st !== 'hist').sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
+  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('senal')">
+      <span>${mvAbierto.senal ? '▼' : '▶'} Problemas de señal</span>
+      <span class="mv-cuenta ${lista.length ? 'warn' : 'ok'}">${lista.length}</span></button>`;
+  if (!mvAbierto.senal) return h + `</section>`;
+  if (calidadError && !calidadGenerado) h += `<p class="mv-error">No se pudo cargar: ${escHtml(calidadError)}</p>`;
+  else if (!calidadGenerado) h += `<p class="mv-nota">Cargando…</p>`;
+  else if (!lista.length) h += `<p class="mv-ok">✓ Sin problemas de señal</p>`;
+  lista.forEach(a => {
+    const reglas = [...new Set(a.problemas.filter(p => p.activo).map(p => REGLA_LABEL[p.regla] || p.regla))].join(', ');
+    h += `<div class="mv-senal ${a.st}"><div><b>${escHtml(a.short)}</b> · ${escHtml(mvNombreEq(a.eqId))}</div>
+        <div class="mv-al-sub">${escHtml(reglas)}${a.ultimo && a.ultimo.v != null ? ` · último ${fmtValor(a.ultimo.v)}` : ''}</div></div>`;
+  });
+  return h + `</section>`;
+}
+
+function mvHtmlTrend() {
+  return `<div class="mv-trend" onclick="event.stopPropagation()"><div class="mv-trend-tit">${escHtml(mvTrend.titulo)} · últimas 12 h</div>
+      <canvas id="mvCanvas" height="170"></canvas><div id="mvTrendMsg" class="mv-nota"></div></div>`;
+}
+async function mvAbrirTrend(clave, tag, titulo) {
+  if (mvTrend && mvTrend.clave === clave) { mvTrend = null; renderMovil(); return; }
+  mvTrend = { clave, tag, titulo };
+  renderMovil();
+  const T = canonTag(tag).toUpperCase();
+  const c = mvCrudos[T];
+  if (!c || Date.now() - c.en > 55000) {
+    const msg = document.getElementById('mvTrendMsg'); if (msg) msg.textContent = 'Cargando…';
+    try {
+      const pref = tag.replace(/[^A-Za-z0-9_]/g, '_');
+      const res = await fetch(`/api/crudos?prefijos=${encodeURIComponent(pref)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Error');
+      const fila = (data.crudos || []).find(x => canonTag(x.tag || '').toUpperCase() === T);
+      mvCrudos[T] = { en: Date.now(), pts: fila ? (fila.puntos || []).map(([s, v]) => ({ t: crudoAMs(s), v: v == null ? null : Number(v) })) : [] };
+    } catch (e) {
+      mvCrudos[T] = { en: 0, pts: [], error: e.message };
+    }
+  }
+  mvDibujarTrend();
+}
+function mvDibujarTrend() {
+  const cv = document.getElementById('mvCanvas');
+  if (!cv || !mvTrend) return;
+  const T = canonTag(mvTrend.tag).toUpperCase();
+  const c = mvCrudos[T];
+  const msg = document.getElementById('mvTrendMsg');
+  if (!c) return;
+  const hasta = Date.now(), desde = hasta - 12 * 3600e3;
+  const pts = c.pts.filter(p => p.t >= desde && p.v != null && isFinite(p.v));
+  if (!pts.length) { if (msg) msg.textContent = c.error ? 'No se pudo cargar: ' + c.error : 'Sin datos de las últimas 12 h para esta señal.'; cv.style.display = 'none'; return; }
+  if (msg) msg.textContent = '';
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 300, H = 170;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const u = UMBRALES[mvTrend.tag] || UMBRALES[T] || {};
+  const lims = [['alarma_alta_alta', '#dc2626'], ['alarma_alta', '#f59e0b'], ['alarma_baja', '#f59e0b'], ['alarma_bajo_bajo', '#dc2626']]
+    .filter(([k]) => u[k] != null).map(([k, col]) => ({ v: Number(u[k]), col }));
+  let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
+  lims.forEach(l => { if (l.v <= hi * 1.3 + 1 && l.v >= lo - Math.abs(lo) * 0.3 - 1) { lo = Math.min(lo, l.v); hi = Math.max(hi, l.v); } });
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const L = 40, R = 8, Tp = 8, B = 20, w = W - L - R, h = H - Tp - B;
+  const x = t => L + (t - desde) / (hasta - desde) * w, y = v => Tp + (hi - v) / (hi - lo) * h;
+  g.font = '10px system-ui, sans-serif'; g.fillStyle = '#64748b'; g.strokeStyle = '#e2e8f0'; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, yy = y(v);
+    g.beginPath(); g.moveTo(L, yy); g.lineTo(W - R, yy); g.stroke();
+    g.textAlign = 'right'; g.fillText(fmtValor(v), L - 4, yy + 3);
+  }
+  g.textAlign = 'center';
+  for (let k = 0; k <= 12; k += 3) {
+    const t = desde + k * 3600e3, d = new Date(t);
+    g.fillText(`${pad2(d.getHours())}:${pad2(d.getMinutes())}`, Math.min(Math.max(x(t), L + 12), W - R - 14), H - 6);
+  }
+  lims.forEach(l => { if (l.v < lo || l.v > hi) return; g.strokeStyle = l.col; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(L, y(l.v)); g.lineTo(W - R, y(l.v)); g.stroke(); });
+  g.setLineDash([]); g.strokeStyle = '#f97316'; g.lineWidth = 1.6; g.beginPath();
+  pts.forEach((p, i) => { const xx = x(p.t), yy = y(p.v); if (i && p.t - pts[i - 1].t > 15 * 60e3) g.moveTo(xx, yy); else if (i) g.lineTo(xx, yy); else g.moveTo(xx, yy); });
+  g.stroke();
+  const ult = pts[pts.length - 1];
+  g.fillStyle = '#1e293b'; g.textAlign = 'right'; g.font = 'bold 11px system-ui, sans-serif';
+  g.fillText(`Último ${fmtValor(ult.v)}`, W - R - 2, Tp + 11);
+}
+
+function renderMovil() {
+  if (!MODO_MOVIL) return;
+  const cont = document.getElementById('movilApp');
+  if (!cont) return;
+  const enAlarmas = alarmasGlobalEn ? horaActualizado(alarmasGlobalEn) : '—';
+  const sc = window.scrollY;
+  document.body.classList.toggle('mv-pant-resumen', mvPantalla === 'resumen');
+  const nAl = alarmasGlobal.length, crit = alarmasGlobal.some(a => a.st === 'crit');
+  document.getElementById('mvTop').innerHTML = `<div class="mv-head"><div><div class="mv-titulo">Monitoreo planta</div>
+        <div class="mv-nota">Alarmas al ${enAlarmas}</div></div>
+        <div class="mv-acciones"><button type="button" onclick="mvActualizar(this)" title="Actualizar">↻</button>
+        <button type="button" class="mv-sec-btn" onclick="irVistaCompleta()">Página completa</button></div></div>
+      <div class="mv-tabs"><button type="button" class="${mvPantalla === 'estado' ? 'activo' : ''}" onclick="mvSetPantalla('estado')">Estado${nAl ? ` <span class="mv-cuenta ${crit ? 'crit' : 'warn'}">${nAl}</span>` : ''}</button>
+        <button type="button" class="${mvPantalla === 'resumen' ? 'activo' : ''}" onclick="mvSetPantalla('resumen')">Resumen de turno</button></div>`;
+  if (mvPantalla === 'estado') document.getElementById('mvEstado').innerHTML = `${mvHtmlAlarmas()}
+      <h2 class="mv-h2">Equipos</h2>
+      ${mvHtmlEquipos()}
+      ${mvHtmlSenal()}`;
+  window.scrollTo(0, sc);
+  if (mvTrend) mvDibujarTrend();
+}
+// ----- Resumen de turno en el celular: el mismo de la página completa, de un equipo a la vez -----
+function mvSetPantalla(p) {
+  mvPantalla = p;
+  localStorage.setItem('mvPantalla', p);
+  window.scrollTo(0, 0);
+  renderMovil();
+  if (p === 'resumen') mvIniciarResumen();
+}
+async function mvIniciarResumen() {
+  if (mvResumenIniciado) { mvPintarControles(); if (fechaInput.value) cargar(); return; }
+  mvResumenIniciado = true;
+  viewMode = 'resumen'; summaryMode = true;
+  mvAplicarEquipo(mvEquipoRes, false);
+  mvPintarControles();
+  await cargarFechas();   // elige el turno en curso y carga
+  mvPintarControles();
+  if (!fechaInput.value) document.getElementById('main').innerHTML = '<p class="mv-nota">No hay fechas con datos.</p>';
+}
+function mvAplicarEquipo(id, recargar = true) {
+  if (!EQUIPOS.find(e => e.id === id)) return;
+  mvEquipoRes = id;
+  localStorage.setItem('mvEquipoRes', id);
+  equipoId = id;   // solo en memoria: no cambia el equipo guardado de la página completa
+  STRUCTURE = construirStructure(equipoActual());
+  selectedTags = new Set();
+  Object.keys(summaryVisibleVars).forEach(k => delete summaryVisibleVars[k]);
+  currentData = [];
+  document.getElementById('main').innerHTML = '<p class="mv-nota" style="margin:12px 4px;">Cargando…</p>';
+  if (recargar && fechaInput.value) cargar();
+}
+function mvSetFiltro(cual, v) {
+  if (cual === 'alarma') filtroAlarma = v; else filtroDatos = v;
+  localStorage.setItem(cual === 'alarma' ? 'filtroAlarma' : 'filtroDatos', v ? '1' : '0');
+  const c = document.getElementById(cual === 'alarma' ? 'fltAlarma' : 'fltDatos'); if (c) c.checked = v;
+  if (currentData.length) renderResumenTurno();
+}
+function mvPintarControles() {
+  const ctl = document.getElementById('mvResCtl');
+  if (!ctl) return;
+  const opsEq = AREAS.map(a => `<optgroup label="${a.label}">` + a.grupos.flatMap(([, ids]) => ids).map(id => {
+    const e = EQUIPOS.find(x => x.id === id);
+    return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(e.label)}</option>` : '';
+  }).join('') + `</optgroup>`).join('');
+  const opsFecha = [...fechaInput.options].filter(o => o.value).slice(0, 31)
+    .map(o => `<option value="${o.value}" ${o.value === fechaInput.value ? 'selected' : ''}>${o.value}</option>`).join('');
+  ctl.className = 'mv-res-ctl';
+  ctl.innerHTML = `<label class="ancho">Equipo<select onchange="mvAplicarEquipo(this.value)">${opsEq}</select></label>
+      <label>Fecha<select onchange="fechaInput.value = this.value; seguirTurno = false; cargar()">${opsFecha || '<option>Cargando…</option>'}</select></label>
+      <label>Turno<select onchange="turnoSelect.value = this.value; seguirTurno = false; cargar()">
+        <option value="TA" ${turnoSelect.value === 'TA' ? 'selected' : ''}>TA 07–19</option>
+        <option value="TB" ${turnoSelect.value === 'TB' ? 'selected' : ''}>TB 19–07</option></select></label>
+      <label class="check"><input type="checkbox" ${filtroAlarma ? 'checked' : ''} onchange="mvSetFiltro('alarma', this.checked)"> Solo con alarma</label>
+      <label class="check"><input type="checkbox" ${filtroDatos ? 'checked' : ''} onchange="mvSetFiltro('datos', this.checked)"> Solo con datos</label>`;
+}
+
+async function mvActualizar(btn) {
+  if (mvPantalla === 'resumen') { if (fechaInput.value) cargar(); }
+  if (btn) btn.disabled = true;
+  mvCrudos = {};
+  await Promise.all([cargarAlarmasGlobal(), cargarCalidad()]);
+  if (btn) btn.disabled = false;
+  if (mvTrend) { const t = mvTrend; mvTrend = null; mvAbrirTrend(t.clave, t.tag, t.titulo); }
+}
+function iniciarMovil() {
+  document.body.classList.add('modo-movil');
+  document.title = 'Monitoreo planta';
+  // El resumen de turno usa el mismo contenedor y mensajes de la página completa
+  const res = document.getElementById('mvResumen');
+  res.appendChild(document.getElementById('status'));
+  res.appendChild(document.getElementById('main'));
+  document.getElementById('status').textContent = '';
+  renderMovil();
+  if (mvPantalla === 'resumen') mvIniciarResumen();
+  cargarFeedback().finally(() => cargarAlarmasGlobal());
+  cargarCalidad();
+  setInterval(() => { if (!document.hidden) { cargarAlarmasGlobal(); cargarCalidad(); } }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cargarAlarmasGlobal(); cargarCalidad(); revisarVersion(); } });
+  let anchoPrevio = window.innerWidth;
+  window.addEventListener('resize', () => { if (window.innerWidth !== anchoPrevio) { anchoPrevio = window.innerWidth; mvDibujarTrend(); } });
+}
+
 // Aviso de versión nueva: el servidor incrusta la versión al entregar la página; si después de un
 // despliegue /api/version responde otra, se muestra una franja para recargar.
 const VERSION_PAGINA = '__VERSION_PAGINA__';
@@ -5079,20 +5463,34 @@ async function revisarVersion() {
     }
   } catch (e) { /* sin conexión: se vuelve a intentar */ }
 }
-setInterval(revisarVersion, 3 * 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarVersion(); });
-// Al volver a la pestaña se actualiza todo de inmediato
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+if (MODO_MOVIL) {
+  iniciarMovil();
+  setInterval(revisarVersion, 3 * 60000);
+} else {
+  document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
+  document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
+  setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
+
+  initEquipos();
+  depurarSeleccion();
+  renderSensorList();
   cargarCalidad();
+  setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
+  setInterval(revisarVersion, 3 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarVersion(); });
+  // Al volver a la pestaña se actualiza todo de inmediato
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    cargarCalidad();
+    cargarAlarmasGlobal();
+    if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
+    if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
+  });
+  cargarFeedback();
+  initPiTrend();
+  cargarFechas();
   cargarAlarmasGlobal();
-  if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
-  if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
-});
-cargarFeedback();
-initPiTrend();
-cargarFechas();
-cargarAlarmasGlobal();
+}
 </script>
 </body>
 </html>
