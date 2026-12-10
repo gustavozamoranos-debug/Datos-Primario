@@ -5262,6 +5262,41 @@ function mvHtmlEquipos() {
   return h;
 }
 
+// Húmeda (sin alarmas, como en la página completa): bombas del patio de estanques con su señal RUN
+// y corriente, y rectificadores con su corriente
+function mvHtmlHumeda() {
+  const filas = [];
+  HUMEDA_SENSORES.filter(r => r[4] === 'corriente' && (r[3] === 'HEW_Bombas' || /RECT\d+:II$/i.test(r[0]))).forEach(([tag, desc, uni, zona]) => {
+    const u = mvUltimo(tag);
+    let est = !u ? 'nd' : u.v >= (zona === 'HEW_Bombas' ? 1 : 0.5) ? 'on' : 'off';
+    const run = runDeCorriente(tag);
+    const ur = run ? mvUltimo(run) : null;
+    if (ur) est = ur.v >= 0.5 ? 'on' : 'off';
+    const nombre = zona === 'HEW_Bombas' ? 'Bomba ' + desc.replace(/\s*corriente bomba.*$/i, '') : desc.replace(/^Rect\d+\s*Corriente\s*/i, '');
+    filas.push({ tag, nombre, u, est, uni, grupo: zona === 'HEW_Bombas' ? 'Bombas patio de estanques' : 'Rectificadores' });
+  });
+  const nOn = filas.filter(f => f.est === 'on').length;
+  const sec = 'eq:humeda';
+  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('${sec}')">
+      <span>${mvAbierto[sec] ? '▼' : '▶'} Húmeda · Nave EW</span>
+      <span class="mv-resumen">${nOn}/${filas.length} operando</span></button>`;
+  if (mvAbierto[sec]) {
+    let grupo = '';
+    filas.forEach(f => {
+      if (f.grupo !== grupo) { grupo = f.grupo; h += `<h3 class="mv-area">${grupo}</h3>`; }
+      const clave = 'hu:' + f.tag;
+      const txt = f.est === 'on' ? 'operando' : f.est === 'off' ? 'detenido' : 'sin dato';
+      h += `<div class="mv-eq" onclick="mvAbrirTrend('${mvJs(clave)}', '${mvJs(f.tag)}', '${mvJs(f.nombre + ' · corriente')}')">
+          <div class="mv-eq-fila"><span class="mv-dot ${f.est}" title="${txt}"></span>
+            <span class="mv-eq-nom">${escHtml(f.nombre)}</span>
+            <span class="mv-eq-val">${f.u ? `${fmtValor(f.u.v)} ${f.uni}` : '—'}<small>${f.u ? f.u.hora : txt}</small></span></div>
+          ${mvTrend && mvTrend.clave === clave ? mvHtmlTrend() : ''}
+        </div>`;
+    });
+  }
+  return h + `</section>`;
+}
+
 function mvHtmlSenal() {
   const lista = senalGlobal().filter(a => a.st !== 'hist').sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
   let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('senal')">
@@ -5364,6 +5399,7 @@ function renderMovil() {
   if (mvPantalla === 'estado') document.getElementById('mvEstado').innerHTML = `${mvHtmlAlarmas()}
       <h2 class="mv-h2">Equipos</h2>
       ${mvHtmlEquipos()}
+      ${mvHtmlHumeda()}
       ${mvHtmlSenal()}`;
   window.scrollTo(0, sc);
   if (mvTrend) mvDibujarTrend();
