@@ -352,6 +352,42 @@ UMBRALES_CARGA_MOTOR = {
     "S145:CR011_AI": (35.0, 35.01),
 }
 _RE_CORRIENTE_CHANCADOR = re.compile(r"^S14[05]:?CR0\d+[:_]AI$")
+
+# Bombas del área húmeda (Nave EW): corriente (AI/II) y estado RUN (1 = en marcha)
+_RE_BOMBA_HUMEDA = re.compile(r"^S400PP\d+:(AI|II|RUN)$")
+BOMBA_HUMEDA_DETENIDA_A = 1.0   # A: bajo esto la bomba está detenida
+
+
+def tiempos_operacion(points: list, umbral: float) -> dict:
+    """Por hora (fecha, hora): segundos en marcha (valor > umbral) y detenida, y arranques
+    (de detenida a en marcha, en la hora en que arranca). Cada punto vale hasta el siguiente; el
+    último, hasta el fin de su hora (sin pasar de ahora), porque PI guarda por excepción y un RUN
+    puede tener solo un par de puntos por hora."""
+    out = defaultdict(lambda: {"tiempo_con_carga": 0.0, "tiempo_detenido": 0.0, "arranques": 0})
+    pts = [p for p in points if p["time"] is not None]
+    if not pts:
+        return out
+    ultimo = pts[-1]["time"]
+    fin = ultimo.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    try:
+        from zoneinfo import ZoneInfo
+        ahora = datetime.now(ZoneInfo("America/Santiago")).replace(tzinfo=None)
+        fin = max(ultimo, min(fin, ahora))
+    except Exception:
+        pass
+    marcha = lambda p: (not p["is_bad"]) and p["value"] is not None and p["value"] > umbral
+    for i, p1 in enumerate(pts):
+        t2 = pts[i + 1]["time"] if i + 1 < len(pts) else fin
+        en_marcha = marcha(p1)
+        if i > 0 and en_marcha and not marcha(pts[i - 1]):
+            out[(p1["time"].date().isoformat(), p1["time"].hour)]["arranques"] += 1
+        campo = "tiempo_con_carga" if en_marcha else "tiempo_detenido"
+        a = p1["time"]
+        while a < t2:
+            b = min(a.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), t2)
+            out[(a.date().isoformat(), a.hour)][campo] += (b - a).total_seconds()
+            a = b
+    return out
 _EPOCH = datetime(1970, 1, 1)
 
 
@@ -512,6 +548,8 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
     if partidas_harnero is None and (eventos_ripios is None or umb_correa) and es_corriente_motor(tag):
         umb = umbrales_carga_motor(tag) or (MOTOR_DETENIDO, MOTOR_DETENIDO + 0.01)
         partidas_motor = eventos_corriente_ripios(points, tag, umb)
+    m_bomba = _RE_BOMBA_HUMEDA.match(tag)
+    operacion = tiempos_operacion(points, 0.5 if m_bomba.group(1) == "RUN" else BOMBA_HUMEDA_DETENIDA_A) if m_bomba else None
     sobre_alarma = conteo_sobre(points, CONTEO_SOBRE[tag]) if tag in CONTEO_SOBRE else None
     peaks_torq = peaks_torque(points) if _RE_TORQUE_RIPIOS.match(tag) else None
     if peaks_torq:
@@ -654,6 +692,12 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
         if _RE_TORQUE_RIPIOS.match(tag):
             hora_data.update(extremos_signo(vals))
             hora_data.update(peaks_torq.get((fecha, h), {}))
+        if operacion is not None:
+            # tiempo_con_carga = tiempo en marcha (de operación) de la bomba
+            o = operacion.get((fecha, h), {})
+            hora_data["tiempo_con_carga"] = round(o.get("tiempo_con_carga", 0.0), 1)
+            hora_data["tiempo_detenido"] = round(o.get("tiempo_detenido", 0.0), 1)
+            hora_data["arranques"] = int(o.get("arranques", 0))
         if sobre_alarma is not None:
             hora_data["sobre_alarma"] = sobre_alarma.get((fecha, h), 0)
 

@@ -656,6 +656,18 @@ function registrarConCarga(rows) {
   });
 }
 
+// Área húmeda: tablas simples, solo lo que aplica a cada tipo de señal
+function camposHumeda(t, cat) {
+  const N = ['n','Cantidad de datos'];
+  const OPER = ['tiempo_con_carga','Tiempo de operación'];
+  if (/^S400PP\d+:RUN$/.test(t)) return [['final','Estado final (1 = en marcha)'], ['arranques','Arranques'], OPER];
+  if (/^S400PP\d+:(AI|II)$/.test(t)) return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['arranques','Arranques'], OPER, N];
+  if (/_ACC$/.test(t)) return [['final','Final tramo'], N];   // totalizadores IQI
+  if (cat === 'analisis') return [['final','Final tramo'], N];   // LIMS: un análisis cada 4 horas
+  if (cat === 'corriente') return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], N];
+  return [['promedio','Promedio'], ['maximo','Máximo'], ['minimo','Mínimo'], ['final','Final tramo'], N];
+}
+
 function getFieldsForTag(tag) {
   const campos = camposBase(tag);
   if (!TAGS_CON_CARGA.has(tag.toUpperCase()) || campos.some(([c]) => c === 'promedio_con_carga' || c === 'promedio_sin_carga')) return campos;
@@ -667,6 +679,8 @@ function getFieldsForTag(tag) {
 
 function camposBase(tag) {
   const t = tag.toUpperCase();
+  const hum = HUMEDA_INFO[t];
+  if (hum) return camposHumeda(t, hum[4]);
   const rip = RIPIOS_INFO[t];
   if (rip) {
     const cat = rip[4];
