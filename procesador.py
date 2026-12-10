@@ -458,6 +458,52 @@ def _estado_motor_fn(motor: Optional[list], umbrales, umbral_det: float):
     return f
 
 
+PARTIDA_SENSOR_S = 60   # s tras partir el motor en que los sensores del equipo (vibración…) se dejan aparte
+
+
+def _partidas_fn(motor: Optional[list], umbral_det: float):
+    """f(instante) -> 'partida' si el motor partió (de detenido a andando) hace menos de
+    PARTIDA_SENSOR_S, 'sin_dato' si el instante es posterior al último punto conocido del motor
+    (la corriente se sube después que los sensores: no se sabe si partió o paró), o None."""
+    if not motor:
+        return None
+    partidas, prev = [], None
+    for t, v in motor:
+        if v is None:
+            continue
+        if prev is not None and prev <= umbral_det < v:
+            partidas.append(t)
+        prev = v
+    ultimo = max((t for t, v in motor if v is not None), default=None)
+
+    def f(dt):
+        s = (dt - _EPOCH).total_seconds()
+        if ultimo is not None and s > ultimo:
+            return "sin_dato"
+        i = bisect_right(partidas, s) - 1
+        if i >= 0 and s - partidas[i] < PARTIDA_SENSOR_S:
+            return "partida"
+        return None
+    return f
+
+
+def _maximos_operando(pts, estado_motor, partidas):
+    """(máximo con el equipo andando sin la partida, máximo en los PARTIDA_SENSOR_S tras partir)."""
+    op, part = [], []
+    for p in pts:
+        v = p.get("value")
+        if v is None:
+            continue
+        e = partidas(p["time"]) if partidas else None
+        if e == "sin_dato":
+            op.append(v)
+            continue
+        if estado_motor(p["time"]) == "det":
+            continue
+        (part if e == "partida" else op).append(v)
+    return (round(max(op), 2) if op else None), (round(max(part), 2) if part else None)
+
+
 def _prom(vals):
     return round(sum(vals) / len(vals), 2) if vals else None
 
@@ -570,6 +616,7 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
             peaks_hora[(e["t"].date().isoformat(), e["t"].hour)].append(e)
 
     estado_motor = _estado_motor_fn(motor, umbrales, umbral_det)
+    partidas_motor_eq = _partidas_fn(motor, umbral_det) if estado_motor and not is_corriente else None
     for (fecha, h), pts in sorted(by_date_hour.items()):
         
         vals = [p["value"] for p in pts if p["value"] is not None]
@@ -636,6 +683,13 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
                     sin.append(v)
             if hay_dato:
                 hora_data["promedio"] = _prom(op)
+                # Máximo con el equipo andando, separado del de los primeros segundos tras partir:
+                # así una hora en que el equipo partió o paró (ej. rotopala 10-12-2026, partió 13:18
+                # y 13:40, vibración axial 25 mm/s a las 13:54) puede alarmar por su máximo en
+                # operación en vez de descartarse entera.
+                m_op, m_part = _maximos_operando(pts, estado_motor, partidas_motor_eq)
+                hora_data["maximo_sin_partida"] = m_op
+                hora_data["maximo_partida"] = m_part
                 if umbrales:
                     hora_data["promedio_con_carga"] = _prom(con)
                     hora_data["promedio_sin_carga"] = _prom(sin)

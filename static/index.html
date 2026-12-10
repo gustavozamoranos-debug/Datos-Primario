@@ -2481,9 +2481,16 @@ function getSensorInfo(tag) {
 function evaluarAlarmaFilas(tag, rows, filasCorr) {
   let evalRows = rows, parcial = new Set();
   const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
+  const sinPartida = /[:_](II|AI)$/i.test(tag || '');
   if (filasCorr && !esDigital) {
     const on = new Set(filasCorr.filter(r => r.minimo != null && r.minimo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
-    evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora));
+    // Horas en que el equipo partió o paró: si el servidor separó el máximo con el equipo andando
+    // (sin los 60 s de partida), la hora cuenta solo con ese máximo; antes se descartaba entera y
+    // se perdían peaks reales (rotopala 10-12-2026: vibración axial 25 mm/s a las 13:54, hora en
+    // que la rotopala había partido a las 13:18 y 13:40).
+    const conMaxOp = r => !sinPartida && r.maximo_sin_partida != null;
+    evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora) || conMaxOp(r));
+    rows.forEach(r => { if (!on.has(r.fecha + '_' + r.hora) && conMaxOp(r)) parcial.add(r.fecha + '_' + r.hora); });
     // Horas con una partida o detención del equipo: PI guarda la corriente solo al cambiar, así que el
     // mínimo de la hora puede no mostrar el tramo detenido (ej. harnero parado hasta las 13:08 con la
     // corriente en 0 registrada a las 12:25). En esas horas el mínimo y el promedio del sensor pueden
@@ -2493,8 +2500,9 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
   }
   // Corrientes de motor (harneros, chancadores, correas, tambores…): los peaks de partida son
   // normales, se evalúa el máximo sin partida (las horas procesadas antes de separarlo usan el máximo)
-  const sinPartida = /[:_](II|AI)$/i.test(tag || '');
-  const maxDe = r => (sinPartida && (r.maximo_partida != null || r.maximo_sin_partida != null)) ? r.maximo_sin_partida : r.maximo;
+  // Resto de los sensores con motor conocido (vibración, temperatura…): el máximo con el equipo andando
+  const maxDe = r => (sinPartida && (r.maximo_partida != null || r.maximo_sin_partida != null)) ? r.maximo_sin_partida
+    : (!sinPartida && filasCorr && r.maximo_sin_partida != null ? r.maximo_sin_partida : r.maximo);
   const vMax = evalRows.map(maxDe).filter(v => v != null);
   const completas = evalRows.filter(r => !parcial.has(r.fecha + '_' + r.hora));
   const vMin = completas.map(r => r.minimo).filter(v => v != null);
