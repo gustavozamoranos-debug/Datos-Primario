@@ -266,6 +266,7 @@ button.con-problemas { background: #4f46e5 !important; }
 #movilApp { display: none; }
 .btn-vista-movil { display: none; }
 @media (max-width: 760px) { .btn-vista-movil { display: inline-block; } }
+body.es-celular .btn-vista-movil { display: inline-block; }
 body.modo-movil { background: #f1f5f9; }
 body.modo-movil > header, body.modo-movil > #status, body.modo-movil > .layout { display: none !important; }
 body.modo-movil #movilApp { display: block; max-width: 640px; margin: 0 auto; padding: 0 10px 40px; font-size: 15px; }
@@ -5125,7 +5126,12 @@ function enfocarSensorPendiente() {
 // Se abre sola en pantallas angostas, salvo que el usuario elija «Página completa» (vuelve con «Vista celular»).
 // Muestra alarmas activas, estado de equipos, problemas de señal y una tendencia de 12 h al tocar.
 // Usa los mismos datos y reglas que los paneles de la página completa (Gustavo, 10-12-2026).
-const MOVIL_ANGOSTA = window.matchMedia('(max-width: 760px)').matches;
+// Celular: ventana angosta, o pantalla táctil chica aunque Chrome esté en «Sitio de escritorio»
+// (ahí la ventana mide ~980 px pero screen sigue midiendo lo del teléfono).
+const MOVIL_PANTALLA = Math.min(screen.width || 9999, screen.height || 9999);
+const MOVIL_ANGOSTA = window.matchMedia('(max-width: 760px)').matches
+  || (window.matchMedia('(pointer: coarse)').matches && MOVIL_PANTALLA <= 760);
+if (MOVIL_ANGOSTA) document.body.classList.add('es-celular');
 const MODO_MOVIL = MOVIL_ANGOSTA && localStorage.getItem('vista') !== 'completa';
 let mvAbierto = JSON.parse(localStorage.getItem('mvAbierto') || '{"alarmas":true}');
 let mvTrend = null;   // { clave, tag, titulo }
@@ -5427,6 +5433,8 @@ async function mvActualizar(btn) {
 }
 function iniciarMovil() {
   document.body.classList.add('modo-movil');
+  // En «Sitio de escritorio» la página se dibuja a ~980 px y todo se ve diminuto: se agranda al ancho del teléfono
+  if (window.innerWidth > 760 && MOVIL_PANTALLA <= 760) document.getElementById('movilApp').style.zoom = String(Math.min(3, window.innerWidth / MOVIL_PANTALLA));
   document.title = 'Monitoreo planta';
   // El resumen de turno usa el mismo contenedor y mensajes de la página completa
   const res = document.getElementById('mvResumen');
