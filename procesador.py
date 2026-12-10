@@ -463,8 +463,8 @@ PARTIDA_SENSOR_S = 60   # s tras partir el motor en que los sensores del equipo 
 
 def _partidas_fn(motor: Optional[list], umbral_det: float):
     """f(instante) -> 'partida' si el motor partió (de detenido a andando) hace menos de
-    PARTIDA_SENSOR_S, 'sin_dato' si el instante es posterior al último punto conocido del motor
-    (la corriente se sube después que los sensores: no se sabe si partió o paró), o None."""
+    PARTIDA_SENSOR_S, o None. Después del último punto del motor vale su último estado: PI guarda
+    por excepción y un motor detenido puede pasar horas sin puntos nuevos."""
     if not motor:
         return None
     partidas, prev = [], None
@@ -474,12 +474,9 @@ def _partidas_fn(motor: Optional[list], umbral_det: float):
         if prev is not None and prev <= umbral_det < v:
             partidas.append(t)
         prev = v
-    ultimo = max((t for t, v in motor if v is not None), default=None)
 
     def f(dt):
         s = (dt - _EPOCH).total_seconds()
-        if ultimo is not None and s > ultimo:
-            return "sin_dato"
         i = bisect_right(partidas, s) - 1
         if i >= 0 and s - partidas[i] < PARTIDA_SENSOR_S:
             return "partida"
@@ -495,9 +492,6 @@ def _maximos_operando(pts, estado_motor, partidas):
         if v is None:
             continue
         e = partidas(p["time"]) if partidas else None
-        if e == "sin_dato":
-            op.append(v)
-            continue
         if estado_motor(p["time"]) == "det":
             continue
         (part if e == "partida" else op).append(v)
