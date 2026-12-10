@@ -2491,7 +2491,10 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
     // (sin los 60 s de partida), la hora cuenta solo con ese máximo; antes se descartaba entera y
     // se perdían peaks reales (rotopala 10-12-2026: vibración axial 25 mm/s a las 13:54, hora en
     // que la rotopala había partido a las 13:18 y 13:40).
-    const conMaxOp = r => !sinPartida && r.maximo_sin_partida != null;
+    // Solo horas en que el motor anduvo en algún momento (máximo de corriente sobre el umbral): un
+    // equipo detenido toda la hora no alarma (harnero 1 detenido, 10-12-2026, alarmaba por LL).
+    const anduvo = new Set(filasCorr.filter(r => r.maximo != null && r.maximo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
+    const conMaxOp = r => !sinPartida && r.maximo_sin_partida != null && anduvo.has(r.fecha + '_' + r.hora);
     evalRows = rows.filter(r => on.has(r.fecha + '_' + r.hora) || conMaxOp(r));
     rows.forEach(r => { if (!on.has(r.fecha + '_' + r.hora) && conMaxOp(r)) parcial.add(r.fecha + '_' + r.hora); });
     // Horas con una partida o detención del equipo: PI guarda la corriente solo al cambiar, así que el
