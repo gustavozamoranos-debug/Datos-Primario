@@ -644,6 +644,9 @@ def crudos(tags: str = None, prefijos: str = None):
 
 
 _calidad_cache = {"t": 0.0, "data": None}
+# Cada cuánto se recalculan la calidad de señal y las alarmas inteligentes (recorren todos los
+# crudos en memoria). Con ~1.000 señales la CPU de Render iba al 90 %: se pasó de 60 s a 5 min.
+CALIDAD_CADA_SEG = 300
 _limites_cache = {"t": 0.0, "data": None}
 
 
@@ -793,7 +796,7 @@ def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
 
     Lee todos los crudos (~30 MB), así que no se hace esperar a la página: se entrega el último
-    resultado y, si tiene más de 60 s, se recalcula en segundo plano (solo uno a la vez)."""
+    resultado y, si tiene más de CALIDAD_CADA_SEG, se recalcula en segundo plano (solo uno a la vez)."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     data = _calidad_cache["data"]
@@ -802,7 +805,7 @@ def api_calidad():
             if _calidad_cache["data"] is None:
                 _calcular_calidad()
         return JSONResponse(content=_aplicar_feedback(_calidad_cache["data"]))
-    if time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
+    if time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_calidad, daemon=True).start()
     return JSONResponse(content=_aplicar_feedback(data))
 
@@ -819,7 +822,7 @@ def api_alarmas_inteligentes():
             if _calidad_cache["data"] is None:
                 _calcular_calidad()
         data = _calidad_cache["data"]
-    elif time.time() - _calidad_cache["t"] >= 60 and _calidad_lock.acquire(blocking=False):
+    elif time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_calidad, daemon=True).start()
     return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or []})
 
