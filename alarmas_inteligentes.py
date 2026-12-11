@@ -24,9 +24,14 @@ señal, y se muestran en el panel de alarmas.
    media hora previa. Se cruza con la corriente del harnero, sus vibraciones, el alimentador, el chancador,
    el pesómetro y la correa de la línea, y la tolva. Advertencia por el nivel solo; crítica si la corriente
    del harnero sube, el nivel se sostiene, el harnero se detiene o se repite.
+
+4. Vibración de los tambores acidificadores (150-AD-001/002/003)
+   Con el tambor operando (sin partida), el valor instantáneo (mediana móvil de 5 min) sobre H y sobre su
+   nivel habitual (mediana de 6 h). Se cruza con la corriente del motor, el tonelaje de la correa y la
+   velocidad (RPM), valores instantáneos y promedio, para separar causas operacionales de mecánicas.
 """
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from math import exp, log
 from typing import Dict, List, Optional
@@ -1426,6 +1431,364 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
                 limite_h=h, limite_nombre=f"H nivel {fmt(h, 0)} %", marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
 
 
+
+# ---------------------------------------------------------------------------------------------
+# Vibración de los tambores acidificadores 150-AD-001/002/003, cruzada con la corriente del motor,
+# el tonelaje de la correa que lo alimenta (147-CV-013/014/015) y la velocidad del tambor (RPM).
+# Las alarmas H/HH por sensor del panel saltaban siempre: con el tambor detenido o partiendo, por peaks
+# de una sola lectura (VIT072P llega a 47 mm/s en un punto con el promedio en 2) y en sensores que
+# operan todo el tiempo sobre H (VIT072H y casi todos los del 150-AD-003). Aquí:
+#   - solo cuenta el tambor operando (corriente sobre TAMBOR_ON), sin los primeros TAMBOR_PARTIDA_SEG
+#     tras la partida ni el último minuto antes de detenerse;
+#   - el valor «instantáneo» es la mediana móvil de 5 min de las medianas por minuto (un peak aislado no
+#     la mueve); el «promedio» es la mediana del sensor en las 6 h previas con el tambor operando
+#     (su nivel habitual);
+#   - hay evento si el instantáneo supera H y además su nivel habitual por un factor (VIB_TB_ALZA), por
+#     al menos VIB_TB_MIN_SEG: un sensor que siempre está sobre H no alarma salvo que suba sobre lo suyo;
+#   - el evento se cruza con corriente, tonelaje y RPM (valor en el máximo y promedio de la hora previa y
+#     del evento) para separar causas operacionales (cambio de velocidad, alza de carga, tambor sin carga)
+#     de una causa mecánica probable (sube la vibración sin que cambie nada de la operación).
+# ---------------------------------------------------------------------------------------------
+# Sensores de vibración con límites (Excel «Area seca»: H = alarma, HH = trip), en mm/s
+VIB_TAMBORES = {
+    "150AD001": [
+        ("S150AD001:VIT022A", "descanso inferior rodillo inferior lado izquierdo", 12, 25),
+        ("S150AD001:VIT022B", "descanso superior rodillo inferior lado izquierdo", 12, 25),
+        ("S150AD001:VIT022C", "general", 7, 15),
+        ("S150AD001:VIT022D", "descanso inferior rodillo inferior lado derecho", 12, 25),
+        ("S150AD001:VIT022E", "descanso superior rodillo inferior lado derecho", 12, 25),
+        ("S150AD001:VIT022F", "descanso inferior piñon", 12, 25),
+        ("S150AD001:VIT022H", "vertical reductor", 7, 15),
+        ("S150AD001:VIT022J", "horizontal lado eje de alta", 12, 25),
+        ("S150AD001:VIT022K", "motor lado eje de alta", 12, 25),
+        ("S150AD001:VIT022L", "motor lado ventilador", 7, 15),
+        ("S150AD001:VIT022M", "descanso inferior rodillo superior lado izquierdo", 12, 25),
+        ("S150AD001:VIT022N", "descanso superior rodillo superior lado izquierdo", 12, 25),
+        ("S150AD001:VIT022O", "descanso inferior rodillo superior lado derecho", 12, 25),
+        ("S150AD001:VIT022P", "descanso superior rodillo superior lado derecho", 12, 25),
+    ],
+    "150AD002": [
+        ("S150AD002:VIT072A", "descanso superior rodillo superior lado izquierdo", 12, 21.7),
+        ("S150AD002:VIT072B", "descanso inferior rodillo superior lado izquierdo", 12, 21.7),
+        ("S150AD002:VIT072C", "motor lado ventilador", 7, 15),
+        ("S150AD002:VIT072D", "motor lado eje de alta", 12, 25),
+        ("S150AD002:VIT072E", "horizontal lado eje de alta", 12, 25),
+        ("S150AD002:VIT072F", "vertical reductor", 12, 25),
+        ("S150AD002:VIT072G", "descanso inferior piñon", 12, 25),
+        ("S150AD002:VIT072H", "descanso superior piñon", 7, 15),
+        ("S150AD002:VIT072J", "descanso superior rodillo inferior lado izquierdo", 12, 25),
+        ("S150AD002:VIT072K", "general", 7, 15),
+        ("S150AD002:VIT072L", "descanso inferior rodillo inferior lado derecho", 7, 15),
+        ("S150AD002:VIT072M", "descanso superior rodillo inferior lado derecho", 12, 25),
+        ("S150AD002:VIT072N", "descanso inferior rodillo superior lado derecho", 12, 25),
+        ("S150AD002:VIT072O", "descanso superior rodillo superior lado derecho", 12, 25),
+        ("S150AD002:VIT072P", "descanso inferior rodillo inferior lado izquierdo", 12, 25),
+    ],
+    "150AD003": [
+        ("S150:VIT122A", "descanso superior rodillo superior lado izquierdo", 7, 15),
+        ("S150:VIT122B", "descanso inferior rodillo superior lado izquierdo", 7, 15),
+        ("S150:VIT122C", "motor lado ventilador", 7, 15),
+        ("S150:VIT122D", "motor lado eje de alta", 7, 15),
+        ("S150:VIT122E", "horizontal lado eje de alta", 7, 15),
+        ("S150:VIT122F", "vertical reductor", 7, 15),
+        ("S150:VIT122G", "reductor eje lado de baja", 7, 15),
+        ("S150:VIT122H", "descanso superior piñon", 7, 15),
+        ("S150AD003:VIT122I", "descanso inferior piñon", 7, 15),
+        ("S150:VIT122J", "descanso superior rodillo inferior lado izquierdo", 7, 15),
+        ("S150:VIT122K", "descanso inferior rodillo inferior lado izquierdo", 7, 15),
+        ("S150:VIT122M", "descanso superior rodillo inferior lado derecho", 7, 15),
+        ("S150:VIT122L", "descanso inferior rodillo inferior lado derecho", 7, 15),
+        ("S150:VIT122N", "descanso inferior rodillo superior lado derecho", 7, 15),
+        ("S150:VIT122O", "descanso superior rodillo superior lado derecho", 7, 15),
+    ],
+}
+# Señales de operación de cada tambor. Velocidad: la real (ST) si llega, si no la de referencia (SV).
+# Las ST de los tambores 1 y 2 y la SV del 3 aún no se suben: se agregaron a la macro (TagsTambores).
+TAMBORES_SENALES = {
+    "150AD001": dict(corr="S150AD001:II", rpm=["S150:AD00101_ST", "S150AD001:SV00102"], ton="C147CV013:WIT217", correa="147-CV-013"),
+    "150AD002": dict(corr="S150AD002:II", rpm=["S150:AD00201_ST", "S150AD002:SV00202"], ton="C147CV014:WIT267", correa="147-CV-014"),
+    "150AD003": dict(corr="S150:AD00301_II", rpm=["S150:AD00301_ST", "S150AD003:SV00302"], ton="C147CV015:WIT317", correa="147-CV-015"),
+}
+TAMBOR_ON = 10.0            # % de corriente: sobre esto el tambor está girando (normal 35-45 %)
+TAMBOR_PARTIDA_SEG = 600    # s: tras la partida la vibración se acomoda; no se evalúa
+TAMBOR_PARADA_SEG = 60      # s: tampoco el último minuto antes de detenerse
+VIB_TB_VENTANA_MIN = 5      # min: mediana móvil del valor instantáneo
+VIB_TB_BASE_SEG = 6 * 3600  # s: ventana del nivel habitual (con el tambor operando)
+VIB_TB_BASE_HUECO = 1800    # s: el nivel habitual se toma hasta 30 min antes (no incluye el alza)
+VIB_TB_BASE_MIN = 60        # min con datos operando para tener nivel habitual
+VIB_TB_ALZA = 1.3           # el instantáneo debe superar 1,3 veces el nivel habitual
+VIB_TB_ALZA_MIN = 1.0       # mm/s: y superarlo al menos en esto
+VIB_TB_MIN_SEG = 180        # s: duración mínima del evento
+VIB_TB_UNIR_SEG = 300       # s: tramos separados por menos de esto son el mismo evento (y entre sensores)
+VIB_TB_SOSTENIDO_SEG = 1800 # s: evento sostenido (crítico si no hay causa operacional)
+VIB_TB_CRUCE_SEG = 900      # s: cambios de operación desde 15 min antes del evento
+VIB_TB_RPM_VAR = 0.3        # RPM: cambio de velocidad que se informa
+VIB_TB_TON_VAR = 15.0       # %: variación del tonelaje frente a la hora previa
+VIB_TB_TON_MIN = 300.0      # t/h: bajo esto el tambor gira prácticamente sin carga
+VIB_TB_CORR_VAR = 10.0      # %: variación relativa de la corriente frente a la hora previa
+VIB_TB_PEAK_SOLO = 3        # peaks aislados sobre HH en la última hora (sin evento) que se mencionan
+VIB_TB_GRAF_SEG = 3 * 3600  # s: horas antes del evento en el gráfico
+
+
+def _operacion_tambor(corr: List[list]):
+    """f(t) -> True si el tambor está girando en t, fuera de la partida y del minuto previo a detenerse."""
+    pts = [(t, v) for t, v in corr if v is not None]
+    corr_f = _valor_fn(pts)
+    partidas, prev = [], None
+    for t, v in pts:
+        if prev is not None and prev <= TAMBOR_ON < v:
+            partidas.append(t)   # si el primer dato ya viene andando, el tambor venía operando
+        prev = v
+    t0 = pts[0][0] if pts else None
+
+    def f(t):
+        if t0 is None or t < t0:
+            return False
+        if (corr_f(t) or 0) <= TAMBOR_ON or (corr_f(t + TAMBOR_PARADA_SEG) or 0) <= TAMBOR_ON:
+            return False
+        k = bisect_right(partidas, t) - 1
+        return k < 0 or t - partidas[k] >= TAMBOR_PARTIDA_SEG
+    return f, partidas
+
+
+def _prom_escalon(fn, a: float, b: float, paso: int = 60, minimo: float = None) -> Optional[float]:
+    """Promedio en el tiempo de una señal guardada por excepción (valor vigente cada `paso` s). Con
+    `minimo`, solo los valores sobre él (ej. la corriente con el tambor girando)."""
+    vs = [fn(t) for t in range(int(a), int(b) + 1, paso)]
+    vs = [v for v in vs if v is not None and (minimo is None or v > minimo)]
+    return sum(vs) / len(vs) if vs else None
+
+
+def _eventos_vib(pts: List[list], operando, h: float):
+    """Medianas por minuto con el tambor operando, instantáneo (mediana móvil) y nivel habitual; devuelve
+    los tramos en que el instantáneo supera max(H, VIB_TB_ALZA × habitual) y la serie por minuto."""
+    por_min: Dict[int, List[float]] = {}
+    for t, v in pts:
+        if operando(t):
+            por_min.setdefault(int(t // 60), []).append(v)
+    mins = sorted(por_min)
+    if not mins:
+        return [], [], {}
+    med = {m: _mediana(por_min[m]) for m in mins}
+    # Sin 1 h de datos previos (inicio de los datos o tras reiniciar el servidor), el nivel habitual es la
+    # mediana de todo el periodo con el tambor operando
+    base_global = _mediana(list(med.values())) if len(mins) >= VIB_TB_BASE_MIN else None
+    serie, base_cache = [], {}
+    for i, m in enumerate(mins):
+        ventana = [med[x] for x in mins[max(0, i - VIB_TB_VENTANA_MIN + 1): i + 1] if m - x < VIB_TB_VENTANA_MIN]
+        inst = _mediana(ventana)
+        # nivel habitual: se recalcula cada 10 min
+        kb = m // 10
+        if kb not in base_cache:
+            ini_b, fin_b = m - VIB_TB_BASE_SEG // 60, m - VIB_TB_BASE_HUECO // 60
+            lo, hi = bisect_left(mins, ini_b), bisect_left(mins, fin_b)
+            vals = [med[x] for x in mins[lo:hi]]
+            base_cache[kb] = _mediana(vals) if len(vals) >= VIB_TB_BASE_MIN else base_global
+        serie.append((m * 60, inst, base_cache[kb], max(por_min[m])))
+    tramos, cur = [], None
+    for t, inst, base, vmax in serie:
+        umbral = h if base is None else max(h, base * VIB_TB_ALZA, base + VIB_TB_ALZA_MIN)
+        if inst is not None and inst >= umbral:
+            if cur and t - cur["fin"] <= VIB_TB_UNIR_SEG:
+                cur["fin"] = t
+            else:
+                cur = dict(ini=t, fin=t, max=inst, t_max=t, base=base, peak=vmax)
+                tramos.append(cur)
+            if inst > cur["max"]:
+                cur["max"], cur["t_max"] = inst, t
+            cur["peak"] = max(cur["peak"], vmax)
+            if cur["base"] is None:
+                cur["base"] = base
+    return [x for x in tramos if x["fin"] - x["ini"] + 60 >= VIB_TB_MIN_SEG], serie, med
+
+
+def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
+    cfg = TAMBORES_SENALES[eq]
+    corr = _pts_tag(por_tag, cfg["corr"])
+    if not corr:
+        return None
+    operando, partidas = _operacion_tambor(corr)
+    corr_f = _valor_fn(corr)
+    rpm_tag = next((t for t in cfg["rpm"] if _pts_tag(por_tag, t)), None)
+    rpm = _pts_tag(por_tag, rpm_tag) if rpm_tag else []
+    rpm_f = _valor_fn(rpm)
+    ton = _pts_tag(por_tag, cfg["ton"])
+    ton_f = _valor_fn(ton)
+    fin_datos = corr[-1][0]
+    eventos, cronicos, peaks_solos = [], [], []
+    for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        pts = _pts_tag(por_tag, tag)
+        if len(pts) < 10:
+            continue
+        fin_datos = max(fin_datos, pts[-1][0])
+        tramos, serie, _ = _eventos_vib(pts, operando, h)
+        for x in tramos:
+            eventos.append(dict(x, tag=tag, desc=desc, h=h, hh=hh, pts=pts))
+        # Sensores que operan siempre sobre H (nivel habitual sobre H): se informan, no alarman por sí solos
+        ult = [s for s in serie if s[0] >= serie[-1][0] - 3600] if serie else []
+        b_ult = _mediana([s[1] for s in ult if s[1] is not None])
+        if b_ult is not None and b_ult >= h and not any(x["fin"] >= serie[-1][0] - 600 for x in tramos):
+            cronicos.append(dict(tag=tag, desc=desc, nivel=round(b_ult, 1), h=h))
+        # Peaks aislados (una lectura sobre HH con el instantáneo bajo H) en la última hora
+        if serie:
+            inst_f = {s[0]: s[1] for s in serie}
+            n = sum(1 for t, v in pts if t >= fin_datos - 3600 and v >= hh and operando(t)
+                    and (inst_f.get(int(t // 60) * 60) or 0) < h)
+            if n >= VIB_TB_PEAK_SOLO:
+                peaks_solos.append(dict(tag=tag, n=n, maximo=round(max(v for t, v in pts if t >= fin_datos - 3600), 1), hh=hh))
+    if not eventos:
+        return None
+    # Eventos de varios sensores que se traslapan (±VIB_TB_UNIR_SEG) son un mismo evento del tambor; se informa el más reciente
+    eventos.sort(key=lambda x: x["ini"])
+    grupos, g = [], None
+    for x in eventos:
+        if g and x["ini"] <= g["fin"] + VIB_TB_UNIR_SEG:
+            g["sens"].append(x)
+            g["fin"] = max(g["fin"], x["fin"])
+        else:
+            g = dict(ini=x["ini"], fin=x["fin"], sens=[x])
+            grupos.append(g)
+    g = grupos[-1]
+    sens = sorted(g["sens"], key=lambda x: -(x["max"] / x["h"]))
+    p = sens[0]                      # sensor principal: el más alto respecto de su H
+    ini, fin, t_max = g["ini"], g["fin"] + 60, p["t_max"]
+    activo = fin >= fin_datos - 300
+    dur = fin - ini
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    miles = lambda v: f"{v:,.0f}".replace(",", ".")
+    lim = lambda v: f"{v:g}".replace(".", ",")
+    hh_ = lambda t: _iso(t)[11:16]
+    nombre = _nombre_equipo(eq)
+    # Operación: valor en el máximo (instantáneo) y promedio de la hora previa y del evento
+    a_ref, b_ref = ini - 3600, ini - 60
+    op = {}
+    for clave, fn, tg in (("corriente", corr_f, cfg["corr"]), ("tonelaje", ton_f, cfg["ton"]), ("rpm", rpm_f, rpm_tag)):
+        if not tg:
+            op[clave] = None
+            continue
+        mn = TAMBOR_ON if clave == "corriente" else None
+        op[clave] = dict(tag=tg, instantaneo=fn(t_max), prom_previo=_prom_escalon(fn, a_ref, b_ref, minimo=mn),
+                         prom_evento=_prom_escalon(fn, ini, fin, minimo=mn))
+        for k in ("instantaneo", "prom_previo", "prom_evento"):
+            if op[clave][k] is not None:
+                op[clave][k] = round(op[clave][k], 0 if clave == "tonelaje" else (2 if clave == "rpm" else 1))
+    hallazgos, causas = [], []
+    # Velocidad: cambio de RPM desde 15 min antes del evento
+    if rpm_tag:
+        r_ev = [v for _, v in _en(rpm, ini - VIB_TB_CRUCE_SEG, fin)]
+        r_antes = rpm_f(ini - VIB_TB_CRUCE_SEG)
+        if r_antes is not None and r_ev:
+            r_otro = max(r_ev, key=lambda v: abs(v - r_antes))
+            if abs(r_otro - r_antes) >= VIB_TB_RPM_VAR:
+                t_c = next(t for t, v in _en(rpm, ini - VIB_TB_CRUCE_SEG, fin) if abs(v - r_antes) >= VIB_TB_RPM_VAR)
+                hallazgos.append(f"velocidad cambió de {fmt(r_antes, 2)} a {fmt(r_otro, 2)} RPM a las {hh_(t_c)}")
+                causas.append("velocidad")
+    # Tonelaje de la correa que alimenta el tambor
+    to = op.get("tonelaje")
+    if to and to["prom_previo"] is not None and to["prom_evento"] is not None:
+        tp, te = to["prom_previo"], to["prom_evento"]
+        if te < VIB_TB_TON_MIN:
+            hallazgos.append(f"tambor con poca carga: tonelaje {cfg['correa']} {miles(max(te, 0))} t/h durante el evento"
+                             f" (hora previa {miles(max(tp, 0))} t/h)")
+            causas.append("sin carga")
+        elif tp > VIB_TB_TON_MIN and (te / tp - 1) * 100 >= VIB_TB_TON_VAR:
+            hallazgos.append(f"tonelaje {cfg['correa']} subió de {miles(tp)} a {miles(te)} t/h")
+            causas.append("carga")
+        elif tp > VIB_TB_TON_MIN and (1 - te / tp) * 100 >= VIB_TB_TON_VAR:
+            hallazgos.append(f"tonelaje {cfg['correa']} bajó de {miles(tp)} a {miles(te)} t/h")
+            causas.append("baja de carga")
+    # Corriente del motor del tambor
+    co = op.get("corriente")
+    corr_sube = False
+    if co and co["prom_previo"] and co["prom_evento"] is not None:
+        var = (co["prom_evento"] / co["prom_previo"] - 1) * 100
+        if var >= VIB_TB_CORR_VAR:
+            corr_sube = True
+            hallazgos.append(f"corriente del motor subió de {fmt(co['prom_previo'])} a {fmt(co['prom_evento'])} % (+{fmt(var, 0)} %)")
+        elif var <= -VIB_TB_CORR_VAR:
+            hallazgos.append(f"corriente del motor bajó de {fmt(co['prom_previo'])} a {fmt(co['prom_evento'])} %")
+    parada = next((t for t, v in _en(corr, ini, fin + 600) if v <= TAMBOR_ON), None)
+    if parada:
+        hallazgos.append(f"el tambor se detuvo a las {hh_(parada)}")
+    operacional = bool(causas)
+    # Nivel: crítica si pasa HH, si sube en 2 o más sensores o si se sostiene, sin una causa operacional que lo explique
+    motivos = []
+    if p["max"] >= p["hh"]:
+        motivos.append("HH")
+    if len({x["tag"] for x in sens}) >= 2 and not operacional:
+        motivos.append("varios sensores")
+    if dur >= VIB_TB_SOSTENIDO_SEG and not operacional:
+        motivos.append("sostenido")
+    if corr_sube and not operacional:
+        motivos.append("corriente")
+    nivel = "crit" if motivos else "warn"
+    # Texto
+    base_txt = f"nivel habitual {fmt(p['base'])} mm/s" if p["base"] is not None else "sin nivel habitual previo"
+    dur_txt = f"{fmt(dur / 60, 0)} min" + (" y sigue" if activo else "")
+    texto = (f"{nombre}: Vibración {p['tag'].split(':')[-1]} ({p['desc']}) {fmt(p['max'])} mm/s a las {hh_(t_max)} "
+             f"(H {lim(p['h'])} / HH {lim(p['hh'])} mm/s, {base_txt}), sostenida {dur_txt} con el tambor operando.")
+    otros = [x for x in sens[1:]]
+    if otros:
+        texto += " También subió " + ", ".join(f"{x['tag'].split(':')[-1]} ({x['desc']}) a {fmt(x['max'])} mm/s" for x in otros[:4]) + "."
+    partes = []
+    if co:
+        partes.append(f"corriente {fmt(co['instantaneo'])} % (prom. hora previa {fmt(co['prom_previo']) if co['prom_previo'] is not None else '-'} %)"
+                      if co["instantaneo"] is not None else "")
+    if to and to["instantaneo"] is not None:
+        partes.append(f"tonelaje {cfg['correa']} {miles(max(to['instantaneo'], 0))} t/h (prom. {miles(max(to['prom_previo'], 0)) if to['prom_previo'] is not None else '-'} t/h)")
+    ro = op.get("rpm")
+    if ro and ro["instantaneo"] is not None:
+        partes.append(f"velocidad {fmt(ro['instantaneo'], 2)} RPM (prom. {fmt(ro['prom_previo'], 2) if ro['prom_previo'] is not None else '-'} RPM)")
+    partes = [x for x in partes if x]
+    if partes:
+        texto += " Al momento del máximo: " + ", ".join(partes) + "."
+    texto += _texto_cruce(hallazgos, " Sin cambios de corriente, tonelaje ni velocidad.")
+    if "velocidad" in causas:
+        diag = "Coincide con un cambio de velocidad del tambor: verificar si la vibración se normaliza a la nueva velocidad (posible resonancia)."
+    elif "sin carga" in causas:
+        diag = "Tambor girando con poca carga: posible impacto de costras o material suelto; confirmar al volver a cargar."
+    elif "carga" in causas:
+        diag = "Vibración asociada al alza de carga: revisar si baja al normalizar el tonelaje."
+    elif corr_sube:
+        diag = "Sube con la corriente sin más carga ni cambio de velocidad: mayor torque, revisar roce, alineamiento piñón-corona o rodillos."
+    else:
+        zona = "piñón" if "piñon" in p["desc"] else ("motor" if "motor" in p["desc"] else (
+            "reductor" if "reductor" in p["desc"] or "eje de alta" in p["desc"] else ("rodillo" if "rodillo" in p["desc"] else "equipo")))
+        diag = (f"Sin causa operacional (corriente, carga y velocidad estables): probable causa mecánica en {zona}; "
+                f"revisar descanso/rodamiento y lubricación del sensor {p['tag'].split(':')[-1]}.")
+    if len(grupos) >= 2:
+        texto += f" {len(grupos)} eventos en las últimas {fmt((fin_datos - corr[0][0]) / 3600, 0)} h ({', '.join(hh_(x['ini']) for x in grupos[-6:])})."
+    if peaks_solos:
+        texto += " Peaks aislados sobre HH en la última hora (no sostenidos): " + ", ".join(
+            f"{x['tag'].split(':')[-1]} {x['n']} veces, máx. {fmt(x['maximo'])} mm/s" for x in peaks_solos[:4]) + "."
+    cr = [x for x in cronicos if x["tag"] not in {s["tag"] for s in sens}]
+    if cr:
+        texto += " Operan habitualmente sobre H (sin alza, no alarman): " + ", ".join(
+            f"{x['tag'].split(':')[-1]} {fmt(x['nivel'])} mm/s" for x in cr[:6]) + ("…" if len(cr) > 6 else "") + "."
+    texto += " " + diag
+    # Gráfico: vibraciones del evento (crudo con el tambor operando), corriente, tonelaje y velocidad
+    g_a, g_b = max(ini - VIB_TB_GRAF_SEG, corr[0][0]), min(max(fin + 1800, t_max + 3600), fin_datos)
+    g_b = max(g_b, fin)
+    series = []
+    for x in sens[:3]:
+        series.append(dict(tag=x["tag"], nombre=f"Vibración {x['tag'].split(':')[-1]} [mm/s]", eje="vib",
+                           puntos=[[t, round(v, 2)] for t, v in _en(x["pts"], g_a, g_b)]))
+    series.append(dict(tag=cfg["corr"], nombre="Corriente motor [%]", eje="otro", puntos=_escalon(corr, g_a, g_b)))
+    if ton:
+        series.append(dict(tag=cfg["ton"], nombre=f"Tonelaje {cfg['correa']} [t/h]", eje="propia", puntos=_escalon(ton, g_a, g_b)))
+    if rpm:
+        series.append(dict(tag=rpm_tag, nombre="Velocidad [RPM]", eje="propia", puntos=_escalon(rpm, g_a, g_b)))
+    return dict(texto=texto, tipo="vib_tambor", titulo="Vibración del tambor", equipo=eq, nombre=nombre, tag=p["tag"],
+                nivel=nivel, motivos=motivos, causas=causas, valor=round(p["max"], 1), unidad="mm/s", t=_iso(t_max), t_seg=t_max,
+                inicio=_iso(ini), fin=_iso(fin), activo=activo, duracion_s=round(dur), nivel_habitual=round(p["base"], 1) if p["base"] is not None else None,
+                peak=round(p["peak"], 1), sensores=[dict(tag=x["tag"], desc=x["desc"], maximo=round(x["max"], 1), h=x["h"], hh=x["hh"],
+                                                          habitual=round(x["base"], 1) if x["base"] is not None else None) for x in sens],
+                operacion=op, hallazgos=hallazgos, cronicos=cronicos, peaks_aislados=peaks_solos, diagnostico=diag,
+                n_eventos=len(grupos), eventos=[_iso(x["ini"]) for x in grupos],
+                limite_h=p["h"], limite_hh=p["hh"], limite_nombre=f"H {lim(p['h'])} / HH {lim(p['hh'])} mm/s",
+                marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
+
+
 def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None) -> List[dict]:
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
@@ -1481,6 +1844,13 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
             a["texto"] = a["texto"][: len(a["texto"]) - len(diag)] + " Alza de nivel también en " + ", ".join(
                 f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + "." + diag
     out.extend(niveles)
+    for eq in TAMBORES_SENALES:
+        try:
+            vt = evaluar_vib_tambor(eq, por_tag)
+            if vt:
+                out.append(vt)
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma vibración tambor {eq}: {type(e).__name__}: {e}")
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
     for a in anillo:
         previos = sorted((b for b in anillo if b["equipo"] != a["equipo"] and 0 <= a["t_seg"] - b["t_seg"] <= OTRO_CR_SEG),
