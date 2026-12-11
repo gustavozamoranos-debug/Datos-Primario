@@ -4718,7 +4718,7 @@ function filaAnilloRebote(a) {
   const x = a.intel;
   const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
   const clave = a.tag + '@' + x.t;
-  const sub = `${x.n_peak} de ${x.sensores.length} sensores con peak · ${x.uph ? 'con' : 'sin'} activación de UPH`;
+  const sub = `${x.n_peak} de ${x.sensores.length} sensores con peak · ${x.uph ? 'con activación de UPH' : x.uph_ajuste ? 'UPH por ajuste de setting' : 'sin activación de UPH'}`;
   const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
   const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
       <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
