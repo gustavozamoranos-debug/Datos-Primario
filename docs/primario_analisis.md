@@ -24,6 +24,9 @@ Cualquier sesión que tenga este repositorio conectado (por ejemplo, el proyecto
 | Daño acumulado | El número de atollos previos no se relaciona con las fallas mecánicas (razón 0,79 a 30 días). | No suma al riesgo mecánico. |
 | Riesgo mecánico | Modelo a 7 días AUC 0,66; variables principales TIT015A y nivel del TK. | Indicador indicativo: mediana de la última hora frente a p01/p99 de la línea base de 365 días (`primario_linea_base.json`), más la diferencia TIT015B − TIT028A. |
 | TIT015A | Bad Input en ene-jun 2024, jul 2025-ene 2026 y may-jun 2026; fija en 45,0 °C desde jul 2026 (confirmado por Gustavo). | Se excluye del riesgo y se avisa como señal fija o Bad Input. |
+| Restricción en alta presión | Antes del evento de poste, araña y bujes (may-jun 2026) PIT020 subió de 36,6 a 41,1 y FIT020 bajó a 153 (base 2023-sep 2025: 29-33 y 159-168). Un solo caso, sin falsas alarmas mensuales en 2023-sep 2025. | Vigilancia: mediana de 30 días de PIT020 (resúmenes horarios) > 15 % sobre su mediana de 12 meses y FIT020 > 5 % bajo la suya. |
+| RTD del motor | Oct-2026: T1 marcó 128-141 °C y quedó en 200 mientras las demás estaban en 63-81 °C. | Vigilancia: RTD a más de 30 °C de la mediana de las demás o saturada en 200 = sensor dudoso. |
+| Aceite de retorno | Máximo diario de TIT028A sobre 49 °C coincidió con las fallas por alta temperatura de retorno (normal 46-48 °C). | Vigilancia: máximo de las 12 h sobre 49 °C. |
 | Presión con carga | Mediana histórica con carga 213 PSI, sobre el rango 170-210 del estándar. | Se informa el % de tiempo en rango, sin alarma. |
 | Posición del poste | Depende del ciclo de ajuste de setting (STD-019) y del desgaste; no anticipa el atollo. | Se detecta la secuencia de ajuste +10/−9 y se revisa que sea sin detener el equipo y con la cámara vacía. |
 

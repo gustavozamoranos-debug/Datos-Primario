@@ -92,6 +92,12 @@ RIESGO_SENALES = [        # tag, nombre, dirección de riesgo
 ]
 IMPACTO_SENALES = [("S110CR01:TIT015B", "TIT015B", "°C"), ("S110CR01:TIT028A", "TIT028A", "°C"),
                    ("S110CR01:VIT014A", "VIT014A", "mA"), ("S110CR01:VIT014B", "VIT014B", "mA")]
+RTD_MOTOR = [f"S110CR01:CR001_T{i}" for i in range(1, 9)]
+RTD_DIF = 30.0            # °C: RTD que difiere más de esto de la mediana de las demás = sensor dudoso
+RTD_SATURADA = 200.0      # °C: tope del instrumento
+TIT028A_MAX = 49.0        # °C: máximo sobre esto coincidió con las fallas por alta temperatura de retorno (normal 46-48)
+AP_PIT_ALZA = 0.15        # restricción en alta presión: PIT020 30 días > 15 % sobre su mediana de 12 meses
+AP_FIT_BAJA = 0.05        # ... y FIT020 30 días > 5 % bajo la suya
 GRAF_ANTES_SEG = 1800
 GRAF_DESPUES_SEG = 1200
 
@@ -397,6 +403,55 @@ def _atollos_en_curso(ii: Serie, alim: Serie, t_fin: float) -> List[dict]:
     return res
 
 
+def _vigilancia(por_tag: Dict[str, dict], t_fin: float, hist30: Optional[dict]) -> List[dict]:
+    """Reglas de vigilancia del análisis de fallas por modo (un caso histórico cada una: no son probabilidades)."""
+    out = []
+    # 1) Restricción en el circuito de alta presión (antes del evento de poste, araña y bujes de may-jun 2026)
+    m12 = linea_base().get("medianas_12m_carga") or {}
+    h = hist30 or {}
+    p30, f30 = h.get("S110CR01:PIT020"), h.get("S110CR01:FIT020")
+    p12, f12 = m12.get("S110CR01:PIT020"), m12.get("S110CR01:FIT020")
+    if None not in (p30, f30, p12, f12):
+        dp, df = p30 / p12 - 1, f30 / f12 - 1
+        activa = dp > AP_PIT_ALZA and df < -AP_FIT_BAJA
+        out.append(dict(regla="restriccion_ap", nombre="Restricción en el circuito de alta presión", estado="warn" if activa else "ok",
+                        texto=f"PIT020 mediana 30 días {_f(p30, 1)} vs 12 meses {_f(p12, 1)} ({'+' if dp >= 0 else ''}{_f(dp * 100)} %); "
+                              f"FIT020 {_f(f30, 1)} vs {_f(f12, 1)} ({'+' if df >= 0 else ''}{_f(df * 100)} %). "
+                              + ("Se cumple la condición previa al evento de poste, araña y bujes de may-jun 2026 (un solo caso histórico): revisar el circuito de alta presión."
+                                 if activa else "Alerta si PIT020 sube > 15 % y FIT020 baja > 5 % a la vez."
+                                 + (" FIT020 está bajo su mediana de 12 meses (desde nov-2026 en su mínimo histórico, ~145, con DPI026 de ~90 a ~17): vigilar."
+                                    if df < -AP_FIT_BAJA and not activa else ""))))
+    else:
+        out.append(dict(regla="restriccion_ap", nombre="Restricción en el circuito de alta presión", estado="pendiente",
+                        texto="Sin resúmenes de 30 días de PIT020 y FIT020 para evaluar."))
+    # 2) RTD del motor: una que difiere > 30 °C de la mediana de las demás o queda en 200
+    ult = {}
+    for tag in RTD_MOTOR:
+        sr = Serie((por_tag.get(tag.upper()) or {}).get("puntos"))
+        if sr:
+            ult[tag] = sr.v[-1]
+    malas = []
+    for tag, v in ult.items():
+        otras = sorted(x for k, x in ult.items() if k != tag and x < RTD_SATURADA)
+        if v >= RTD_SATURADA:
+            malas.append(f"{tag[-2:]} saturada en {_f(v)} °C")
+        elif len(otras) >= 3 and abs(v - otras[len(otras) // 2]) > RTD_DIF:
+            malas.append(f"{tag[-2:]} en {_f(v)} °C (las demás ~{_f(otras[len(otras) // 2])} °C)")
+    if ult:
+        out.append(dict(regla="rtd_motor", nombre="RTD del motor (T1-T8)", estado="warn" if malas else "ok",
+                        texto=("Sensor dudoso: " + "; ".join(malas) + ". Validar la RTD antes de actuar (oct-2026: T1 marcó 128-141 °C y quedó en 200 mientras las demás estaban en 63-81 °C)."
+                               if malas else f"Las {len(ult)} RTD con datos son coherentes entre sí (máx. {_f(max(ult.values()))} °C).")))
+    # 3) Máximo de la temperatura de aceite de retorno
+    sr = Serie((por_tag.get("S110CR01:TIT028A") or {}).get("puntos"))
+    if sr:
+        mx = max(sr.v)
+        tm = sr.t[sr.v.index(mx)]
+        out.append(dict(regla="tit028a_max", nombre="Máximo aceite de retorno (TIT028A)", estado="warn" if mx > TIT028A_MAX else "ok",
+                        texto=f"Máximo de las 12 h: {_f(mx, 1)} °C a las {_hm(tm)}"
+                              + (". Sobre 49 °C coincidió con las fallas por alta temperatura de retorno (normal 46-48 °C)." if mx > TIT028A_MAX else " (sobre 49 °C se avisa).")))
+    return out
+
+
 def _altas_corrientes(ii: Serie, t_fin: float) -> dict:
     """STD-017 en la última hora y la peor hora (ventana móvil cada 5 min) de los datos en memoria."""
     peor = None
@@ -524,7 +579,7 @@ def _alarma(tipo, titulo, texto, nivel, t_seg, valor, unidad, tag, g_desde, g_ha
                 marca="evento", contexto={}, series=series)
 
 
-def evaluar_primario(filas_o_por_tag) -> dict:
+def evaluar_primario(filas_o_por_tag, hist30: Optional[dict] = None) -> dict:
     """Recibe las filas de crudos (lista) o un dict {TAG: fila}. Devuelve el panel del primario y sus alarmas."""
     if isinstance(filas_o_por_tag, dict):
         por_tag = filas_o_por_tag
@@ -546,6 +601,7 @@ def evaluar_primario(filas_o_por_tag) -> dict:
     altas = _altas_corrientes(ii, t_fin)
     presion = _presion_operacion(ii, s["pit"], ii.t[0], t_fin) if s["pit"] else {}
     riesgo = _riesgo(por_tag, ii, t_fin, detenciones)
+    riesgo["vigilancia"] = _vigilancia(por_tag, t_fin, hist30)
     estado = dict(corriente=_r(ii.en(t_fin)), presion_balance=_r(s["pit"].en(t_fin)), poste=_r(s["zit"].en(t_fin)),
                   alimentador=_r(s["alim"].en(t_fin)), operando=(ii.en(t_fin) or 0) >= MOTOR_ON)
 

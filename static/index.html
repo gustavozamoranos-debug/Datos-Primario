@@ -5015,6 +5015,7 @@ async function renderPanelPrimario() {
   const avisos = [];
   (P.atollos_en_curso || []).filter(a => a.activo).forEach(a => avisos.push(['warn', `Posible atollo en curso: alimentador en ${primV(a.alim_min, ' %')} desde una mediana de ${primV(a.mediana_60min, ' %')} (desde las ${horaCorta(a.inicio)}).`]));
   (P.detenciones || []).filter(d => d.activa).forEach(d => avisos.push([d.estandares.some(x => x.estado === 'crit') ? 'crit' : 'warn', `Chancador detenido desde las ${horaCorta(d.inicio)} (${d.firma_texto}). ` + d.estandares.map(x => x.texto).join(' ')]));
+  (R.vigilancia || []).filter(v => v.estado === 'warn').forEach(v => avisos.push(['warn', `${v.nombre}: ${v.texto}`]));
   (R.congelados || []).forEach(c => avisos.push(['warn', c.tipo === 'fija' ? `${c.nombre} (${c.tag}): señal fija en ${fmtValor(c.valor)} hace más de ${c.horas} h. No se usa en el riesgo mecánico.` : `${c.nombre} (${c.tag}): sin valor válido (Bad Input) en la última hora. No se usa en el riesgo mecánico.`]));
   if (avisos.length) h += avisos.map(([st, t]) => `<div style="margin:4px 0;">${primEstadoCelda(st, st === 'crit' ? 'Crítico' : 'Aviso')} ${escHtml(t)}</div>`).join('');
   h += '</div>';
@@ -5106,12 +5107,18 @@ async function renderPanelPrimario() {
     (R.congelados || []).forEach(c => { h += `<tr><td style="text-align:left;">${escHtml(c.nombre)}<div class="pa-sub" style="text-align:left;">${escHtml(c.tag)}</div></td><td colspan="3">${c.tipo === 'fija' ? 'Señal fija en ' + fmtValor(c.valor) : 'Bad Input'}</td><td>${primEstadoCelda('pendiente', 'No se usa')}</td></tr>`; });
     h += `</table>`;
   }
+  if ((R.vigilancia || []).length) {
+    h += `<h3 style="margin:12px 0 4px;">Vigilancia (reglas de un caso histórico cada una: no son probabilidades)</h3><table class="hours-table"><tr><th>Regla</th><th>Resultado</th><th>Estado</th></tr>`;
+    R.vigilancia.forEach(v => { h += `<tr><td style="text-align:left;font-weight:600;">${escHtml(v.nombre)}</td><td style="text-align:left;white-space:normal;">${escHtml(v.texto)}</td>
+      <td>${primEstadoCelda(v.estado, v.estado === 'ok' ? 'Normal' : v.estado === 'warn' ? 'Vigilar' : 'Sin datos')}</td></tr>`; });
+    h += `</table>`;
+  }
   h += `</div>`;
 
   // Referencias históricas
   const ref = P.referencias || {};
   h += `<div class="card"><h2>Referencia histórica 2023–2026</h2><ul style="text-align:left;">
-    ${['firma_atollo', 'firma_puente', 'firma_espera_caex', 'impacto_1min', 'modelos', 'tit015a'].filter(k => ref[k] && ref[k].texto).map(k => `<li>${escHtml(ref[k].texto)}</li>`).join('')}
+    ${['firma_atollo', 'firma_puente', 'firma_espera_caex', 'impacto_1min', 'modelos', 'tit015a', 'restriccion_ap', 'rtd_motor', 'tit028a_max'].filter(k => ref[k] && ref[k].texto).map(k => `<li>${escHtml(ref[k].texto)}</li>`).join('')}
     </ul></div>`;
   setMainHTML(h);
 }

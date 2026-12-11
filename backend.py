@@ -803,6 +803,32 @@ def _historial_setting():
     return data
 
 
+_prim_hist_cache = {"t": 0.0, "data": None}
+
+
+def _historial_primario():
+    """Mediana de 30 días de PIT020 y FIT020 del primario (promedio horario con carga de «resumenes»), para la
+    regla de restricción en el circuito de alta presión (cache 6 h)."""
+    if time.time() - _prim_hist_cache["t"] < 6 * 3600 and _prim_hist_cache["data"] is not None:
+        return _prim_hist_cache["data"]
+    tags = ["S110CR01:PIT020", "S110CR01:FIT020"]
+    desde = (date.today() - timedelta(days=30)).isoformat()
+    data = {}
+    try:
+        filas = _fetch_all(lambda: supabase.table("resumenes").select("tag,fecha,hora,promedio,promedio_con_carga")
+                           .in_("tag", tags).gte("fecha", desde).order("fecha").order("hora").order("tag"))
+        for t in tags:
+            vs = sorted(v for v in ((f.get("promedio_con_carga") if f.get("promedio_con_carga") is not None else f.get("promedio"))
+                                    for f in filas if (f.get("tag") or "").upper() == t.upper()) if v is not None)
+            if len(vs) >= 24 * 7:   # al menos una semana de horas
+                data[t] = vs[len(vs) // 2]
+    except Exception as e:
+        print(f"WARN historial primario: {type(e).__name__}: {e}")
+        data = _prim_hist_cache["data"] or {}
+    _prim_hist_cache.update(t=time.time(), data=data)
+    return data
+
+
 def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
@@ -813,7 +839,7 @@ def _calcular_calidad():
         data["alarmas_inteligentes"] = []
     # Chancador primario: detenciones, estándares y riesgo mecánico (panel propio + alarmas en el panel general)
     try:
-        prim = primario_eventos.evaluar_primario(filas)
+        prim = primario_eventos.evaluar_primario(filas, _historial_primario() if supabase else None)
         data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
         data["primario"] = prim
     except Exception as e:

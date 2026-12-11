@@ -189,17 +189,17 @@
  },
  "referencias": {
   "firma_atollo": {
-   "texto": "Mediana de 257 atollos registrados como falla (2023-2026, promedio por minuto): el alimentador 120-FE-001 baja desde unos 30 min antes (75 -> 57 -> 32 -> 9 %) y la presión de los cilindros de balance cae de 196 a 176 PSI.",
+   "texto": "Atollo: Mediana de 257 atollos registrados como falla (2023-2026, promedio por minuto): el alimentador 120-FE-001 baja desde unos 30 min antes (75 -> 57 -> 32 -> 9 %) y la presión de los cilindros de balance cae de 196 a 176 PSI.",
    "alim_30min": 75,
    "alim_5min": 9,
    "pit017_antes": 196,
    "pit017_al_detenerse": 176
   },
   "firma_puente": {
-   "texto": "El alimentador baja unos 15 min antes, menos que en un atollo; la recuperación tarda 20-30 min."
+   "texto": "Puente: El alimentador baja unos 15 min antes, menos que en un atollo; la recuperación tarda 20-30 min."
   },
   "firma_espera_caex": {
-   "texto": "Sin señal previa en el alimentador ni en la presión de balance; se recupera en unos 10 min."
+   "texto": "Espera de CAEX: Sin señal previa en el alimentador ni en la presión de balance; se recupera en unos 10 min."
   },
   "impacto_1min": {
    "texto": "Con promedios de 1 minuto, la hora siguiente a un atollo no muestra cambios medibles en temperaturas (TIT015B, TIT028A < 0,3 °C) ni en vibración (VIT014 < 0,4 mA) frente a la hora previa, ni frente a las esperas de CAEX. Los umbrales de los estándares (400-600 PSI, < 140 PSI, > 100 % de corriente) casi no se ven en promedios de 1 minuto: el efecto en el equipo se mide con el dato crudo, que es lo que evalúa este módulo.",
@@ -215,7 +215,20 @@
    "texto": "La predicción de atollos es débil sin información aguas arriba (mina). El modelo mecánico a 7 días tiene una señal moderada (AUC 0,66); sus variables principales fueron la temperatura del descanso del eje (TIT015A) y el nivel del TK de lubricación (LIT029)."
   },
   "tit015a": {
-   "texto": "TIT015A queda fija en 45,0 °C desde 2026 (p50 = p95 = 45,0): parece saturada o con tope en PI. Para el descanso del eje se usa TIT015B."
+   "texto": "TIT015A estuvo en Bad Input en ene-jun 2024, jul 2025-ene 2026 y may-jun 2026, y marca fijo 45,0 °C desde jul-2026 (confirmado por Gustavo): no se usa en el riesgo. El descanso del eje se vigila con TIT015B frente al aceite de retorno TIT028A."
+  },
+  "restriccion_ap": {
+   "texto": "Antes del evento de poste, araña y bujes (may-jun 2026) la presión de alta (PIT020) subió de 36,6 (oct-2025) a 41,1 (abr-2026) y el flujo de alta (FIT020) bajó a 153; la línea base 2023-sep 2025 era PIT020 29-33 y FIT020 159-168. Regla: mediana de 30 días de PIT020 > 15 % sobre su mediana de 12 meses y FIT020 > 5 % bajo la suya. Es un solo caso histórico: vigilancia, no probabilidad."
+  },
+  "rtd_motor": {
+   "texto": "En oct-2026 la RTD T1 del motor marcó 128-141 °C y luego quedó en 200 (21 al 26), con las demás en 63-81 °C; la alarma real por T8 = 108 °C llegó el 30-oct. Regla: RTD que difiera más de 30 °C de la mediana de las demás o quede en 200 = sensor dudoso."
+  },
+  "tit028a_max": {
+   "texto": "Un máximo diario de TIT028A (aceite de retorno) sobre 49 °C coincidió con las fallas por alta temperatura de retorno; lo normal es 46-48 °C."
   }
+ },
+ "medianas_12m_carga": {
+  "S110CR01:PIT020": 34.13,
+  "S110CR01:FIT020": 154.51
  }
 }
