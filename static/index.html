@@ -3842,7 +3842,9 @@ async function cargarAlarmasGlobal() {
       // Eventos (anillo de rebote): solo los ocurridos dentro de la ventana elegida
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
-        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor'].includes(x.tipo) && x.t < desdeEv) return;
+        // Vibración de tambores: cuenta hasta el fin del evento (si sigue activo, aunque su máximo sea anterior a la ventana)
+        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor'].includes(x.tipo)
+            && (x.tipo === 'vib_tambor' && x.fin ? x.fin : x.t) < desdeEv) return;
         const tag = canonTag(x.tag);
         const eqId = equipoIdDeTag(tag);
         if (!eqId) return;
@@ -4147,7 +4149,7 @@ async function infDatos() {
     const ri = await fetch('/api/alarmas_inteligentes');
     const di = ri.ok ? await ri.json() : { alarmas: [] };
     (di.alarmas || []).forEach(x => {
-      if (!x.t || x.t < desdeIso) return;
+      if (!x.t || (x.tipo === 'vib_tambor' && x.fin ? x.fin : x.t) < desdeIso) return;
       const tag = canonTag(x.tag);
       const eqId = equipoIdDeTag(tag);
       if (!eqId) return;
@@ -4845,7 +4847,7 @@ function filaVibTambor(a) {
   return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: cruza la vibración con corriente, tonelaje y velocidad">${ICO_INTELIGENTE} Inteligente</td>
     <td style="text-align:left;font-weight:600;">${a.short}</td>
     <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
-    <td style="${color}font-weight:600;">${fmtValor(x.valor)} mm/s<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} mm/s<div class="pa-sub">máx. ${horaCorta(x.t)}${x.valor_actual != null ? '<br>ahora ' + fmtValor(x.valor_actual) + ' mm/s' : ''}</div></td>
     <td title="Valor al momento del máximo y promedio de la hora previa al evento">${ctx}</td>
     <td>${escHtml(x.limite_nombre || '')}</td>
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
