@@ -17,7 +17,9 @@ señal, y se muestran en el panel de alarmas.
    breve y simultáneo en varios de los 4 sensores de vibración del anillo (VIT A-D), con el chancador
    operando. Se exige el peak en al menos 2 sensores a la vez para no confundirlo con un problema de
    señal de un solo sensor. La corriente del motor no siempre sube en ese momento, así que no se
-   exige: se informa junto al setting y a si hubo o no activación de la UPH.
+   exige: se informa junto al setting y a si hubo o no activación de la UPH. Una activación de la UPH
+   durante un cambio de setting (o justo antes de que PI lo registre) se atribuye al ajuste: se dice así en
+   el texto y no agrava la alarma.
 
 3. Alza del nivel de mineral en harneros secundarios y terciarios (140-SN-001 ... 145-SN-010)
    El nivel (LIT) sobre H por más de una lectura con el harnero operando, con alza sobre la mediana de la
@@ -313,6 +315,36 @@ def _hay_bad(puntos: List[list], a: float, b: float) -> bool:
     return False
 
 
+def _activaciones_uph(uph: List[list]) -> List[list]:
+    """Activaciones de la UPH (tramos sobre UPH_ON): [inicio, fin, máximo]."""
+    act, ini, vmax = [], None, 0.0
+    for t, v in uph:
+        if v is None:
+            continue
+        if v > UPH_ON:
+            if ini is None:
+                ini, vmax = t, v
+            vmax = max(vmax, v)
+        elif ini is not None:
+            act.append([ini, t, vmax])
+            ini = None
+    if ini is not None:
+        act.append([ini, uph[-1][0], vmax])
+    return act
+
+
+def _ajuste_en_activacion(zi: List[list], zf, a: float, b: float):
+    """Cambio de setting durante una activación de la UPH o justo después (desde 1 min antes hasta
+    UPH_AJUSTE_POST_SEG después): la activación es parte del ajuste de setting. Devuelve (antes, después) o None."""
+    z0 = zf(a - 60) if zf else None
+    if z0 is None:
+        return None
+    vs = [v for _, v in _en(zi, a - 60, b + UPH_AJUSTE_POST_SEG) if v is not None]
+    if not vs or max(abs(v - z0) for v in vs) < UPH_AJUSTE_MM:
+        return None
+    return z0, vs[-1]
+
+
 def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]:
     n_cr = int(eq[-3:])
     sensores = {}
@@ -366,8 +398,10 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
     pref_zi = f"S14{0 if n_cr <= 4 else 5}CR{n_cr:03d}:ZI"
     zi_tag = next((t for t in sorted(por_tag) if t.startswith(pref_zi)), None)
     zi = _valor_fn((por_tag.get(zi_tag) or {}).get("puntos") or []) if zi_tag else None
+    zi_pts = sorted((p for p in (por_tag.get(zi_tag) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0]) if zi_tag else []
     uph_tag = next((t for t in sorted(por_tag) if (m := _RE_UPH.match(t)) and int(m.group(1)) == n_cr), None)
     uph = sorted((por_tag.get(uph_tag) or {}).get("puntos") or [], key=lambda p: p[0]) if uph_tag else []
+    activaciones = _activaciones_uph(uph)
     fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
     eventos = []
     for g in grupos:
@@ -395,6 +429,20 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         cu = _en(uph, t_ini - 120, t_fin + 300)
         uph_max = max(v for _, v in cu) if cu else None
         uph_act = uph_max is not None and uph_max > UPH_ON
+        # Activaciones de la UPH en la ventana del evento: las que ocurren durante un cambio de setting o justo
+        # antes de que PI lo registre son parte del ajuste, no un evento propio, y no agravan la alarma
+        # (Gustavo, 11-12-2026: CR008 11:05, UPH 106 % al ajustar el setting de 22,13 a 20,49 mm).
+        uph_propia, uph_ajuste = False, []
+        for ua, ub, uv in activaciones:
+            if ub < t_ini - 120 or ua > t_fin + 300:
+                continue
+            aj = _ajuste_en_activacion(zi_pts, zi, ua, ub)
+            if aj:
+                uph_ajuste.append((ua, uv, aj))
+            else:
+                uph_propia = True
+        if not uph_act:
+            uph_propia, uph_ajuste = False, []
         # Alimentadores: velocidad antes del evento, en el evento y 3 min después
         feeders = []
         for ft in ALIMENTADORES.get(eq, []):
@@ -466,7 +514,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             if not nbad:
                 continue
             nivel = "warn"     # no es salto de anillo, pero las pérdidas de señal siempre se informan
-        elif n40 >= 2 or nbad >= 2 or (n40 and nbad) or (nbad and uph_act):
+        elif n40 >= 2 or nbad >= 2 or (n40 and nbad) or (nbad and uph_propia):
             nivel = "crit"
         elif nbad:
             nivel = "warn"
@@ -498,8 +546,12 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
             elif f["evento"] <= FEEDER_ON:
                 texto += ", detenido"
             texto += "."
-        if uph_tag:
-            texto += f" Con activación de UPH ({fmt(uph_max)} %)." if uph_act else ""
+        if uph_propia:
+            texto += f" Con activación de UPH ({fmt(uph_max)} %)."
+        elif uph_ajuste:
+            ua, uv, (z0, z1) = max(uph_ajuste, key=lambda x: x[1])
+            texto += (f" Activación de UPH ({fmt(uv)} %) a las {_iso(ua)[11:16]} por ajuste de setting"
+                      f" ({fmt(z0, 2)} → {fmt(z1, 2)} [mm]); no es un evento propio de la UPH.")
         if baja:
             texto += f" Corriente bajo {fmt(CORR_PEAK, 0)} %: advertencia, verificar otros parámetros."
         elif motivo:
@@ -523,7 +575,8 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         eventos.append(dict(texto=texto, series=series, contexto=ctx, t_seg=t_peak, tipo="anillo_rebote", equipo=eq, tag=tag_peak, nivel=nivel,
                             valor=round(v_peak, 1), t=_iso(t_peak), limite_h=VIB_H, sensores=det, n_peak=len(con_peak),
                             motor_max=round(m_max, 1) if m_max is not None else None, motivo=motivo, motor_base=round(m_base, 1) if m_base else None,
-                            setting=round(setting, 2) if setting is not None else None, uph=uph_act, al_recibir_carga=bool(carga),
+                            setting=round(setting, 2) if setting is not None else None, uph=uph_propia,
+                            uph_ajuste=bool(uph_ajuste) and not uph_propia, al_recibir_carga=bool(carga),
                             uph_max=round(uph_max, 1) if uph_max is not None else None, alimentadores=feeders, g_desde=a, g_hasta=b))
     return eventos[-EVENTOS_MAX:]
 
@@ -826,6 +879,7 @@ def evaluar_peaks100(eq: str, motor_tag: str, por_tag: Dict[str, dict],
 # sin cambio de setting. Crítica si se repite (UPH_CRIT activaciones anormales en los datos en memoria).
 UPH_UNIR_SEG = 180         # s: activaciones separadas por menos de esto son una misma secuencia
 UPH_AJUSTE_MM = 0.2        # mm: cambio de setting que indica ajuste
+UPH_AJUSTE_POST_SEG = 120  # s: el cambio de setting puede quedar en PI hasta esto después de la activación
 UPH_PARTIDA_SEG = 600      # s: el chancador debe venir operando al menos esto
 UPH_CRIT = 3
 UPH_VACIO_SEG = 120      # s: alimentador detenido hasta esto antes o después de la activación = en vacío
@@ -850,16 +904,8 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
         fp = sorted((p for p in (por_tag.get(ft.upper()) or {}).get("puntos") or [] if p[1] is not None), key=lambda p: p[0])
         if fp:
             feeders.append((ft, fp, _valor_fn(fp)))
-    # Activaciones (UPH sobre UPH_ON) agrupadas en secuencias
-    act, ini, vmax = [], None, 0.0
-    for t, v in uph:
-        if v > UPH_ON:
-            if ini is None:
-                ini, vmax = t, v
-            vmax = max(vmax, v)
-        elif ini is not None:
-            act.append([ini, t, vmax])
-            ini = None
+    # Activaciones (UPH sobre UPH_ON) agrupadas en secuencias (la que sigue activa no se evalúa aún)
+    act = [x for x in _activaciones_uph(uph) if uph[-1][1] <= UPH_ON or x[1] < uph[-1][0]]
     seqs = []
     for a in act:
         if seqs and a[0] - seqs[-1][1] <= UPH_UNIR_SEG:
@@ -878,8 +924,7 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
         if any(v <= MOTOR_ON for _, v in _en(motor, a - UPH_PARTIDA_SEG, a)):
             continue   # partida reciente
         z0 = zf(a - 60)
-        dz = max([abs(v - z0) for _, v in _en(zi, a - 60, b + 120)] + [0.0]) if z0 is not None else 0.0
-        if dz >= UPH_AJUSTE_MM:
+        if _ajuste_en_activacion(zi, zf, a, b):
             continue   # ajuste de setting
         fe = max([(f(a - UPH_VACIO_SEG) or 0) for _, _, f in feeders] + [0.0]) if feeders else None
         # Ajuste de setting en vacío: se detiene el alimentador y se activa la UPH (Gustavo, 06-12-2026).
