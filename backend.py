@@ -28,6 +28,7 @@ import calidad
 import alarmas_inteligentes
 import time
 from supabase import create_client, Client
+from postgrest.types import ReturnMethod
 
 app = FastAPI(title="Procesador PI - Histórico Supabase")
 # Las respuestas JSON (crudos de 12 h, resúmenes) se comprimen: bajan 4 a 6 veces menos datos
@@ -187,14 +188,17 @@ def guardar_en_supabase(resultados):
     parciales = [f for f in parciales if _clave_res(f) not in _escritas]
     for i in range(0, len(filas), 500):
         lote = filas[i:i + 500]
-        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora"))
+        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora",
+                                                     returning=ReturnMethod.minimal))
         _recordar_res(lote)
+        _res_escrito(lote, parcial=False)
     # Primera hora de cada archivo (incompleta): solo se inserta si esa hora aún no existe,
     # para no pisar la versión completa que dejó un archivo anterior.
     for i in range(0, len(parciales), 500):
         lote = parciales[i:i + 500]
         _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora",
-                                                     ignore_duplicates=True))
+                                                     ignore_duplicates=True, returning=ReturnMethod.minimal))
+        _res_escrito(lote, parcial=True)
         for f in lote:   # la fila ya existe en la base (esta u otra anterior): no se sabe su contenido
             _escritas.setdefault(_clave_res(f), None)
 
@@ -295,6 +299,105 @@ def _fetch_all(build_query, max_rows: int = 50000):
             break
         inicio += PAGE_SIZE
     return filas
+
+
+# ===== Caché de lecturas de «resumenes» (para bajar el egress de Supabase) =====
+# Las páginas piden cada 60 s el resumen del día, el panel de alarmas y la tendencia; antes cada pedido
+# releía de Supabase miles de filas (~3 GB al día, sobre la cuota gratuita de 5,5 GB al mes). Este servidor
+# es el único que escribe «resumenes», así que cada lectura se guarda en memoria y se mantiene al día con lo
+# que se escribe (guardar_en_supabase -> _res_escrito). Por seguridad se vuelve a leer cada RES_CACHE_SEG,
+# y se descarta lo que nadie pide hace RES_SIN_USO_SEG.
+RES_CACHE_SEG = 12 * 3600
+RES_SIN_USO_SEG = 3600
+RES_MAX_ENTRADAS = 24
+_res_lock = threading.Lock()
+_res_cache = {}      # clave -> {"t", "usado", "cols", "filtro", "filas": {(TAG, fecha, hora): fila}}
+_res_log = []        # [(seq, t, filas, parcial)] escrituras recientes, para las lecturas en curso
+_res_seq = [0]
+_TS_RES = ("fecha_proceso", "maximo_ts", "minimo_ts")
+
+
+def _prefijos_fn(prefijos: str = None):
+    """Igual que _filtro_prefijos («ilike prefijo*», «_» vale cualquier carácter) pero en Python."""
+    lista = [p.strip().upper() for p in (prefijos or "").split(",") if p.strip()]
+    lista = [re.compile(re.escape(p).replace("_", ".")) for p in lista if p.replace("_", "").isalnum()]
+    if not lista:
+        return lambda tag: True
+    return lambda tag: any(p.match((tag or "").upper()) for p in lista)
+
+
+def _res_fila(f: dict, cols) -> dict:
+    """Fila escrita -> como la devolvería Supabase (columnas pedidas, fechas con zona horaria)."""
+    out = {k: f.get(k) for k in cols} if cols else dict(f)
+    for k in _TS_RES:
+        v = out.get(k)
+        if isinstance(v, str) and v and not re.search(r"(Z|[+-]\d\d:?\d\d)$", v):
+            out[k] = v + "+00:00"
+    return out
+
+
+def _res_aplicar(e: dict, filas: list, parcial: bool):
+    for f in filas:
+        if not e["filtro"](f):
+            continue
+        k = _clave_res(f)
+        if parcial and k in e["filas"]:
+            continue   # igual que en la base: la hora parcial no pisa una que ya existe
+        e["filas"][k] = _res_fila(f, e["cols"])
+
+
+def _res_escrito(filas: list, parcial: bool):
+    """Lleva a las lecturas guardadas lo que se acaba de escribir en «resumenes»."""
+    ahora = time.time()
+    with _res_lock:
+        _res_seq[0] += 1
+        _res_log.append((_res_seq[0], ahora, filas, parcial))
+        while _res_log and ahora - _res_log[0][1] > 900:
+            _res_log.pop(0)
+        for e in _res_cache.values():
+            _res_aplicar(e, filas, parcial)
+
+
+def _res_desde_alarmas(d0: str) -> str:
+    """Fecha de una lectura del panel de alarmas ya guardada que cubre desde d0 (o d0 si no hay)."""
+    ahora = time.time()
+    with _res_lock:
+        bases = [c[1] for c, e in _res_cache.items()
+                 if c[0] == "alarmas" and c[1] <= d0 and ahora - e["t"] < RES_CACHE_SEG]
+    return max(bases) if bases else d0
+
+
+def _res_cacheado(clave, cols, filtro, build_query, max_rows: int = 50000) -> list:
+    """Filas (sin duplicados) de la consulta, desde la memoria o leyendo Supabase una vez."""
+    ahora = time.time()
+    with _res_lock:
+        e = _res_cache.get(clave)
+        if e and ahora - e["t"] < RES_CACHE_SEG:
+            e["usado"] = ahora
+            return list(e["filas"].values())
+        seq0 = _res_seq[0]
+    leidas = _fetch_all(build_query, max_rows)
+    filas = _dedup_latest(leidas)
+    if len(leidas) >= max_rows:
+        return filas   # lectura cortada: no se puede mantener al día, no se guarda
+    e = {"t": time.time(), "usado": time.time(), "cols": cols, "filtro": filtro,
+         "filas": {_clave_res(f): f for f in filas}}
+    with _res_lock:
+        for seq, _, fs, parcial in _res_log:   # lo escrito mientras se leía
+            if seq > seq0:
+                _res_aplicar(e, fs, parcial)
+        _res_cache[clave] = e
+        ahora = time.time()
+        for c in [c for c, x in _res_cache.items() if ahora - x["usado"] > RES_SIN_USO_SEG]:
+            del _res_cache[c]
+        while len(_res_cache) > RES_MAX_ENTRADAS:
+            del _res_cache[min(_res_cache, key=lambda c: _res_cache[c]["usado"])]
+        return list(e["filas"].values())
+
+
+def _res_vaciar():
+    with _res_lock:
+        _res_cache.clear()
 
 
 def _dedup_latest(filas):
@@ -532,7 +635,7 @@ def _escribir_respaldo(solo_vencidos: bool, maximo: int = None):
                 filas.append(_fila_de(e, puntos=[]) | {"puntos_z": _codificar(e)})
     for i in range(0, len(filas), 50):
         lote = filas[i:i + 50]
-        _ejecutar(supabase.table("crudos_ultimo").upsert(lote, on_conflict="tag"))
+        _ejecutar(supabase.table("crudos_ultimo").upsert(lote, on_conflict="tag", returning=ReturnMethod.minimal))
         with _mem_lock:
             for f in lote:
                 _ult_escritura[f["tag"].upper()] = ahora
@@ -549,6 +652,7 @@ def _cargar_al_iniciar():
     # En un despliegue la instancia anterior respalda sus crudos al apagarse, después de que esta ya
     # leyó la base: se vuelve a leer unos minutos después y se suma lo que faltaba (lo nuevo manda).
     time.sleep(180)
+    _res_vaciar()   # la instancia anterior pudo escribir resúmenes después de las primeras lecturas
     try:
         _cargar_mem()
     except Exception as e:
@@ -678,8 +782,9 @@ _setting_cache = {"t": 0.0, "data": None}
 
 def _historial_setting():
     """Resúmenes horarios de los settings (ZI) de los chancadores 2rios y 3rios de los últimos 30 días,
-    para la última modificación del setting en la alarma de peaks cuando no está en los crudos (cache 30 min)."""
-    if time.time() - _setting_cache["t"] < 1800 and _setting_cache["data"] is not None:
+    para la última modificación del setting en la alarma de peaks cuando no está en los crudos (cache 6 h:
+    los crudos ya cubren las últimas 12 h)."""
+    if time.time() - _setting_cache["t"] < 6 * 3600 and _setting_cache["data"] is not None:
         return _setting_cache["data"]
     tags = sorted(set(alarmas_inteligentes.ZI_CHANCADOR.values()))
     desde = (date.today() - timedelta(days=30)).isoformat()
@@ -737,8 +842,9 @@ _feedback_cache = {"t": 0.0, "data": None}
 
 
 def _feedback_vigente() -> dict:
-    """{(TAG, regla): última fila} (cache 30 s)."""
-    if time.time() - _feedback_cache["t"] < 30 and _feedback_cache["data"] is not None:
+    """{(TAG, regla): última fila} (cache 1 h: solo este servidor escribe la tabla y al guardar una
+    respuesta se invalida; antes se releía cada 30 s)."""
+    if time.time() - _feedback_cache["t"] < 3600 and _feedback_cache["data"] is not None:
         return _feedback_cache["data"]
     try:
         filas = _fetch_all(lambda: supabase.table("calidad_feedback").select("*").order("creado_en").order("id"))
@@ -800,7 +906,7 @@ def calidad_feedback(datos: dict = Body(...)):
         raise HTTPException(status_code=400, detail="Faltan tag, regla o veredicto (real, falso, reactivar)")
     fila = dict(tag=tag.upper(), regla=regla, veredicto=veredicto,
                 nivel=str(datos.get("nivel") or "")[:20] or None, detalle=str(datos.get("detalle") or "")[:500] or None)
-    _ejecutar(supabase.table("calidad_feedback").insert(fila))
+    _ejecutar(supabase.table("calidad_feedback").insert(fila, returning=ReturnMethod.minimal))
     _feedback_cache.update(t=0.0)
     return {"ok": True}
 
@@ -863,10 +969,16 @@ def resumen(fecha: str = None, prefijos: str = None):
             query = query.eq("fecha", fecha)
         return query.order("fecha_proceso", desc=True).order("id", desc=True)
 
-    filas = _fetch_all(q, max_rows=5000 if not fecha else 50000)
+    if fecha:
+        pref = _prefijos_fn(prefijos)
+        filas = _res_cacheado(("resumen", fecha, prefijos or ""), None,
+                              lambda f: f.get("fecha") == fecha and pref(f.get("tag")), q)
+    else:
+        filas = _dedup_latest(_fetch_all(q, max_rows=5000))
+    filas.sort(key=lambda r: r.get("fecha_proceso") or "", reverse=True)
     fechas = [r.get("fecha_proceso") for r in filas if r.get("fecha_proceso")]
     ultimo = max(fechas) if fechas else None
-    return JSONResponse(content={"resultados": _dedup_latest(filas), "ultimo_dato": ultimo})
+    return JSONResponse(content={"resultados": filas, "ultimo_dato": ultimo})
 
 
 HISTORICO_COLUMNAS = (
@@ -908,7 +1020,10 @@ def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = N
             query = query.in_("tag", lista_tags)
         return query.order("fecha").order("hora").order("id")
 
-    filas = _dedup_latest(_fetch_all(q))
+    d0, d1, pref, quiero = f_desde.isoformat(), f_hasta.isoformat(), _prefijos_fn(prefijos), set(lista_tags)
+    filas = _res_cacheado(("historico", d0, d1, prefijos or "", tags or ""), HISTORICO_COLUMNAS.split(","),
+                          lambda f: d0 <= (f.get("fecha") or "") <= d1 and pref(f.get("tag"))
+                          and (not quiero or f.get("tag") in quiero), q)
     filas.sort(key=lambda r: ((r.get("tag") or "").upper(), r.get("fecha") or "", r.get("hora") or 0))
     return JSONResponse(content={
         "desde": f_desde.isoformat(),
@@ -930,23 +1045,24 @@ def alarmas_base(desde_fecha: str, desde_hora: int = 0):
     if f0 < datetime.utcnow().date() - timedelta(days=3):
         raise HTTPException(status_code=400, detail="Solo para los últimos días")
 
+    # Se reutiliza una lectura desde un día anterior (sirve igual, filtrando) y si no, se lee desde f0.
+    # Ya no se cachea por hora: la ventana avanza cada hora y antes se releía todo (~8 MB) cada 30 s.
+    d0 = f0.isoformat()
+    base = _res_desde_alarmas(d0)
+
     def q():
-        return supabase.table("resumenes").select("tag,fecha,hora,fecha_proceso,promedio,promedio_sin_carga,maximo,minimo,final,maximo_ts,minimo_ts,maximo_partida,maximo_sin_partida,arranques,detenciones_con_carga,detenciones_vacio") \
-            .gte("fecha", f0.isoformat()).order("fecha").order("hora").order("id")
-
-    clave = (f0.isoformat(), desde_hora)
-    c = _alarmas_cache.get(clave)
-    if c and time.time() - c[0] < 30:
-        return JSONResponse(content=c[1])
-    filas = [r for r in _dedup_latest(_fetch_all(q))
-             if (r.get("fecha") or "") > f0.isoformat() or (r.get("hora") or 0) >= desde_hora]
-    data = {"resultados": filas}
-    _alarmas_cache.clear()
-    _alarmas_cache[clave] = (time.time(), data)
-    return JSONResponse(content=data)
+        return supabase.table("resumenes").select(ALARMAS_COLUMNAS) \
+            .gte("fecha", base).order("fecha").order("hora").order("id")
+    filas = _res_cacheado(("alarmas", base), ALARMAS_COLUMNAS.split(","),
+                          lambda f: (f.get("fecha") or "") >= base, q)
+    filas = [r for r in filas
+             if (r.get("fecha") or "") > d0 or ((r.get("fecha") or "") == d0 and (r.get("hora") or 0) >= desde_hora)]
+    filas.sort(key=lambda r: (r.get("fecha") or "", r.get("hora") or 0))
+    return JSONResponse(content={"resultados": filas})
 
 
-_alarmas_cache = {}
+ALARMAS_COLUMNAS = ("tag,fecha,hora,fecha_proceso,promedio,promedio_sin_carga,maximo,minimo,final,maximo_ts,minimo_ts,"
+                    "maximo_partida,maximo_sin_partida,arranques,detenciones_con_carga,detenciones_vacio")
 
 
 @app.get("/api/fechas")
