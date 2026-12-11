@@ -1493,6 +1493,14 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
 #   - el evento se cruza con corriente, tonelaje y RPM (valor en el máximo y promedio de la hora previa y
 #     del evento) para separar causas operacionales (cambio de velocidad, alza de carga, tambor sin carga)
 #     de una causa mecánica probable (sube la vibración sin que cambie nada de la operación).
+#   - la vibración depende fuertemente de la velocidad (informe del 150-AD-003, 11-12-2026: resonancia
+#     cerca de 6 RPM, a 6,0 RPM el VIT122C marca 46 mm/s y a 7,0 RPM 13 mm/s). Por eso el nivel de
+#     referencia es la vibración esperada para la velocidad del momento (curva del informe) y, en los
+#     sensores sin curva, el nivel habitual calculado solo con los minutos a velocidad similar. La alarma
+#     es por índice: real / esperado > VIB_TB_ALZA, no por los límites H fijos.
+#   - sensores con señal no válida (VIB_TB_EXCLUIDOS) no se evalúan; los de lectura dudosa (VIB_TB_DUDOSOS)
+#     solo dan alarma de advertencia «no confirmada» si los demás sensores siguen normales.
+#   - alarma aparte si el tambor opera sostenido dentro de la banda de resonancia (RESONANCIA_RPM).
 # ---------------------------------------------------------------------------------------------
 # Sensores de vibración con límites (Excel «Area seca»: H = alarma, HH = trip), en mm/s
 VIB_TAMBORES = {
@@ -1573,6 +1581,36 @@ VIB_TB_TON_MIN = 300.0      # t/h: bajo esto el tambor gira prácticamente sin c
 VIB_TB_CORR_VAR = 10.0      # %: variación relativa de la corriente frente a la hora previa
 VIB_TB_PEAK_SOLO = 3        # peaks aislados sobre HH en la última hora (sin evento) que se mencionan
 VIB_TB_GRAF_SEG = 3 * 3600  # s: horas antes del evento en el gráfico
+VIB_TB_RPM_BIN = 0.2        # RPM: «velocidad similar» para el nivel habitual de los sensores sin curva
+VIB_TB_BASE_RPM_MIN = 30    # min a velocidad similar para usar ese nivel habitual (si no, el de todas las velocidades)
+VIB_TB_DUDOSO_OK = 1.15     # índice bajo el cual los demás sensores se consideran normales para la velocidad
+VIB_TB_RES_SEG = 1800       # s: operación sostenida en la banda de resonancia que se alarma
+VIB_TB_RES_HUECO = 300      # s: interrupciones menores a esto no cortan la operación en la banda
+# Sensores que no se usan (Gustavo / informe 11-12-2026)
+VIB_TB_EXCLUIDOS = {
+    "S150:VIT122D": "señal no válida (ruta 13-16 mm/s con PI en 2 mm/s)",
+}
+# Sensores con lectura dudosa: por sí solos solo advierten, como lectura no confirmada
+VIB_TB_DUDOSOS = {
+    "S150:VIT122E": "lecturas espurias desde el 08-12 (en terreno 14 mm/s con PI en 40)",
+    "S150:VIT122F": "lee 3 a 4 veces menos que la medición de ruta",
+}
+# Vibración esperada según la velocidad (mm/s, PI, informe análisis vibraciones tambor 3 del 11-12-2026,
+# periodo base 21-11 a 07-12). Entre puntos se interpola; fuera del rango se usa el extremo.
+VIB_ESPERADA_RPM = {
+    "150AD003": dict(
+        rpm=[5.5, 5.8, 6.0, 6.2, 6.4, 6.6, 6.8, 7.0],
+        curvas={
+            "S150:VIT122C": [44.9, 45.1, 46.2, 35.2, 28.5, 23.2, 16.1, 12.8],
+            "S150:VIT122E": [21.7, 22.8, 25.6, 18.7, 15.7, 13.2, 9.7, 7.8],
+            "S150:VIT122H": [22.4, 23.2, 24.7, 17.1, 14.0, 11.5, 8.9, 7.6],
+            "S150AD003:VIT122I": [15.8, 16.6, 18.1, 13.7, 11.5, 10.1, 8.4, 7.5],
+            "S150:VIT122F": [6.1, 6.2, 6.8, 6.0, 6.3, 6.8, 6.6, 6.1],
+            "S150:VIT122G": [5.3, 6.6, 6.2, 6.7, 9.0, 8.9, 7.2, 6.6],
+        }),
+}
+# Banda de velocidad de resonancia (RPM): operar sostenido aquí multiplica la vibración
+RESONANCIA_RPM = {"150AD003": (5.4, 6.3)}
 
 
 def _operacion_tambor(corr: List[list]):
@@ -1604,9 +1642,32 @@ def _prom_escalon(fn, a: float, b: float, paso: int = 60, minimo: float = None) 
     return sum(vs) / len(vs) if vs else None
 
 
-def _eventos_vib(pts: List[list], operando, h: float):
-    """Medianas por minuto con el tambor operando, instantáneo (mediana móvil) y nivel habitual; devuelve
-    los tramos en que el instantáneo supera max(H, VIB_TB_ALZA × habitual) y la serie por minuto."""
+def _esperada_fn(eq: str, tag: str):
+    """f(rpm) -> vibración esperada del sensor a esa velocidad (None si el sensor no tiene curva)."""
+    cfg = VIB_ESPERADA_RPM.get(eq)
+    ys = cfg and cfg["curvas"].get(tag)
+    if not ys:
+        return None
+    xs = cfg["rpm"]
+
+    def f(r):
+        if r is None:
+            return None
+        if r <= xs[0]:
+            return ys[0]
+        if r >= xs[-1]:
+            return ys[-1]
+        k = bisect_right(xs, r)
+        x0, x1, y0, y1 = xs[k - 1], xs[k], ys[k - 1], ys[k]
+        return y0 + (y1 - y0) * (r - x0) / (x1 - x0)
+    return f
+
+
+def _eventos_vib(pts: List[list], operando, h: float, rpm_f=None, esp_fn=None):
+    """Medianas por minuto con el tambor operando, instantáneo (mediana móvil) y nivel de referencia;
+    devuelve los tramos en que el instantáneo supera max(H, VIB_TB_ALZA × referencia) y la serie por
+    minuto (t, instantáneo, referencia, máximo). La referencia es la vibración esperada para la velocidad
+    (esp_fn) o, sin curva, el nivel habitual a velocidad similar (o de todas las velocidades)."""
     por_min: Dict[int, List[float]] = {}
     for t, v in pts:
         if operando(t):
@@ -1615,39 +1676,58 @@ def _eventos_vib(pts: List[list], operando, h: float):
     if not mins:
         return [], [], {}
     med = {m: _mediana(por_min[m]) for m in mins}
+    vel = {m: rpm_f(m * 60 + 59) for m in mins} if rpm_f else {}
     # Sin 1 h de datos previos (inicio de los datos o tras reiniciar el servidor), el nivel habitual es la
     # mediana de todo el periodo con el tambor operando
     base_global = _mediana(list(med.values())) if len(mins) >= VIB_TB_BASE_MIN else None
-    serie, base_cache, en_evento = [], {}, set()
+    serie, tipos, base_cache, en_evento = [], [], {}, set()
     for i, m in enumerate(mins):
-        ventana = [med[x] for x in mins[max(0, i - VIB_TB_VENTANA_MIN + 1): i + 1] if m - x < VIB_TB_VENTANA_MIN]
-        inst = _mediana(ventana)
-        # nivel habitual: se recalcula cada 10 min
-        kb = m // 10
-        if kb not in base_cache:
-            ini_b, fin_b = m - VIB_TB_BASE_SEG // 60, m - VIB_TB_BASE_HUECO // 60
-            lo, hi = bisect_left(mins, ini_b), bisect_left(mins, fin_b)
-            # sin los minutos ya en evento: un alza que se sostiene no pasa a ser «lo habitual»
-            vals = [med[x] for x in mins[lo:hi] if x not in en_evento]
-            base_cache[kb] = _mediana(vals) if len(vals) >= VIB_TB_BASE_MIN else base_global
-        base = base_cache[kb]
-        if inst is not None and inst >= (h if base is None else max(h, base * VIB_TB_ALZA, base + VIB_TB_ALZA_MIN)):
+        vent = [x for x in mins[max(0, i - VIB_TB_VENTANA_MIN + 1): i + 1] if m - x < VIB_TB_VENTANA_MIN]
+        inst = _mediana([med[x] for x in vent])
+        ref, tipo = None, None
+        if esp_fn:
+            # esperada: la mayor con la velocidad de ±VIB_TB_VENTANA_MIN min (la vibración no sigue a la velocidad
+            # en el mismo minuto y la velocidad se registra por excepción)
+            esps = [e for e in (esp_fn(rpm_f(x * 60 + 59)) for x in range(m - VIB_TB_VENTANA_MIN, m + VIB_TB_VENTANA_MIN + 1))
+                    if e is not None]
+            if esps:
+                ref, tipo = max(esps), "esperado"
+        if ref is None:
+            r = vel.get(m)
+            kb = (m // 10, None if r is None else round(r / VIB_TB_RPM_BIN))
+            if kb not in base_cache:
+                ini_b, fin_b = m - VIB_TB_BASE_SEG // 60, m - VIB_TB_BASE_HUECO // 60
+                lo, hi = bisect_left(mins, ini_b), bisect_left(mins, fin_b)
+                # sin los minutos ya en evento: un alza que se sostiene no pasa a ser «lo habitual»
+                vals = [x for x in mins[lo:hi] if x not in en_evento]
+                sim = [med[x] for x in vals if r is not None and vel.get(x) is not None and abs(vel[x] - r) <= VIB_TB_RPM_BIN]
+                if len(sim) >= VIB_TB_BASE_RPM_MIN:
+                    base_cache[kb] = (_mediana(sim), "habitual_rpm")
+                elif len(vals) >= VIB_TB_BASE_MIN:
+                    base_cache[kb] = (_mediana([med[x] for x in vals]), "habitual")
+                else:
+                    base_cache[kb] = (base_global, "habitual")
+            ref, tipo = base_cache[kb]
+        umbral = h if ref is None else max(h, ref * VIB_TB_ALZA, ref + VIB_TB_ALZA_MIN)
+        # los minutos en alza no forman el nivel habitual, salvo los de una velocidad sin historia aún
+        # (tras un cambio de velocidad, el nivel de la nueva velocidad se forma con sus propios datos)
+        if inst is not None and inst >= umbral and not (tipo == "habitual" and vel.get(m) is not None):
             en_evento.add(m)
-        serie.append((m * 60, inst, base, max(por_min[m])))
+        serie.append((m * 60, inst, ref, max(por_min[m])))
+        tipos.append((tipo, vel.get(m), umbral))
     tramos, cur = [], None
-    for t, inst, base, vmax in serie:
-        umbral = h if base is None else max(h, base * VIB_TB_ALZA, base + VIB_TB_ALZA_MIN)
+    for (t, inst, ref, vmax), (tipo, r, umbral) in zip(serie, tipos):
         if inst is not None and inst >= umbral:
             if cur and t - cur["fin"] <= VIB_TB_UNIR_SEG:
                 cur["fin"] = t
             else:
-                cur = dict(ini=t, fin=t, max=inst, t_max=t, base=base, peak=vmax)
+                cur = dict(ini=t, fin=t, max=inst, t_max=t, base=ref, ref_tipo=tipo, rpm=r, peak=vmax, indice=None)
                 tramos.append(cur)
-            if inst > cur["max"]:
-                cur["max"], cur["t_max"] = inst, t
+            if inst >= cur["max"]:
+                cur.update(max=inst, t_max=t, base=ref, ref_tipo=tipo, rpm=r)
             cur["peak"] = max(cur["peak"], vmax)
-            if cur["base"] is None:
-                cur["base"] = base
+    for x in tramos:
+        x["indice"] = x["max"] / x["base"] if x["base"] else None
     return [x for x in tramos if x["fin"] - x["ini"] + 60 >= VIB_TB_MIN_SEG], serie, med
 
 
@@ -1664,19 +1744,24 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     ton = _pts_tag(por_tag, cfg["ton"])
     ton_f = _valor_fn(ton)
     fin_datos = corr[-1][0]
-    eventos, cronicos, peaks_solos = [], [], []
+    eventos, cronicos, peaks_solos, series_tag = [], [], [], {}
     for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        if tag in VIB_TB_EXCLUIDOS:
+            continue
         pts = _pts_tag(por_tag, tag)
         if len(pts) < 10:
             continue
         fin_datos = max(fin_datos, pts[-1][0])
-        tramos, serie, _ = _eventos_vib(pts, operando, h)
+        tramos, serie, _ = _eventos_vib(pts, operando, h, rpm_f if rpm else None, _esperada_fn(eq, tag))
+        series_tag[tag] = serie
         for x in tramos:
             eventos.append(dict(x, tag=tag, desc=desc, h=h, hh=hh, pts=pts, actual=serie[-1][1], t_actual=serie[-1][0]))
         # Sensores que operan siempre sobre H (nivel habitual sobre H): se informan, no alarman por sí solos
         ult = [s for s in serie if s[0] >= serie[-1][0] - 3600] if serie else []
         b_ult = _mediana([s[1] for s in ult if s[1] is not None])
-        if b_ult is not None and b_ult >= h and not any(x["fin"] >= serie[-1][0] - 600 for x in tramos):
+        r_ult = _mediana([s[2] for s in ult if s[2]])
+        normal_vel = _esperada_fn(eq, tag) is not None and r_ult and b_ult is not None and b_ult < r_ult * VIB_TB_DUDOSO_OK
+        if b_ult is not None and b_ult >= h and not normal_vel and not any(x["fin"] >= serie[-1][0] - 600 for x in tramos):
             cronicos.append(dict(tag=tag, desc=desc, nivel=round(b_ult, 1), h=h))
         # Peaks aislados (una lectura sobre HH con el instantáneo bajo H) en la última hora
         if serie:
@@ -1700,8 +1785,11 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     g = grupos[-1]
     # Sensor principal: entre los que siguen en evento al final del grupo, el más alto respecto de su H
     # (un evento largo de varios sensores no debe quedar con la hora de un máximo antiguo)
-    sens = sorted(g["sens"], key=lambda x: (x["fin"] < g["fin"] - VIB_TB_UNIR_SEG, -(x["max"] / x["h"])))
+    # (y entre ellos, primero los de lectura confiable; el orden es por índice sobre su referencia)
+    sens = sorted(g["sens"], key=lambda x: (x["fin"] < g["fin"] - VIB_TB_UNIR_SEG, x["tag"] in VIB_TB_DUDOSOS,
+                                            -(x["indice"] or x["max"] / x["h"])))
     p = sens[0]
+    por_vel = p["ref_tipo"] == "esperado"
     ini, fin, t_max = g["ini"], g["fin"] + 60, p["t_max"]
     activo = fin >= fin_datos - 300
     dur = fin - ini
@@ -1732,8 +1820,12 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
             r_otro = max(r_ev, key=lambda v: abs(v - r_antes))
             if abs(r_otro - r_antes) >= VIB_TB_RPM_VAR:
                 t_c = next(t for t, v in _en(rpm, ini - VIB_TB_CRUCE_SEG, fin) if abs(v - r_antes) >= VIB_TB_RPM_VAR)
-                hallazgos.append(f"velocidad cambió de {fmt(r_antes, 2)} a {fmt(r_otro, 2)} RPM a las {hh_(t_c)}")
-                causas.append("velocidad")
+                if por_vel:
+                    hallazgos.append(f"velocidad cambió de {fmt(r_antes, 2)} a {fmt(r_otro, 2)} RPM a las {hh_(t_c)}"
+                                     " (ya considerada en la vibración esperada)")
+                else:
+                    hallazgos.append(f"velocidad cambió de {fmt(r_antes, 2)} a {fmt(r_otro, 2)} RPM a las {hh_(t_c)}")
+                    causas.append("velocidad")
     # Tonelaje de la correa que alimenta el tambor
     to = op.get("tonelaje")
     if to and to["prom_previo"] is not None and to["prom_evento"] is not None:
@@ -1761,6 +1853,19 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     parada = next((t for t, v in _en(corr, ini, fin + 600) if v <= TAMBOR_ON), None)
     if parada:
         hallazgos.append(f"el tambor se detuvo a las {hh_(parada)}")
+    # Lectura no confirmada: solo suben sensores de lectura dudosa y los demás con curva siguen normales
+    # para la velocidad (ej. VIT122E en 45 mm/s con VIT122C/H/I en lo esperado a 7 RPM)
+    vecinos = []
+    for tg, sr in series_tag.items():
+        if tg in VIB_TB_DUDOSOS or tg in {x["tag"] for x in sens}:
+            continue
+        ult = [x for x in sr if x[0] <= t_max and x[1] is not None and x[2]]
+        if ult and ult[-1][0] >= t_max - 600 and _esperada_fn(eq, tg):
+            vecinos.append(dict(tag=tg, valor=ult[-1][1], esperado=ult[-1][2], indice=ult[-1][1] / ult[-1][2]))
+    instrumento = (all(x["tag"] in VIB_TB_DUDOSOS for x in sens) and
+                   (not vecinos or all(v["indice"] < VIB_TB_DUDOSO_OK for v in vecinos)))
+    if instrumento:
+        causas.append("lectura no confirmada")
     operacional = bool(causas)
     # Nivel: crítica si pasa HH, si sube en 2 o más sensores o si se sostiene, sin una causa operacional que lo explique
     motivos = []
@@ -1772,15 +1877,27 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
         motivos.append("sostenido")
     if corr_sube and not operacional:
         motivos.append("corriente")
+    if instrumento:
+        motivos = []
     nivel = "crit" if motivos else "warn"
     # Texto
-    base_txt = f"nivel habitual {fmt(p['base'])} mm/s" if p["base"] is not None else "sin nivel habitual previo"
+    if p["base"] is None:
+        base_txt = "sin nivel habitual previo"
+    elif por_vel:
+        base_txt = f"esperado {fmt(p['base'])} mm/s a {fmt(p['rpm'], 1)} RPM, índice {fmt(p['indice'], 1)}"
+    elif p["ref_tipo"] == "habitual_rpm":
+        base_txt = f"nivel habitual {fmt(p['base'])} mm/s a velocidad similar ({fmt(p['rpm'], 1)} RPM)"
+    else:
+        base_txt = f"nivel habitual {fmt(p['base'])} mm/s"
     dur_txt = f"{fmt(dur / 60, 0)} min" + (f" y sigue (ahora {fmt(p['actual'])} mm/s)" if activo and p["actual"] is not None else (" y sigue" if activo else ""))
     texto = (f"{nombre}: Vibración {p['tag'].split(':')[-1]} ({p['desc']}) {fmt(p['max'])} mm/s a las {hh_(t_max)} "
              f"(H {lim(p['h'])} / HH {lim(p['hh'])} mm/s, {base_txt}), sostenida {dur_txt} con el tambor operando.")
     otros = [x for x in sens[1:]]
     if otros:
         texto += " También subió " + ", ".join(f"{x['tag'].split(':')[-1]} ({x['desc']}) a {fmt(x['max'])} mm/s" for x in otros[:4]) + "."
+    dud = [x["tag"] for x in sens if x["tag"] in VIB_TB_DUDOSOS]
+    if dud:
+        texto += " Lectura dudosa: " + "; ".join(f"{t.split(':')[-1]} {VIB_TB_DUDOSOS[t]}" for t in dud) + "."
     partes = []
     if co:
         partes.append(f"corriente {fmt(co['instantaneo'])} % (prom. hora previa {fmt(co['prom_previo']) if co['prom_previo'] is not None else '-'} %)"
@@ -1794,7 +1911,12 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     if partes:
         texto += " Al momento del máximo: " + ", ".join(partes) + "."
     texto += _texto_cruce(hallazgos, " Sin cambios de corriente, tonelaje ni velocidad.")
-    if "velocidad" in causas:
+    if instrumento:
+        vec_txt = (", ".join(f"{v['tag'].split(':')[-1]} {fmt(v['valor'])} (esperado {fmt(v['esperado'])})" for v in vecinos[:4])
+                   if vecinos else "")
+        diag = ("Alza no confirmada por los demás sensores" + (f" ({vec_txt} mm/s, normales para la velocidad)" if vec_txt else "") +
+                f": probable falla de instrumentación de {p['tag'].split(':')[-1]}; verificar con medición de ruta antes de intervenir.")
+    elif "velocidad" in causas:
         diag = "Coincide con un cambio de velocidad del tambor: verificar si la vibración se normaliza a la nueva velocidad (posible resonancia)."
     elif "sin carga" in causas:
         diag = "Tambor girando con poca carga: posible impacto de costras o material suelto; confirmar al volver a cargar."
@@ -1802,6 +1924,8 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
         diag = "Vibración asociada al alza de carga: revisar si baja al normalizar el tonelaje."
     elif corr_sube:
         diag = "Sube con la corriente sin más carga ni cambio de velocidad: mayor torque, revisar roce, alineamiento piñón-corona o rodillos."
+    elif por_vel and "velocidad" not in causas and any("velocidad cambió" in x for x in hallazgos) and not motivos:
+        diag = "Sobre lo esperado para la nueva velocidad: verificar si se normaliza al estabilizarse; si persiste, revisar el sensor y su zona."
     else:
         zona = "piñón" if "piñon" in p["desc"] else ("motor" if "motor" in p["desc"] else (
             "reductor" if "reductor" in p["desc"] or "eje de alta" in p["desc"] else ("rodillo" if "rodillo" in p["desc"] else "equipo")))
@@ -1839,7 +1963,95 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
                 operacion=op, hallazgos=hallazgos, cronicos=cronicos, peaks_aislados=peaks_solos, diagnostico=diag,
                 n_eventos=len(grupos), eventos=[_iso(x["ini"]) for x in grupos],
                 limite_h=p["h"], limite_hh=p["hh"], limite_nombre=f"H {lim(p['h'])} / HH {lim(p['hh'])} mm/s",
+                referencia=p["ref_tipo"], esperado=round(p["base"], 1) if por_vel and p["base"] is not None else None,
+                rpm_ref=round(p["rpm"], 2) if p["rpm"] is not None else None,
+                indice=round(p["indice"], 2) if p["indice"] is not None else None,
+                vecinos=[dict(tag=v["tag"], valor=round(v["valor"], 1), esperado=round(v["esperado"], 1)) for v in vecinos],
+                excluidos=[dict(tag=t, motivo=m) for t, m in VIB_TB_EXCLUIDOS.items() if t in {x[0] for x in VIB_TAMBORES[eq]}],
                 marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
+
+
+def evaluar_resonancia_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
+    """Advertencia si el tambor opera sostenido (VIB_TB_RES_SEG) dentro de su banda de resonancia."""
+    banda = RESONANCIA_RPM.get(eq)
+    cfg = TAMBORES_SENALES[eq]
+    corr = _pts_tag(por_tag, cfg["corr"])
+    rpm_tag = next((t for t in cfg["rpm"] if _pts_tag(por_tag, t)), None)
+    if not banda or not corr or not rpm_tag:
+        return None
+    rpm = _pts_tag(por_tag, rpm_tag)
+    rpm_f, corr_f, operando = _valor_fn(rpm), _valor_fn(corr), _operacion_tambor(corr)[0]
+    ton = _pts_tag(por_tag, cfg["ton"])
+    ton_f = _valor_fn(ton)
+    lo, hi = banda
+    fin_datos = max(corr[-1][0], rpm[-1][0])
+    tramos, cur = [], None
+    for m in range(int(corr[0][0] // 60), int(fin_datos // 60) + 1):
+        t = m * 60
+        r = rpm_f(t)
+        if r is not None and lo <= r <= hi and operando(t):
+            if cur and t - cur["fin"] <= VIB_TB_RES_HUECO:
+                cur["fin"] = t
+            else:
+                cur = dict(ini=t, fin=t)
+                tramos.append(cur)
+    tramos = [x for x in tramos if x["fin"] - x["ini"] + 60 >= VIB_TB_RES_SEG]
+    if not tramos:
+        return None
+    x = tramos[-1]
+    ini, fin = x["ini"], x["fin"] + 60
+    activo = fin >= fin_datos - 300
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    hh_ = lambda t: _iso(t)[11:16]
+    nombre = _nombre_equipo(eq)
+    rs = [rpm_f(t) for t in range(ini, fin, 60)]
+    rs = [v for v in rs if v is not None]
+    r_med = _mediana(rs)
+    curvas = VIB_ESPERADA_RPM.get(eq, {}).get("curvas", {})
+    vibs = []
+    for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        if tag in VIB_TB_EXCLUIDOS or tag in VIB_TB_DUDOSOS or tag not in curvas:
+            continue
+        pts = _pts_tag(por_tag, tag)
+        vs = [v for t, v in _en(pts, ini, fin) if operando(t)]
+        if vs:
+            vibs.append(dict(tag=tag, desc=desc, valor=_mediana(vs), normal=curvas[tag][-1], pts=pts, h=h, hh=hh))
+    vibs.sort(key=lambda v: -v["valor"] / v["normal"])
+    dur = fin - ini
+    texto = (f"{nombre}: Tambor operando {fmt(dur / 60, 0)} min a {fmt(r_med, 1)} RPM (entre {fmt(min(rs), 1)} y {fmt(max(rs), 1)}) "
+             f"desde las {hh_(ini)}{' y sigue' if activo else ' hasta las ' + hh_(fin)}, dentro de la banda de resonancia "
+             f"{fmt(lo, 1)}-{fmt(hi, 1)} RPM.")
+    if vibs:
+        vmax_rpm = VIB_ESPERADA_RPM[eq]["rpm"][-1]
+        texto += (" Vibración en ese periodo (mediana): " + ", ".join(
+            f"{v['tag'].split(':')[-1]} {fmt(v['valor'])} mm/s (a {fmt(vmax_rpm, 1)} RPM {fmt(v['normal'])})" for v in vibs[:4]) + ".")
+    c_m = _prom_escalon(corr_f, ini, fin, minimo=TAMBOR_ON)
+    t_m = _prom_escalon(ton_f, ini, fin) if ton else None
+    ctx = [f"corriente {fmt(c_m)} %" if c_m is not None else "",
+           f"tonelaje {cfg['correa']} {f'{max(t_m, 0):,.0f}'.replace(',', '.')} t/h" if t_m is not None else ""]
+    ctx = [c for c in ctx if c]
+    if ctx:
+        texto += " Promedio en el periodo: " + ", ".join(ctx) + "."
+    diag = (f"Operar sostenido en esta banda multiplica la vibración del tambor (resonancia): subir sobre {fmt(hi + 0.1, 1)} RPM "
+            "o, si se requiere bajar la velocidad, cruzar la banda rápido.")
+    texto += " " + diag
+    g_a, g_b = max(ini - VIB_TB_GRAF_SEG, corr[0][0]), min(fin + 1800, fin_datos)
+    g_b = max(g_b, fin)
+    series = [dict(tag=v["tag"], nombre=f"Vibración {v['tag'].split(':')[-1]} [mm/s]", eje="vib",
+                   puntos=[[t, round(val, 2)] for t, val in _en(v["pts"], g_a, g_b)]) for v in vibs[:3]]
+    series.append(dict(tag=cfg["corr"], nombre="Corriente motor [%]", eje="otro", puntos=_escalon(corr, g_a, g_b)))
+    series.append(dict(tag=rpm_tag, nombre="Velocidad [RPM]", eje="propia", puntos=_escalon(rpm, g_a, g_b)))
+    p = vibs[0] if vibs else None
+    return dict(texto=texto, tipo="resonancia_tambor", titulo="Operación en zona de resonancia", equipo=eq, nombre=nombre,
+                tag=p["tag"] if p else rpm_tag, nivel="warn", motivos=[], causas=["resonancia"], valor=round(r_med, 2), unidad="RPM",
+                t=_iso(fin), t_seg=fin, inicio=_iso(ini), fin=_iso(fin), activo=activo, duracion_s=round(dur),
+                valor_actual=round(rpm_f(fin_datos), 2) if activo and rpm_f(fin_datos) is not None else None,
+                t_actual=_iso(fin_datos) if activo else None,
+                sensores=[dict(tag=v["tag"], desc=v["desc"], maximo=round(v["valor"], 1), h=v["h"], hh=v["hh"], normal=v["normal"]) for v in vibs],
+                operacion=dict(corriente=dict(tag=cfg["corr"], instantaneo=round(c_m, 1) if c_m is not None else None, prom_previo=None, prom_evento=None),
+                               rpm=dict(tag=rpm_tag, instantaneo=round(r_med, 2), prom_previo=None, prom_evento=None)),
+                diagnostico=diag, banda=[lo, hi], limite_nombre=f"Banda {fmt(lo, 1)}-{fmt(hi, 1)} RPM",
+                marca="fin", g_desde=g_a, g_hasta=g_b, series=series)
 
 
 def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None) -> List[dict]:
@@ -1902,6 +2114,9 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
             vt = evaluar_vib_tambor(eq, por_tag)
             if vt:
                 out.append(vt)
+            rs = evaluar_resonancia_tambor(eq, por_tag)
+            if rs:
+                out.append(rs)
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma vibración tambor {eq}: {type(e).__name__}: {e}")
     # Saltos de anillo en otro chancador en los minutos previos (ej. CR004 y luego CR011)
