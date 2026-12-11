@@ -1573,7 +1573,7 @@ def _eventos_vib(pts: List[list], operando, h: float):
     # Sin 1 h de datos previos (inicio de los datos o tras reiniciar el servidor), el nivel habitual es la
     # mediana de todo el periodo con el tambor operando
     base_global = _mediana(list(med.values())) if len(mins) >= VIB_TB_BASE_MIN else None
-    serie, base_cache = [], {}
+    serie, base_cache, en_evento = [], {}, set()
     for i, m in enumerate(mins):
         ventana = [med[x] for x in mins[max(0, i - VIB_TB_VENTANA_MIN + 1): i + 1] if m - x < VIB_TB_VENTANA_MIN]
         inst = _mediana(ventana)
@@ -1582,9 +1582,13 @@ def _eventos_vib(pts: List[list], operando, h: float):
         if kb not in base_cache:
             ini_b, fin_b = m - VIB_TB_BASE_SEG // 60, m - VIB_TB_BASE_HUECO // 60
             lo, hi = bisect_left(mins, ini_b), bisect_left(mins, fin_b)
-            vals = [med[x] for x in mins[lo:hi]]
+            # sin los minutos ya en evento: un alza que se sostiene no pasa a ser «lo habitual»
+            vals = [med[x] for x in mins[lo:hi] if x not in en_evento]
             base_cache[kb] = _mediana(vals) if len(vals) >= VIB_TB_BASE_MIN else base_global
-        serie.append((m * 60, inst, base_cache[kb], max(por_min[m])))
+        base = base_cache[kb]
+        if inst is not None and inst >= (h if base is None else max(h, base * VIB_TB_ALZA, base + VIB_TB_ALZA_MIN)):
+            en_evento.add(m)
+        serie.append((m * 60, inst, base, max(por_min[m])))
     tramos, cur = [], None
     for t, inst, base, vmax in serie:
         umbral = h if base is None else max(h, base * VIB_TB_ALZA, base + VIB_TB_ALZA_MIN)
@@ -1623,7 +1627,7 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
         fin_datos = max(fin_datos, pts[-1][0])
         tramos, serie, _ = _eventos_vib(pts, operando, h)
         for x in tramos:
-            eventos.append(dict(x, tag=tag, desc=desc, h=h, hh=hh, pts=pts))
+            eventos.append(dict(x, tag=tag, desc=desc, h=h, hh=hh, pts=pts, actual=serie[-1][1], t_actual=serie[-1][0]))
         # Sensores que operan siempre sobre H (nivel habitual sobre H): se informan, no alarman por sí solos
         ult = [s for s in serie if s[0] >= serie[-1][0] - 3600] if serie else []
         b_ult = _mediana([s[1] for s in ult if s[1] is not None])
@@ -1649,8 +1653,10 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
             g = dict(ini=x["ini"], fin=x["fin"], sens=[x])
             grupos.append(g)
     g = grupos[-1]
-    sens = sorted(g["sens"], key=lambda x: -(x["max"] / x["h"]))
-    p = sens[0]                      # sensor principal: el más alto respecto de su H
+    # Sensor principal: entre los que siguen en evento al final del grupo, el más alto respecto de su H
+    # (un evento largo de varios sensores no debe quedar con la hora de un máximo antiguo)
+    sens = sorted(g["sens"], key=lambda x: (x["fin"] < g["fin"] - VIB_TB_UNIR_SEG, -(x["max"] / x["h"])))
+    p = sens[0]
     ini, fin, t_max = g["ini"], g["fin"] + 60, p["t_max"]
     activo = fin >= fin_datos - 300
     dur = fin - ini
@@ -1724,7 +1730,7 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     nivel = "crit" if motivos else "warn"
     # Texto
     base_txt = f"nivel habitual {fmt(p['base'])} mm/s" if p["base"] is not None else "sin nivel habitual previo"
-    dur_txt = f"{fmt(dur / 60, 0)} min" + (" y sigue" if activo else "")
+    dur_txt = f"{fmt(dur / 60, 0)} min" + (f" y sigue (ahora {fmt(p['actual'])} mm/s)" if activo and p["actual"] is not None else (" y sigue" if activo else ""))
     texto = (f"{nombre}: Vibración {p['tag'].split(':')[-1]} ({p['desc']}) {fmt(p['max'])} mm/s a las {hh_(t_max)} "
              f"(H {lim(p['h'])} / HH {lim(p['hh'])} mm/s, {base_txt}), sostenida {dur_txt} con el tambor operando.")
     otros = [x for x in sens[1:]]
@@ -1780,7 +1786,9 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
         series.append(dict(tag=rpm_tag, nombre="Velocidad [RPM]", eje="propia", puntos=_escalon(rpm, g_a, g_b)))
     return dict(texto=texto, tipo="vib_tambor", titulo="Vibración del tambor", equipo=eq, nombre=nombre, tag=p["tag"],
                 nivel=nivel, motivos=motivos, causas=causas, valor=round(p["max"], 1), unidad="mm/s", t=_iso(t_max), t_seg=t_max,
-                inicio=_iso(ini), fin=_iso(fin), activo=activo, duracion_s=round(dur), nivel_habitual=round(p["base"], 1) if p["base"] is not None else None,
+                inicio=_iso(ini), fin=_iso(fin), activo=activo,
+                valor_actual=round(p["actual"], 1) if activo and p["actual"] is not None else None,
+                t_actual=_iso(p["t_actual"]) if activo else None, duracion_s=round(dur), nivel_habitual=round(p["base"], 1) if p["base"] is not None else None,
                 peak=round(p["peak"], 1), sensores=[dict(tag=x["tag"], desc=x["desc"], maximo=round(x["max"], 1), h=x["h"], hh=x["hh"],
                                                           habitual=round(x["base"], 1) if x["base"] is not None else None) for x in sens],
                 operacion=op, hallazgos=hallazgos, cronicos=cronicos, peaks_aislados=peaks_solos, diagnostico=diag,
