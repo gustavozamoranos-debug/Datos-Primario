@@ -3861,8 +3861,9 @@ async function cargarAlarmasGlobal() {
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
         // Vibración de tambores: cuenta hasta el fin del evento (si sigue activo, aunque su máximo sea anterior a la ventana)
-        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor'].includes(x.tipo)
-            && (x.tipo === 'vib_tambor' && x.fin ? x.fin : x.t) < desdeEv) return;
+        const tbr = x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor';
+        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor', 'resonancia_tambor'].includes(x.tipo)
+            && (tbr && x.fin ? x.fin : x.t) < desdeEv) return;
         const tag = canonTag(x.tag);
         const eqId = equipoIdDeTag(tag);
         if (!eqId) return;
@@ -4066,7 +4067,8 @@ const INF_TIPOS = {
   filtro_saturacion: 'Saturación de filtro', anillo_rebote: 'Anillo de rebote', peaks_100: 'Peaks de corriente al 100 %',
   uph_anormal: 'Activación anormal de UPH', carro_baja: 'Carro en posición baja', carro_alta: 'Carro en posición alta',
   diferencial_motores: 'Diferencial de corriente entre motores', nivel_harnero: 'Alza de nivel de mineral',
-  vib_tambor: 'Vibración del tambor'
+  vib_tambor: 'Vibración del tambor',
+  resonancia_tambor: 'Tambor en zona de resonancia'
 };
 
 function infCargarScript(src) {
@@ -4167,7 +4169,7 @@ async function infDatos() {
     const ri = await fetch('/api/alarmas_inteligentes');
     const di = ri.ok ? await ri.json() : { alarmas: [] };
     (di.alarmas || []).forEach(x => {
-      if (!x.t || (x.tipo === 'vib_tambor' && x.fin ? x.fin : x.t) < desdeIso) return;
+      if (!x.t || ((x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor') && x.fin ? x.fin : x.t) < desdeIso) return;
       const tag = canonTag(x.tag);
       const eqId = equipoIdDeTag(tag);
       if (!eqId) return;
@@ -4850,9 +4852,15 @@ function filaVibTambor(a) {
   const clave = a.tag + '@' + x.tipo;
   const dur = x.duracion_s >= 60 ? Math.round(x.duracion_s / 60) + ' min' : x.duracion_s + ' s';
   const sensor = (x.tag || '').split(':').pop();
+  const uni = x.unidad || 'mm/s';
+  const ref = x.tipo === 'resonancia_tambor' ? `banda ${(x.banda || []).map(fmtValor).join('-')} RPM`
+    : x.esperado != null ? `esperado ${fmtValor(x.esperado)} mm/s a ${fmtValor(x.rpm_ref)} RPM (índice ${fmtValor(x.indice)})`
+    : `habitual ${x.nivel_habitual != null ? fmtValor(x.nivel_habitual) + ' mm/s' : '-'}`;
+  const causa = x.tipo === 'resonancia_tambor' ? 'operación sostenida en resonancia'
+    : (x.causas || []).includes('lectura no confirmada') ? 'lectura no confirmada (posible falla del sensor)'
+    : x.causas && x.causas.length ? 'causa operacional: ' + x.causas.join(', ') : 'sin causa operacional';
   const sub = `${sensor}${x.sensores && x.sensores.length > 1 ? ` y ${x.sensores.length - 1} sensor${x.sensores.length > 2 ? 'es' : ''} más` : ''}`
-    + ` · habitual ${x.nivel_habitual != null ? fmtValor(x.nivel_habitual) + ' mm/s' : '-'} · ${dur}${x.activo ? ' (sigue)' : ''}`
-    + ` · ${x.causas && x.causas.length ? 'causa operacional: ' + x.causas.join(', ') : 'sin causa operacional'}`;
+    + ` · ${ref} · ${dur}${x.activo ? ' (sigue)' : ''} · ${causa}`;
   const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
   const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
       <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
@@ -4865,7 +4873,7 @@ function filaVibTambor(a) {
   return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: cruza la vibración con corriente, tonelaje y velocidad">${ICO_INTELIGENTE} Inteligente</td>
     <td style="text-align:left;font-weight:600;">${a.short}</td>
     <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
-    <td style="${color}font-weight:600;">${fmtValor(x.valor)} mm/s<div class="pa-sub">máx. ${horaCorta(x.t)}${x.valor_actual != null ? '<br>ahora ' + fmtValor(x.valor_actual) + ' mm/s' : ''}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} ${uni}<div class="pa-sub">${x.tipo === 'resonancia_tambor' ? 'hasta' : 'máx.'} ${horaCorta(x.t)}${x.valor_actual != null ? '<br>ahora ' + fmtValor(x.valor_actual) + ' ' + uni : ''}</div></td>
     <td title="Valor al momento del máximo y promedio de la hora previa al evento">${ctx}</td>
     <td>${escHtml(x.limite_nombre || '')}</td>
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
@@ -4873,7 +4881,7 @@ function filaVibTambor(a) {
 }
 function filaAlarmaInteligente(a) {
   const x = a.intel;
-  if (x.tipo === 'vib_tambor') return filaVibTambor(a);
+  if (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor') return filaVibTambor(a);
   if (x.tipo === 'nivel_harnero') return filaNivelHarnero(a);
   if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
   if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
