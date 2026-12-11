@@ -1502,12 +1502,12 @@ VIB_TAMBORES = {
         ("S150:VIT122O", "descanso superior rodillo superior lado derecho", 7, 15),
     ],
 }
-# Señales de operación de cada tambor. Velocidad: la real (ST) si llega, si no la de referencia (SV).
-# Las ST de los tambores 1 y 2 y la SV del 3 aún no se suben: se agregaron a la macro (TagsTambores).
+# Señales de operación de cada tambor. Velocidad (RPM): S150AD001:SV00102, S150AD002:SV00202 y
+# S150:AD00301_ST (tags confirmados por Gustavo, 11-12-2026).
 TAMBORES_SENALES = {
-    "150AD001": dict(corr="S150AD001:II", rpm=["S150:AD00101_ST", "S150AD001:SV00102"], ton="C147CV013:WIT217", correa="147-CV-013"),
-    "150AD002": dict(corr="S150AD002:II", rpm=["S150:AD00201_ST", "S150AD002:SV00202"], ton="C147CV014:WIT267", correa="147-CV-014"),
-    "150AD003": dict(corr="S150:AD00301_II", rpm=["S150:AD00301_ST", "S150AD003:SV00302"], ton="C147CV015:WIT317", correa="147-CV-015"),
+    "150AD001": dict(corr="S150AD001:II", rpm=["S150AD001:SV00102"], ton="C147CV013:WIT217", correa="147-CV-013"),
+    "150AD002": dict(corr="S150AD002:II", rpm=["S150AD002:SV00202"], ton="C147CV014:WIT267", correa="147-CV-014"),
+    "150AD003": dict(corr="S150:AD00301_II", rpm=["S150:AD00301_ST"], ton="C147CV015:WIT317", correa="147-CV-015"),
 }
 TAMBOR_ON = 10.0            # % de corriente: sobre esto el tambor está girando (normal 35-45 %)
 TAMBOR_PARTIDA_SEG = 600    # s: tras la partida la vibración se acomoda; no se evalúa
