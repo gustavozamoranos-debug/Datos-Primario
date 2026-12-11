@@ -53,3 +53,7 @@ En la página principal, arriba de las tablas, hay una tendencia con estilo PI P
 ## 7. Datos crudos para la tendencia
 
 Cada vez que se sube un TXT, también se guardan sus puntos crudos de las últimas 12 horas en la tabla `crudos_ultimo`. Hay una fila por señal y solo se conserva el último archivo, porque cada subida reemplaza a la anterior. `GET /api/crudos` los entrega. La tendencia usa los datos crudos donde existen y el resumen horario para el resto del rango. El histórico horario (`resumenes`) no cambia.
+
+## 8. Chancador primario: eventos, estándares y riesgo mecánico
+
+`GET /api/primario` entrega, sobre los crudos de 12 h: las detenciones con su firma (sobrecarga, atollo, con o sin carga), el cumplimiento de STD-015/017/019/020 y del trabamiento del poste, las caídas del alimentador con carga (aviso de posible atollo), los ajustes de setting y un riesgo mecánico indicativo frente a `primario_linea_base.json`. En la web se ve con el botón **Primario: eventos y estándares**, y sus alarmas salen en el panel general. Detalle del análisis y de las reglas en `docs/primario_analisis.md`.

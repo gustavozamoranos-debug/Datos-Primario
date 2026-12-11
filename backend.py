@@ -26,6 +26,7 @@ from typing import List, Optional
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
 import alarmas_inteligentes
+import primario_eventos
 import time
 from supabase import create_client, Client
 from postgrest.types import ReturnMethod
@@ -810,6 +811,14 @@ def _calcular_calidad():
     except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
+    # Chancador primario: detenciones, estándares y riesgo mecánico (panel propio + alarmas en el panel general)
+    try:
+        prim = primario_eventos.evaluar_primario(filas)
+        data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
+        data["primario"] = prim
+    except Exception as e:
+        print(f"WARN primario: {type(e).__name__}: {e}")
+        data["primario"] = dict(disponible=False, motivo=f"Error al evaluar: {type(e).__name__}")
     del filas
     _calidad_cache.update(t=time.time(), data=data)
     _liberar_memoria()
@@ -955,6 +964,24 @@ def api_alarmas_inteligentes():
     elif time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_calidad, daemon=True).start()
     return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or []})
+
+
+@app.get("/api/primario")
+def api_primario():
+    """Chancador primario: detenciones con su firma (atollo, sobrecarga, con/sin carga), cumplimiento de los
+    estándares STD-015/017/019/020 y trabamiento del poste, y riesgo mecánico indicativo frente a la línea
+    base histórica. Se calcula junto con la calidad de señal, sobre los crudos en memoria."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    data = _calidad_cache["data"]
+    if data is None:
+        with _calidad_lock:
+            if _calidad_cache["data"] is None:
+                _calcular_calidad()
+        data = _calidad_cache["data"]
+    elif time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
+        threading.Thread(target=_refrescar_calidad, daemon=True).start()
+    return JSONResponse(content={"generado": data.get("generado"), "primario": data.get("primario") or {"disponible": False}})
 
 
 @app.get("/api/resumen")

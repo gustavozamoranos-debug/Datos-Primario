@@ -1,0 +1,221 @@
+{
+ "_descripcion": "Línea base histórica del chancador primario 110-CR-001. Percentiles de cada señal con el chancador operando (corriente > 20 %), promedio por minuto, últimos 365 días del histórico PI (dic-2025 a dic-2026). Generado desde analisis/pi_1min.parquet del proyecto «Predictive sloth». Volver a generar con scripts/linea_base_primario.py cuando cambie el equipo (ej. cambio de poste, manto o sensores).",
+ "generado": "2026-12-11",
+ "periodo": {
+  "desde": "2025-12-11",
+  "hasta": "2026-12-10"
+ },
+ "percentiles": {
+  "S110CR001:II": {
+   "p01": 20.38,
+   "p05": 27.17,
+   "p25": 43.75,
+   "p50": 50.05,
+   "p75": 57.06,
+   "p95": 71.81,
+   "p99": 86.52,
+   "n_min": 336890
+  },
+  "S110CR01:PIT017": {
+   "p01": 141.48,
+   "p05": 161.4,
+   "p25": 195.33,
+   "p50": 213.33,
+   "p75": 224.71,
+   "p95": 243.72,
+   "p99": 263.98,
+   "n_min": 336890
+  },
+  "S110CR01:ZIT011": {
+   "p01": 10.08,
+   "p05": 13.17,
+   "p25": 31.92,
+   "p50": 58.18,
+   "p75": 73.39,
+   "p95": 84.16,
+   "p99": 88.83,
+   "n_min": 336890
+  },
+  "S120FE001:SIT040": {
+   "p01": 0.89,
+   "p05": 0.93,
+   "p25": 59.75,
+   "p50": 89.36,
+   "p75": 93.61,
+   "p95": 97.74,
+   "p99": 98.94,
+   "n_min": 336685
+  },
+  "S110CR01:TIT015A": {
+   "p01": 30.0,
+   "p05": 36.72,
+   "p25": 40.62,
+   "p50": 45.0,
+   "p75": 45.0,
+   "p95": 45.0,
+   "p99": 45.13,
+   "n_min": 194367
+  },
+  "S110CR01:TIT015B": {
+   "p01": 19.5,
+   "p05": 22.81,
+   "p25": 26.69,
+   "p50": 29.37,
+   "p75": 32.05,
+   "p95": 35.47,
+   "p99": 37.21,
+   "n_min": 336890
+  },
+  "S110CR01:LIT029": {
+   "p01": 45.0,
+   "p05": 58.66,
+   "p25": 73.62,
+   "p50": 80.56,
+   "p75": 82.21,
+   "p95": 88.22,
+   "p99": 89.91,
+   "n_min": 336616
+  },
+  "S110CR01:VIT014A": {
+   "p01": 4.05,
+   "p05": 4.05,
+   "p25": 10.13,
+   "p50": 11.16,
+   "p75": 11.91,
+   "p95": 12.74,
+   "p99": 13.3,
+   "n_min": 336890
+  },
+  "S110CR01:VIT014B": {
+   "p01": 3.99,
+   "p05": 3.99,
+   "p25": 9.12,
+   "p50": 10.0,
+   "p75": 10.68,
+   "p95": 11.52,
+   "p99": 12.15,
+   "n_min": 336890
+  },
+  "S110CR01:TIT028A": {
+   "p01": 32.76,
+   "p05": 35.12,
+   "p25": 38.26,
+   "p50": 40.04,
+   "p75": 41.87,
+   "p95": 45.03,
+   "p99": 46.98,
+   "n_min": 336890
+  },
+  "S110CR01:TIT028B": {
+   "p01": 34.16,
+   "p05": 35.72,
+   "p25": 38.02,
+   "p50": 39.6,
+   "p75": 41.52,
+   "p95": 44.56,
+   "p99": 46.5,
+   "n_min": 336890
+  },
+  "S110CR01:TIT019": {
+   "p01": 24.48,
+   "p05": 25.73,
+   "p25": 28.53,
+   "p50": 31.15,
+   "p75": 34.22,
+   "p95": 37.76,
+   "p99": 63.16,
+   "n_min": 336890
+  },
+  "S110CR01:TIT020": {
+   "p01": 20.87,
+   "p05": 22.5,
+   "p25": 25.2,
+   "p50": 27.6,
+   "p75": 30.42,
+   "p95": 33.82,
+   "p99": 35.75,
+   "n_min": 336890
+  },
+  "S110CR01:PIT019": {
+   "p01": 27.53,
+   "p05": 29.0,
+   "p25": 31.7,
+   "p50": 33.75,
+   "p75": 35.88,
+   "p95": 39.79,
+   "p99": 41.35,
+   "n_min": 336890
+  },
+  "S110CR01:PIT020": {
+   "p01": 21.83,
+   "p05": 24.52,
+   "p25": 30.13,
+   "p50": 33.82,
+   "p75": 37.4,
+   "p95": 43.0,
+   "p99": 45.22,
+   "n_min": 336890
+  },
+  "S110CR01:FIT019": {
+   "p01": 201.13,
+   "p05": 202.57,
+   "p25": 206.72,
+   "p50": 208.63,
+   "p75": 210.74,
+   "p95": 212.0,
+   "p99": 212.8,
+   "n_min": 336890
+  },
+  "S110CR01:FIT020": {
+   "p01": 143.88,
+   "p05": 145.12,
+   "p25": 153.19,
+   "p50": 154.62,
+   "p75": 156.56,
+   "p95": 174.88,
+   "p99": 176.92,
+   "n_min": 336890
+  },
+  "TIT015B-TIT028A": {
+   "p01": -19.57,
+   "p05": -16.3,
+   "p25": -12.54,
+   "p50": -10.59,
+   "p75": -8.86,
+   "p95": -5.96,
+   "p99": -2.89,
+   "n_min": 336890
+  }
+ },
+ "referencias": {
+  "firma_atollo": {
+   "texto": "Mediana de 257 atollos registrados como falla (2023-2026, promedio por minuto): el alimentador 120-FE-001 baja desde unos 30 min antes (75 -> 57 -> 32 -> 9 %) y la presión de los cilindros de balance cae de 196 a 176 PSI.",
+   "alim_30min": 75,
+   "alim_5min": 9,
+   "pit017_antes": 196,
+   "pit017_al_detenerse": 176
+  },
+  "firma_puente": {
+   "texto": "El alimentador baja unos 15 min antes, menos que en un atollo; la recuperación tarda 20-30 min."
+  },
+  "firma_espera_caex": {
+   "texto": "Sin señal previa en el alimentador ni en la presión de balance; se recupera en unos 10 min."
+  },
+  "impacto_1min": {
+   "texto": "Con promedios de 1 minuto, la hora siguiente a un atollo no muestra cambios medibles en temperaturas (TIT015B, TIT028A < 0,3 °C) ni en vibración (VIT014 < 0,4 mA) frente a la hora previa, ni frente a las esperas de CAEX. Los umbrales de los estándares (400-600 PSI, < 140 PSI, > 100 % de corriente) casi no se ven en promedios de 1 minuto: el efecto en el equipo se mide con el dato crudo, que es lo que evalúa este módulo.",
+   "atollo_pit017_min_p10": 138,
+   "atollo_pct_bajo_140": 0.12,
+   "puente_pct_bajo_140": 0.05,
+   "caex_pct_bajo_140": 0.0
+  },
+  "modelos": {
+   "atollo_30min_auc": 0.79,
+   "atollo_24h_auc": 0.52,
+   "mecanica_7d_auc": 0.66,
+   "texto": "La predicción de atollos es débil sin información aguas arriba (mina). El modelo mecánico a 7 días tiene una señal moderada (AUC 0,66); sus variables principales fueron la temperatura del descanso del eje (TIT015A) y el nivel del TK de lubricación (LIT029)."
+  },
+  "tit015a": {
+   "texto": "TIT015A queda fija en 45,0 °C desde 2026 (p50 = p95 = 45,0): parece saturada o con tope en PI. Para el descanso del eje se usa TIT015B."
+  }
+ }
+}
