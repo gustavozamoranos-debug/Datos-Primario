@@ -718,6 +718,22 @@ function esConteo(campo) {
 // muestran solo si los datos los traen
 const TAGS_CON_CARGA = new Set();
 const CAMPOS_CARGA = [['promedio_con_carga', 'Promedio con carga'], ['promedio_sin_carga', 'Promedio en vacío']];
+// Chancador primario: el procesador guarda los peaks por tramo (100-149, 150-179, >= 180). En las tablas
+// "Sobre 100" cuenta todos los peaks >= 100 % (con o sin carga) y "Sobre 150" todos los >= 150 %, para que
+// un peak de 164 % aparezca también en las filas de Sobre 100. Se marca la fila para no sumar dos veces.
+function acumularPeaksPrimario(rows) {
+  rows.forEach(r => {
+    if (r._peaksAcum || (r.tag || '').toUpperCase() !== 'S110CR001:II') return;
+    ['sin', 'con'].forEach(c => {
+      const s180 = r[`sobre_180_${c}`] || 0, s150 = (r[`sobre_150_${c}`] || 0) + s180;
+      if (r[`sobre_150_${c}`] != null) r[`sobre_150_${c}`] = s150;
+      if (r[`sobre_100_${c}`] != null || s150) r[`sobre_100_${c}`] = (r[`sobre_100_${c}`] || 0) + s150;
+    });
+    r._peaksAcum = true;
+  });
+  return rows;
+}
+
 function registrarConCarga(rows) {
   rows.forEach(r => {
     const t = (r.tag || '').toUpperCase();
@@ -2667,6 +2683,7 @@ async function cargar() {
       if (r.maximo != null && r.minimo != null) r.rango = r.maximo - r.minimo;
     });
     agregarDiferenciales(allResults);
+    acumularPeaksPrimario(allResults);
     registrarConCarga(allResults);
     currentData = allResults;
     status.textContent = '';
@@ -3396,6 +3413,7 @@ async function piCargar() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     if (eqAlCargar !== equipoId) return;
     (data.resultados || []).forEach(r => { r.tag = canonTag(r.tag); });
+    acumularPeaksPrimario(data.resultados || []);
     registrarConCarga(data.resultados || []);
     piCache = { desde: dDesde, hasta: dHasta, data: agregarDiferenciales(data.resultados || []), cargadoEn: Date.now() };
   } catch (e) {
