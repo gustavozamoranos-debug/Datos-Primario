@@ -1016,7 +1016,8 @@ def avisos_lista():
 @app.post("/api/avisos")
 def avisos_guardar(datos: dict = Body(...)):
     """Registra un evento de aviso: {tag, accion: abrir|solucionar, numero?, detalle?, nivel?, fecha_sap?}.
-    «abrir» exige el número de aviso SAP; «abrir» sobre una señal con aviso abierto cambia el número.
+    «abrir» sin número deja el aviso «pendiente de creación» en SAP; «abrir» sobre una señal con aviso
+    abierto cambia o agrega el número.
     fecha_sap (AAAA-MM-DD, opcional): fecha de creación del aviso en SAP, queda como fecha de apertura."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
@@ -1025,12 +1026,10 @@ def avisos_guardar(datos: dict = Body(...)):
     numero = re.sub(r"\s+", "", str(datos.get("numero") or ""))[:30]
     if not tag or len(tag) > 100 or accion not in AVISO_ACCIONES:
         raise HTTPException(status_code=400, detail="Faltan tag o acción (abrir, solucionar)")
-    if accion == "abrir" and not numero:
-        raise HTTPException(status_code=400, detail="Falta el número de aviso")
     fila = dict(tag=tag, accion=accion, numero=numero or None,
                 detalle=str(datos.get("detalle") or "")[:500] or None, nivel=str(datos.get("nivel") or "")[:20] or None)
     fecha_sap = str(datos.get("fecha_sap") or "").strip()
-    if accion == "abrir" and fecha_sap:
+    if accion == "abrir" and fecha_sap and numero:
         try:
             d = date.fromisoformat(fecha_sap)
         except ValueError:
