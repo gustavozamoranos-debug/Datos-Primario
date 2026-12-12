@@ -662,6 +662,49 @@ def evaluar_par(tag: str, puntos: List[list], par_tag: str, par_puntos: List[lis
 
 REGLAS_PROPIAS = ("fija", "saturacion", "bad", "rango", "oscilacion")
 
+# Boguies del tripper: todos llevan el mismo carro, así que cada uno anda cerca de la mediana de los
+# demás (semana 06-12-2026: ±3 % habitual, máx. ±10 %). Uno que se aparta más que esto, en la mediana de la
+# última hora con el tripper operando, tiene un comportamiento fuera de lo habitual.
+BOGUIE_TOL_PCT = 10.0
+
+
+def _ultimo_valido_fn(puntos: List[list]):
+    """f(t) = último valor válido a la fecha t (con bisect: para muchas consultas sobre la misma serie)."""
+    validos = [(t, v) for t, v in puntos if v is not None]
+    ts = [t for t, _ in validos]
+
+    def f(t):
+        i = bisect_right(ts, t) - 1
+        return validos[i][1] if i >= 0 else None
+    return f
+
+
+def evaluar_boguie(tag: str, puntos: List[list], hermanos: Dict[str, list], umbral: float,
+                   ref_fin: float, tol: float = BOGUIE_TOL_PCT) -> Optional[dict]:
+    """Boguie que se aparta de la mediana de los demás boguies operando, minuto a minuto en la última hora."""
+    if not puntos or not hermanos:
+        return None
+    propio = _ultimo_valido_fn(puntos)
+    otros = [_ultimo_valido_fn(p) for p in hermanos.values() if p]
+    fin = min(ref_fin, puntos[-1][0])
+    difs = []
+    t = max(puntos[0][0], fin - 3600)
+    while t <= fin:
+        a = propio(t)
+        vs = [v for v in (f(t) for f in otros) if v is not None and v > umbral]
+        if a is not None and a > umbral and len(vs) >= 3:
+            difs.append(a - median(vs))
+        t += 60
+    if len(difs) < 10:
+        return None
+    d = median(difs)
+    if abs(d) <= tol:
+        return None
+    return dict(regla="par", nivel="warn",
+                detalle=f"{'sobre' if d > 0 else 'bajo'} la mediana de los demás boguies por {abs(d):.1f} % en la última hora "
+                        "(fuera de lo habitual: los boguies llevan la misma carga)",
+                desde=_fmt(fin - 3600), hasta=_fmt(fin), activo=fin >= ref_fin - 3600, limite=f"± {tol:g} % de la mediana de los demás")
+
 
 def _par_con_falla_propia(par: str, por_tag: dict, tabla_limites, corriente, ref_fin) -> bool:
     """True si el sensor pareja ya tiene un problema propio: entonces la diferencia es culpa suya
@@ -914,6 +957,11 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
                     pass
             par = lim.get("par")
             propia = any(p["regla"] in REGLAS_PROPIAS for p in probs)   # su propia falla ya explica la diferencia
+            if _es_boguie(tag) and not propia and len(boguies.get(_equipo(tag), {})) > 3:
+                pb = evaluar_boguie(tag, puntos, {t: p for t, p in boguies[_equipo(tag)].items() if t != tag},
+                                    umbral_de(tag), ref_fin)
+                if pb:
+                    probs.append(pb)
             if par and not propia and por_tag.get(par.upper()) and not _par_con_falla_propia(par.upper(), por_tag, tabla_limites, corr_de(par), ref_fin):
                 p = evaluar_par(tag, _solo_operando(puntos, corr_de(tag)), par,
                                 _solo_operando(por_tag[par.upper()].get("puntos") or [], corr_de(par)),

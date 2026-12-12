@@ -1234,6 +1234,8 @@ function corrienteEquipo(tag) {
     const c = RIPIOS_SENSORES.find(x => x[3] === r[3] && /:II$/i.test(x[0]));
     return c ? c[0] : null;
   }
+  // Boguies del tripper: cada uno es su propia corriente (uno sin señal no debe ocultar a los demás)
+  if (/^S160TB02:BOGUIE\d+$/.test(t)) return null;
   const pl = PLANTA_INFO[t];
   if (pl) {   // resto de la planta: la corriente del mismo equipo, si existe
     const c = PLANTA_SENSORES.find(x => x[3] === pl[3] && x[4] === 'corriente');
@@ -2180,6 +2182,8 @@ const CORREAS160_UMBRALES = {
   'S160CV020_NE1326_04:R2': { alarma_alta: 6, alarma_alta_alta: 8 }
 };
 Object.entries(CORREAS160_UMBRALES).forEach(([tag, u]) => { UMBRALES[tag] = u; });
+// Tripper 160-TB-002: peaks de corriente sobre 100 % en cualquiera de sus 16 boguies (Gustavo, 12-12-2026)
+for (let i = 1; i <= 16; i++) UMBRALES[`S160TB02:Boguie${i}`] = { alarma_alta: 100 };
 Object.keys(DIF_CHANCADORES).forEach(eq => { UMBRALES[`${eq}:DIF_TEMP_EXC_RET`] = { alarma_alta: 32 }; });
 const PLANTA_INFO = {};
 PLANTA_SENSORES.forEach(r => { PLANTA_INFO[r[0].toUpperCase()] = r; });
@@ -2634,7 +2638,7 @@ function getSensorInfo(tag) {
 function evaluarAlarmaFilas(tag, rows, filasCorr, paradas) {
   let evalRows = rows, parcial = new Set();
   const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
-  const sinPartida = /[:_](II|AI)$/i.test(tag || '');
+  const sinPartida = /[:_](II|AI)$|:Boguie\d+$/i.test(tag || '');
   if (filasCorr && !esDigital) {
     const on = new Set(filasCorr.filter(r => r.minimo != null && r.minimo > UMBRAL_MOTOR_ON).map(r => r.fecha + '_' + r.hora));
     // Horas en que el equipo partió o paró: si el servidor separó el máximo con el equipo andando
