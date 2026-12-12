@@ -249,6 +249,20 @@ button.av-ok { font-size: 0.78rem; padding: 3px 8px; background: #dcfce7; color:
 button.av-ok.confirmar { background: #16a34a; color: #fff; }
 #btnAvisos.con-avisos { border-color: #1d4ed8; }
 button.av-inf { font-size: 0.78rem; padding: 3px 8px; background: #eff6ff; color: #1e3a8a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; white-space: nowrap; margin-bottom: 3px; }
+#flujoModal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 10px; }
+#flujoModal .fl-caja { background: #fff; border-radius: 10px; width: min(1500px, 100%); padding: 14px 18px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.82rem; }
+#flujoModal .fl-cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 1rem; color: #1e3a8a; }
+#flujoModal .fl-x { background: transparent; color: #475569; font-size: 1rem; padding: 2px 8px; }
+#flujoModal .fl-nota { color: #64748b; margin: 0 0 8px; }
+#flujoModal .fl-tabla { width: 100%; border-collapse: collapse; }
+#flujoModal .fl-tabla th { background: #1e3a5f; color: #fff; padding: 4px; font-size: 0.75rem; border: 1px solid #cbd5e1; }
+#flujoModal .fl-tabla td { border: 1px solid #e2e8f0; padding: 3px; vertical-align: top; }
+#flujoModal .fl-tabla tr.fl-si td { background: #f0fdf4; }
+#flujoModal .fl-tabla input[type=text], #flujoModal .fl-tabla textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.78rem; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px; }
+#flujoModal .fl-tabla textarea { resize: vertical; min-width: 120px; }
+#flujoModal .fl-tabla td:nth-child(4) textarea { min-width: 240px; }
+#flujoModal .fl-acc { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+#flujoModal .fl-gen { background: #1e3a5f; color: #fff; font-weight: 600; }
 #iaModal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 10px; }
 #iaModal .ia-caja { background: #fff; border-radius: 10px; width: min(1100px, 100%); padding: 14px 18px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.85rem; }
 #iaModal .ia-cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 1rem; color: #1e3a8a; }
@@ -4586,13 +4600,133 @@ function infSensoresRotopala() {
     || /WE2510|TE2501_0[78]|TE2511_0|RED_T|TE2519_01/i.test(r[0]))).map(r => r[0]);
 }
 
+// ----- Flujo de comunicación del turno (manual): se llena en un formulario antes de generar el PDF -----
+// Como la «Tabla de hallazgos del turno con flujo de comunicación» de los reportes: por cada hallazgo, a quién
+// se informó y qué respondió en Operaciones, Ingeniero de turno e Ingeniero MONCON. Los hallazgos del turno
+// vienen precargados; se marca «Incluir» al escribir en una fila. Lo escrito se guarda en este navegador por
+// zona y turno, para poder cerrar el formulario y volver a generar el informe sin perderlo.
+const FLUJO_ROLES = [['op', 'Operaciones'], ['it', 'Ingeniero de turno'], ['mc', 'Ingeniero MONCON']];
+const FLUJO_CAMPOS = FLUJO_ROLES.flatMap(([k]) => [k + '_a', k + '_c']);
+let flujoForm = null;   // { D, filas, clave }
+function infHallazgosAuto(D) {
+  const out = [];
+  infEquipos(D).filter(e => e.conAlarma).forEach(e => {
+    e.ss.map(s => [s, infResumenTurno(s, D.turno)]).filter(([, r]) => r)
+      .sort(([, a], [, b]) => (a.st === b.st ? 0 : a.st === 'crit' ? -1 : 1) || b.n - a.n)
+      .forEach(([s, r]) => {
+        const u = s.uni ? ' ' + s.uni : '';
+        out.push({ auto: s.tag, equipo: e.nombre, comp: s.desc || s.short,
+          hallazgo: `${s.short}: ${r.nivel} ${infFmt(r.valor)}${u}${r.hora ? ' a las ' + r.hora : ''}${r.limite != null ? ` (límite ${infFmt(r.limite)}${u})` : ''}, ${r.n} h en alarma en el turno.` });
+      });
+    e.ints.forEach(a => out.push({ auto: a.tag + '@' + a.x.t, equipo: a.eqNombre, comp: INF_TIPOS[a.x.tipo] || a.x.tipo || '', hallazgo: `${a.hora} · ${a.x.texto || ''}`.trim() }));
+  });
+  if (D.P && D.P.disponible) {
+    infPrimarioTurno(D.P, D.turno).dets.forEach(d => out.push({ auto: 'det@' + d.inicio, equipo: 'Chancador primario', comp: 'Detención',
+      hallazgo: `Detención a las ${horaCorta(d.inicio)} (${d.activa ? 'sigue detenido' : fmtValor(d.duracion_min) + ' min'}): ${d.firma_texto}.` }));
+  }
+  return out;
+}
+function abrirFormFlujo(D) {
+  const clave = `flujo_${D.zona}_${D.turno.clave}`;
+  let guardado = {};
+  try { guardado = JSON.parse(localStorage.getItem(clave) || '{}'); } catch (e) { guardado = {}; }
+  const previas = guardado.filas || [];
+  // Hallazgos del turno con lo que ya se había escrito, y después las filas agregadas a mano
+  const filas = infHallazgosAuto(D).map(h => ({ ...h, incluir: false, ...(previas.find(p => p.auto === h.auto) || {}), hallazgo: (previas.find(p => p.auto === h.auto) || h).hallazgo }));
+  previas.filter(p => !p.auto || !filas.some(f => f.auto === p.auto) && FLUJO_CAMPOS.some(k => p[k])).forEach(p => filas.push({ ...p, manual: true }));
+  flujoForm = { D, filas, clave };
+  cerrarFormFlujo();
+  const m = document.createElement('div');
+  m.id = 'flujoModal';
+  m.innerHTML = `<div class="fl-caja" onclick="event.stopPropagation()"><div class="fl-cab"><b>Hallazgos del turno y flujo de comunicación · ${escHtml(D.Z.nombre)} · ${escHtml(D.turno.nombre)}</b>
+      <button type="button" class="fl-x" onclick="cerrarFormFlujo()" title="Cerrar">✕</button></div>
+    <p class="fl-nota">Completa a quién se informó y su respuesta. Solo van al PDF las filas marcadas en «Incluir» (se marcan solas al escribir). Puedes editar el texto del hallazgo y agregar filas. Lo escrito queda guardado en este navegador para este turno.</p>
+    <div id="flujoTabla"></div>
+    <datalist id="flujoNombres">${flujoNombres().map(n => `<option value="${escHtml(n)}">`).join('')}</datalist>
+    <div class="fl-acc"><button type="button" onclick="flujoAgregar()">+ Agregar hallazgo</button><span style="flex:1"></span>
+      <button type="button" onclick="cerrarFormFlujo()">Cancelar</button>
+      <button type="button" onclick="flujoGenerar(false, this)" title="Genera el PDF sin la tabla de flujo de comunicación">PDF sin la tabla</button>
+      <button type="button" class="fl-gen" onclick="flujoGenerar(true, this)">📄 Generar PDF</button></div></div>`;
+  document.body.appendChild(m);
+  renderFormFlujo();
+}
+function cerrarFormFlujo() { const m = document.getElementById('flujoModal'); if (m) m.remove(); }
+function flujoNombres() { try { return JSON.parse(localStorage.getItem('flujoNombres') || '[]'); } catch (e) { return []; } }
+function renderFormFlujo() {
+  const F = flujoForm, cont = document.getElementById('flujoTabla');
+  if (!F || !cont) return;
+  const inp = (i, k, ph, lista) => `<input type="text" value="${escHtml(F.filas[i][k] || '')}" placeholder="${ph}" ${lista ? 'list="flujoNombres"' : ''} oninput="flujoCambio(${i}, '${k}', this.value)">`;
+  let h = `<table class="fl-tabla"><tr><th rowspan="2">Incluir</th><th rowspan="2">Equipo</th><th rowspan="2">Componente</th><th rowspan="2">Hallazgo</th>
+    ${FLUJO_ROLES.map(([, n]) => `<th colspan="2">${n}</th>`).join('')}<th rowspan="2"></th></tr>
+    <tr>${FLUJO_ROLES.map(() => '<th>Informado a</th><th>Comentarios</th>').join('')}</tr>`;
+  if (!F.filas.length) h += `<tr><td colspan="11" style="color:#64748b;">Sin hallazgos automáticos en el turno: agrega filas con «+ Agregar hallazgo».</td></tr>`;
+  F.filas.forEach((f, i) => {
+    h += `<tr class="${f.incluir ? 'fl-si' : ''}"><td style="text-align:center;"><input type="checkbox" ${f.incluir ? 'checked' : ''} onchange="flujoCambio(${i}, 'incluir', this.checked)"></td>
+      <td>${f.auto && !f.manual ? escHtml(f.equipo) : inp(i, 'equipo', 'Tag equipo')}</td>
+      <td>${f.auto && !f.manual ? escHtml(f.comp) : inp(i, 'comp', 'Componente')}</td>
+      <td><textarea rows="2" oninput="flujoCambio(${i}, 'hallazgo', this.value)">${escHtml(f.hallazgo || '')}</textarea></td>
+      ${FLUJO_ROLES.map(([k]) => `<td>${inp(i, k + '_a', 'Nombre', true)}</td><td><textarea rows="2" placeholder="Comentario" oninput="flujoCambio(${i}, '${k}_c', this.value)">${escHtml(f[k + '_c'] || '')}</textarea></td>`).join('')}
+      <td>${f.manual ? `<button type="button" class="fl-x" title="Quitar fila" onclick="flujoQuitar(${i})">✕</button>` : ''}</td></tr>`;
+  });
+  cont.innerHTML = h + '</table>';
+}
+function flujoGuardar() {
+  const F = flujoForm;
+  // Se guardan solo las filas con algo escrito o marcadas (las automáticas sin tocar se vuelven a armar)
+  const filas = F.filas.filter(f => f.manual || f.incluir || FLUJO_CAMPOS.some(k => f[k]));
+  try { localStorage.setItem(F.clave, JSON.stringify({ filas, t: Date.now() })); } catch (e) { /* almacenamiento lleno: se sigue sin guardar */ }
+}
+function flujoCambio(i, k, v) {
+  const f = flujoForm.filas[i];
+  f[k] = v;
+  if (FLUJO_CAMPOS.includes(k) && String(v).trim() && !f.incluir) {
+    f.incluir = true;
+    const tr = document.querySelectorAll('#flujoTabla .fl-tabla tr')[i + 2];
+    if (tr) { tr.classList.add('fl-si'); const cb = tr.querySelector('input[type=checkbox]'); if (cb) cb.checked = true; }
+  } else if (k === 'incluir') {
+    const tr = document.querySelectorAll('#flujoTabla .fl-tabla tr')[i + 2];
+    if (tr) tr.classList.toggle('fl-si', !!v);
+  }
+  flujoGuardar();
+}
+function flujoAgregar() { flujoForm.filas.push({ manual: true, incluir: true, equipo: '', comp: '', hallazgo: '' }); flujoGuardar(); renderFormFlujo(); }
+function flujoQuitar(i) { flujoForm.filas.splice(i, 1); flujoGuardar(); renderFormFlujo(); }
+async function flujoGenerar(conTabla, btn) {
+  const F = flujoForm;
+  if (!F) return;
+  const filas = conTabla ? F.filas.filter(f => f.incluir && (f.hallazgo || f.equipo || FLUJO_CAMPOS.some(k => f[k]))) : null;
+  // Recordar los nombres usados en «Informado a» para sugerirlos la próxima vez
+  if (filas) {
+    const nombres = [...new Set([...filas.flatMap(f => FLUJO_ROLES.map(([k]) => (f[k + '_a'] || '').trim())).filter(Boolean), ...flujoNombres()])].slice(0, 40);
+    try { localStorage.setItem('flujoNombres', JSON.stringify(nombres)); } catch (e) { /* sin espacio */ }
+  }
+  const txt = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Generando…';
+  try {
+    const nombre = await infConstruirPDF(F.D, filas);
+    if (nombre) cerrarFormFlujo();
+  } finally { btn.disabled = false; btn.textContent = txt; }
+}
+
+// Al pedir el informe se juntan los datos y se abre el formulario del flujo de comunicación; el PDF se genera desde ahí
 async function generarInformeTurnoPDF(zona, btn) {
   const txtBtn = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Generando…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparando…'; }
   try {
     const turno = infTurnosRecientes().find(t => t.clave === infTurnoSel) || infTurnosRecientes()[1];
-    await infAsegurarJsPDF();
-    const D = await infDatos(zona, turno);
+    const [D] = await Promise.all([infDatos(zona, turno), infAsegurarJsPDF()]);
+    abrirFormFlujo(D);
+  } catch (e) {
+    console.error('informe PDF', e);
+    alert('No se pudo preparar el informe: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
+  }
+}
+// flujo: filas del flujo de comunicación (o null para no incluir la tabla)
+async function infConstruirPDF(D, flujo) {
+  const zona = D.zona, turno = D.turno;
+  try {
     const Z = D.Z;
     const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const W = 297, Hp = 210, M = 12, AW = W - 2 * M;
@@ -4692,6 +4826,20 @@ async function generarInformeTurnoPDF(zona, btn) {
     tabla({ head: [['#', 'Zona', 'Equipo', 'Estado', 'Sensores en alarma', 'Horas en alarma', 'Alarmas inteligentes', 'Principales hallazgos', 'Avisos SAP abiertos']], body: filasEq,
       columnStyles: { 0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 36 }, 2: { cellWidth: 38, fontStyle: 'bold' }, 3: { cellWidth: 20, halign: 'center' },
         4: { cellWidth: 17, halign: 'center' }, 5: { cellWidth: 16, halign: 'center' }, 6: { cellWidth: 18, halign: 'center' }, 8: { cellWidth: 42 } } });
+
+    // Hallazgos del turno con flujo de comunicación (llenado a mano en el formulario)
+    if (flujo && flujo.length) {
+      nuevaPagina();
+      banda('Hallazgos del turno y flujo de comunicación');
+      parrafo('Flujo de comunicación según la anomalía: Ingeniero de Operaciones, Ingeniero de turno e Ingeniero MONCON.', 7.5);
+      const sub = { fillColor: [51, 78, 120], textColor: 255, fontStyle: 'bold', halign: 'center', fontSize: 6.8 };
+      tabla({ head: [[{ content: 'Tag equipo', rowSpan: 2 }, { content: 'Componente', rowSpan: 2 }, { content: 'Hallazgo', rowSpan: 2 },
+          ...FLUJO_ROLES.map(([, n]) => ({ content: n, colSpan: 2, styles: { halign: 'center' } }))],
+        FLUJO_ROLES.flatMap(() => [{ content: 'Informado a', styles: sub }, { content: 'Comentarios', styles: sub }])],
+        body: flujo.map(f => [infTxt(f.equipo || '-'), infTxt(f.comp || '-'), infTxt(f.hallazgo || '-'), ...FLUJO_CAMPOS.map(k => infTxt(f[k] || ''))]),
+        styles: { font: 'helvetica', fontSize: 7, cellPadding: 1.1, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [30, 41, 59], overflow: 'linebreak', valign: 'middle' },
+        columnStyles: { 0: { cellWidth: 24, fontStyle: 'bold' }, 1: { cellWidth: 26 }, 2: { cellWidth: 65 }, 3: { cellWidth: 20 }, 5: { cellWidth: 20 }, 7: { cellWidth: 20 } } });
+    }
 
     // ===== Sección del equipo foco =====
     let sec = 1;
@@ -4940,8 +5088,7 @@ async function generarInformeTurnoPDF(zona, btn) {
   } catch (e) {
     console.error('informe PDF', e);
     alert('No se pudo generar el informe: ' + e.message);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
+    return null;
   }
 }
 
