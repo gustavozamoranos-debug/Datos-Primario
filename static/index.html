@@ -370,8 +370,6 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
         <option value="TB" selected>TB (19:00-07:00)</option>
       </select>
     </label>
-    <button id="btn">Actualizar</button>
-    <button id="btnFechas" type="button">Listar fechas</button>
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
@@ -442,7 +440,6 @@ window.mostrarTimestamp = function(ts, label) {
 
 const turnoSelect = document.getElementById('turno');
 const fechaInput = document.getElementById('fecha');
-document.getElementById('btn').addEventListener('click', cargar);
 // Turno en curso: TA 07–19 del día; TB 19–07 (de 00:00 a 06:59 sigue siendo el TB del día anterior)
 function turnoActual() {
   const d = new Date(), h = d.getHours();
@@ -458,6 +455,17 @@ function irATurnoActual() {
   const cambio = fechaInput.value !== fecha || turnoSelect.value !== turno;
   fechaInput.value = fecha; turnoSelect.value = turno;
   return cambio;
+}
+// La lista de fechas se pide al abrir la página. Si el turno en curso es de una fecha que aún no está
+// en la lista (pasó la medianoche o recién llegaron los datos), se vuelve a pedir, como máximo cada 5 min.
+let ultimaListaFechas = 0;
+function refrescarFechasSiFalta() {
+  if (!seguirTurno || typeof cargarFechas !== 'function') return false;
+  const { fecha } = turnoActual();
+  if ([...fechaInput.options].some(o => o.value === fecha)) return false;
+  if (Date.now() - ultimaListaFechas < 5 * 60000) return false;
+  cargarFechas();   // vuelve a armar la lista y carga el turno en curso
+  return true;
 }
 turnoSelect.addEventListener('change', () => { seguirTurno = false; cargar(); });
 fechaInput.addEventListener('change', () => { seguirTurno = false; cargar(); });
@@ -2637,6 +2645,7 @@ function ajustarPorFeedback(s) {
 setInterval(() => {
   if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
   if (MODO_MOVIL && mvPantalla !== 'resumen') return;   // celular: solo con el resumen abierto
+  if (refrescarFechasSiFalta()) return;   // día nuevo: se actualiza la lista de fechas
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
   if (fechaInput.value) cargar();
 }, 60000);
@@ -3763,10 +3772,12 @@ function limpiarFiltros() {
 }
 
 async function cargarFechas() {
+  ultimaListaFechas = Date.now();
   try {
     const res = await fetch('/api/fechas');
     const data = await res.json();
     const select = document.getElementById('fecha');
+    const previa = select.value;
     select.innerHTML = '<option value="">-- Selecciona fecha --</option>';
     (data.fechas || []).forEach(f => {
       const opt = document.createElement('option');
@@ -3775,12 +3786,11 @@ async function cargarFechas() {
     });
     if (data.fechas?.length) {
       seguirTurno = true;
-      if (!irATurnoActual()) select.value = select.value || data.fechas[0];
+      if (!irATurnoActual()) select.value = (previa && data.fechas.includes(previa)) ? previa : data.fechas[0];
       cargar();
     }
   } catch(e) {}
 }
-document.getElementById('btnFechas').addEventListener('click', cargarFechas);
 document.getElementById('btnResumen').addEventListener('click', () => setView('resumen'));
 
 // Filtros del panel izquierdo
@@ -6093,7 +6103,8 @@ if (MODO_MOVIL) {
     if (document.hidden) return;
     cargarCalidad();
     cargarAlarmasGlobal();
-    if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
+    if (refrescarFechasSiFalta()) { /* recarga la lista y el turno en curso */ }
+    else if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
     if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
   });
   cargarFeedback();
