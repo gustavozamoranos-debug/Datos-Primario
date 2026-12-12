@@ -126,39 +126,41 @@ def _procesar_subida(file, files):
                 dest.unlink()
 
     # Subida incremental: la macro puede mandar solo los minutos nuevos de cada señal.
-    # Se unen con los crudos guardados (últimas 12 h) y se recalculan solo las horas tocadas.
-    # Un archivo de 12 h completo funciona igual que antes (recalcula todas sus horas).
+    # Se unen con los crudos guardados (últimas 12 h). Los crudos quedan en memoria al tiro (la web
+    # los ve de inmediato) y los resúmenes horarios se calculan y escriben en Supabase en segundo
+    # plano (_trabajador_resumenes): antes cada envío esperaba esa escritura (~12 s por envío) y,
+    # como las subidas se atienden de a una, el ciclo de la macro tardaba ~2,5 min en vez de 1.
+    t0 = time.time()
     try:
         previos = _crudos_previos([d.get("tag") for _, d in datos])
     except Exception as e:
         print(f"WARN leyendo crudos previos: {type(e).__name__}: {e}")
         previos = {}
+    pendientes = []
     for nombre, data in datos:
         try:
             unido, primero = unir_con_previos(data, previos.get((data.get("tag") or "").upper()))
-            resultados.append(procesar_desde(unido, primero, **_motor_para(unido)))
             fila = fila_crudos(unido, nombre)
             if fila:
                 if primero is not None:
                     fila["_desde_nuevo"] = int((primero - _EPOCH).total_seconds())
                 crudos.append(fila)
+            if primero is not None:
+                pendientes.append((data, primero))   # solo el tramo del archivo: la cola no guarda las 12 h
         except Exception as e:
             errores.append({"archivo": nombre, "error": f"{type(e).__name__}: {e}"})
             print(f"ERROR procesando {nombre}: {type(e).__name__}: {e}")
 
-    if supabase and resultados:
-        try:
-            guardar_en_supabase(resultados)
-        except Exception as e:
-            import traceback
-            print(f"ERROR guardando resúmenes: {type(e).__name__}: {e}\n{traceback.format_exc()}")
-            raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
-        # Datos crudos (último archivo, últimas 12 h) para la tendencia: si fallan no afectan el histórico
+    if supabase and pendientes:
         try:
             guardar_crudos(crudos)
-            _escribir_vencidos()
         except Exception as e:
             print(f"WARN crudos: {type(e).__name__}: {e}")
+        _encolar_resumenes(pendientes)
+    resultados = pendientes
+    dt = time.time() - t0
+    if dt > 3:
+        print(f"Subida lenta: {len(archivos)} archivos en {dt:.1f} s")
 
     if len(archivos) == 1 and errores:
         raise HTTPException(status_code=400 if "txt" in errores[0]["error"] else 500, detail=errores[0]["error"])
@@ -166,10 +168,81 @@ def _procesar_subida(file, files):
         "status": "ok",
         "archivos": len(archivos),
         "procesados": len(resultados),
-        "tags": [r.get("tag") for r in resultados],
-        "registros": sum(len(r.get("registros", [])) for r in resultados),
+        "tags": [d.get("tag") for d, _ in resultados],
+        "en_cola": len(_cola_res),
         "errores": errores,
     }
+
+
+# ===== Resúmenes horarios en segundo plano =====
+# TAG -> (tramo del último archivo subido, hora del primer punto nuevo). Solo se guarda el tramo (no las
+# 12 h, la memoria de Render es justa): al procesar se une con los crudos en memoria, que ya traen todo
+# lo subido. Si llega otra subida de la misma señal antes de procesarla, queda el tramo más nuevo y el
+# primer punto nuevo más antiguo de los dos, para recalcular todas las horas tocadas.
+_cola_res = {}
+_cola_lock = threading.Lock()
+_cola_evento = threading.Event()
+RESUMENES_CADA_SEG = 20
+
+
+def _encolar_resumenes(pendientes):
+    with _cola_lock:
+        for data, primero in pendientes:
+            tag = (data.get("tag") or "").upper()
+            if not tag:
+                continue
+            previo = _cola_res.get(tag)
+            if previo is not None:
+                primero = min(previo[1], primero)
+            _cola_res[tag] = (data, primero)
+    _cola_evento.set()
+
+
+def _procesar_cola_resumenes():
+    """Calcula y escribe en Supabase los resúmenes de las señales en cola. Si la escritura falla,
+    las señales vuelven a la cola (sin pisar las que llegaron después) para el siguiente intento."""
+    with _cola_lock:
+        lote = dict(_cola_res)
+        _cola_res.clear()
+    if not lote:
+        return
+    t0 = time.time()
+    resultados = []
+    for tag, (data, primero) in lote.items():
+        try:
+            unido, _ = unir_con_previos(data, _crudos_previos([tag]).get(tag))
+            resultados.append(procesar_desde(unido, primero, **_motor_para(unido)))
+            del unido
+        except Exception as e:
+            print(f"ERROR resumen de {tag}: {type(e).__name__}: {e}")
+    try:
+        if resultados:
+            guardar_en_supabase(resultados)
+        _escribir_vencidos()
+    except Exception as e:
+        print(f"ERROR guardando resúmenes ({len(lote)} señales, se reintenta): {type(e).__name__}: {e}")
+        with _cola_lock:
+            for tag, (data, primero) in lote.items():
+                if tag in _cola_res:   # llegó un tramo más nuevo: se queda ese, con la hora más antigua
+                    nuevo, p1 = _cola_res[tag]
+                    _cola_res[tag] = (nuevo, min(p1, primero))
+                else:
+                    _cola_res[tag] = (data, primero)
+        return
+    print(f"Resúmenes: {len(lote)} señales en {time.time() - t0:.1f} s")
+
+
+def _trabajador_resumenes():
+    while True:
+        _cola_evento.wait()
+        time.sleep(RESUMENES_CADA_SEG)   # junta las subidas de un bloque de la macro en un solo lote
+        _cola_evento.clear()
+        try:
+            _procesar_cola_resumenes()
+        except Exception as e:
+            print(f"ERROR en el trabajador de resúmenes: {type(e).__name__}: {e}")
+        finally:
+            _liberar_memoria()
 
 
 def guardar_en_supabase(resultados):
@@ -667,11 +740,16 @@ def _cargar_al_iniciar():
 def _al_iniciar():
     if supabase:
         threading.Thread(target=_cargar_al_iniciar, daemon=True).start()
+        threading.Thread(target=_trabajador_resumenes, daemon=True).start()
 
 
 @app.on_event("shutdown")
 def _al_apagar():
     if supabase:
+        try:
+            _procesar_cola_resumenes()   # resúmenes que aún estaban en cola
+        except Exception as e:
+            print(f"WARN resúmenes pendientes al apagar: {type(e).__name__}: {e}", flush=True)
         try:
             t0 = time.time()
             n = len(_sucios)
