@@ -33,7 +33,56 @@ from supabase import create_client, Client
 from postgrest.types import ReturnMethod
 
 app = FastAPI(title="Procesador PI - Histórico Supabase")
-# Las respuestas JSON (crudos de 12 h, resúmenes) se comprimen: bajan 4 a 6 veces menos datos
+
+
+class ETagMiddleware:
+    """ETag en las respuestas GET de /api/: la página consulta cada 60 s calidad, alarmas inteligentes,
+    primario, etc., que cambian cada 5 min. Con el ETag el navegador pregunta «¿cambió?» (If-None-Match)
+    y, si no cambió, recibe un 304 sin cuerpo en vez de repetir los mismos datos (ancho de banda de Render).
+    Va por dentro del GZip para firmar el JSON sin comprimir (el gzip cambia en cada respuesta)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "GET" or not scope["path"].startswith("/api/") \
+                or scope["path"] == "/api/version":
+            return await self.app(scope, receive, send)
+        inicio, partes = None, []
+
+        async def guardar(msg):
+            nonlocal inicio
+            if msg["type"] == "http.response.start":
+                inicio = msg
+            elif msg["type"] == "http.response.body":
+                partes.append(msg.get("body", b""))
+                if not msg.get("more_body"):
+                    await responder()
+
+        async def responder():
+            cuerpo = b"".join(partes)
+            if inicio["status"] != 200:
+                await send(inicio)
+                await send({"type": "http.response.body", "body": cuerpo})
+                return
+            etag = '"' + hashlib.sha1(cuerpo).hexdigest()[:20] + '"'
+            pedido = dict(scope["headers"]).get(b"if-none-match", b"").decode("latin-1")
+            hdrs = [(k, v) for k, v in inicio["headers"] if k.lower() not in (b"etag", b"cache-control")]
+            hdrs += [(b"etag", etag.encode()), (b"cache-control", b"no-cache")]
+            if etag in [x.strip().removeprefix("W/") for x in pedido.split(",")]:
+                hdrs = [(k, v) for k, v in hdrs if k.lower() not in (b"content-length", b"content-type")]
+                await send({"type": "http.response.start", "status": 304, "headers": hdrs})
+                await send({"type": "http.response.body", "body": b""})
+                return
+            await send({**inicio, "headers": hdrs})
+            await send({"type": "http.response.body", "body": cuerpo})
+
+        await self.app(scope, receive, guardar)
+
+
+app.add_middleware(ETagMiddleware)
+# Las respuestas JSON (crudos de 12 h, resúmenes) se comprimen: bajan 4 a 6 veces menos datos.
+# (Se agrega después del ETag para quedar por fuera: comprime lo que el ETag deja pasar.)
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 # Configuración Supabase (usa variables de entorno en Render)
@@ -208,6 +257,7 @@ def _procesar_cola_resumenes():
         lote = dict(_cola_res)
         _cola_res.clear()
     if not lote:
+        _escribir_diferidas()
         return
     t0 = time.time()
     resultados = []
@@ -222,6 +272,7 @@ def _procesar_cola_resumenes():
     try:
         if resultados:
             guardar_en_supabase(resultados)
+        _escribir_diferidas()
         _escribir_vencidos()
     except Exception as e:
         print(f"ERROR guardando resúmenes ({len(lote)} señales, se reintenta): {type(e).__name__}: {e}")
@@ -238,7 +289,7 @@ def _procesar_cola_resumenes():
 
 def _trabajador_resumenes():
     while True:
-        _cola_evento.wait()
+        _cola_evento.wait(timeout=RESUMEN_ABIERTA_SEG / 3)   # sin subidas igual escribe las horas diferidas
         time.sleep(RESUMENES_CADA_SEG)   # junta las subidas de un bloque de la macro en un solo lote
         _cola_evento.clear()
         try:
@@ -258,19 +309,22 @@ def guardar_en_supabase(resultados):
     ahora = datetime.utcnow().isoformat()
     filas = []
     parciales = []
+    abiertas = set()
     for resultado in resultados:
         _filas_resultado(resultado, ahora, filas, parciales)
+        horas = [(r.get("fecha"), r.get("hora")) for r in resultado.get("registros", []) if r]
+        if horas:   # la última hora con datos de la señal: la que sigue abierta
+            abiertas.add(((resultado.get("tag") or "").upper(),) + max(horas, key=lambda x: (str(x[0]), x[1] or 0)))
 
     # Solo se escriben las horas que cambiaron: la macro manda las 12 h completas de cada señal una vez
     # por hora y casi todas sus horas quedan iguales (reescribirlas gastaba ancho de banda de Render).
     filas = [f for f in filas if _escritas.get(_clave_res(f)) != _firma_res(f)]
     parciales = [f for f in parciales if _clave_res(f) not in _escritas]
-    for i in range(0, len(filas), 500):
-        lote = filas[i:i + 500]
-        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora",
-                                                     returning=ReturnMethod.minimal))
-        _recordar_res(lote)
-        _res_escrito(lote, parcial=False)
+    # La hora en curso de cada señal cambia con cada subida incremental (cada pocos minutos): se escribe
+    # en la base a lo más cada RESUMEN_ABIERTA_SEG. La página la ve igual al tiro (se aplica a las lecturas
+    # en memoria) y se escribe completa en cuanto llega la hora siguiente, al apagar o al vencer el plazo.
+    filas = _diferir_abiertas(filas, abiertas)
+    _escribir_filas(filas)
     # Primera hora de cada archivo (incompleta): solo se inserta si esa hora aún no existe,
     # para no pisar la versión completa que dejó un archivo anterior.
     for i in range(0, len(parciales), 500):
@@ -280,6 +334,79 @@ def guardar_en_supabase(resultados):
         _res_escrito(lote, parcial=True)
         for f in lote:   # la fila ya existe en la base (esta u otra anterior): no se sabe su contenido
             _escritas.setdefault(_clave_res(f), None)
+
+
+def _escribir_filas(filas: list):
+    for i in range(0, len(filas), 500):
+        lote = filas[i:i + 500]
+        _ejecutar(supabase.table("resumenes").upsert(lote, on_conflict="tag,fecha,hora",
+                                                     returning=ReturnMethod.minimal))
+        _recordar_res(lote)
+        _res_escrito(lote, parcial=False)
+        with _dif_lock:
+            for f in lote:
+                k = _clave_res(f)
+                _ult_abierta[k] = time.time()
+                if _diferidas.get(k) is f:
+                    del _diferidas[k]
+
+
+# ===== Hora en curso: escritura espaciada =====
+# Cada señal sube lo nuevo cada pocos minutos y su hora en curso se recalculaba y escribía en cada subida
+# (~20 escrituras por señal y hora, unos 16 MB/h hacia Supabase: lo principal del ancho de banda de Render).
+RESUMEN_ABIERTA_SEG = 900
+_diferidas = {}      # (TAG, fecha, hora) -> fila aún no escrita en la base (ya visible en la página)
+_ult_abierta = {}    # (TAG, fecha, hora) -> time.time() de su última escritura
+_dif_lock = threading.Lock()
+
+
+def _diferir_abiertas(filas: list, abiertas: set) -> list:
+    """Filas que van ahora a la base: las horas cerradas, la hora en curso si no se escribió en los últimos
+    RESUMEN_ABIERTA_SEG, y las diferidas antes cuyo plazo venció o cuya hora ya se cerró."""
+    ahora = time.time()
+    ya, diferir = [], []
+    with _dif_lock:
+        for f in filas:
+            k = _clave_res(f)
+            if k in abiertas and ahora - _ult_abierta.get(k, 0) < RESUMEN_ABIERTA_SEG:
+                _diferidas[k] = f
+                diferir.append(f)
+            else:
+                _diferidas.pop(k, None)
+                ya.append(f)
+        claves = {_clave_res(f) for f in ya}
+        for k, f in list(_diferidas.items()):
+            if k in claves:
+                continue
+            # vence el plazo, o la señal ya tiene una hora más nueva (esta quedó cerrada)
+            if ahora - _ult_abierta.get(k, 0) >= RESUMEN_ABIERTA_SEG or any(
+                    a[0] == k[0] and (str(a[1]), a[2] or 0) > (str(k[1]), k[2] or 0) for a in abiertas):
+                ya.append(f)
+        # Recorte de seguridad: claves de hace más de 3 días
+        if len(_ult_abierta) > 50_000:
+            limite = (date.today() - timedelta(days=3)).isoformat()
+            for k in [k for k in _ult_abierta if str(k[1]) < limite]:
+                del _ult_abierta[k]
+    if diferir:
+        _res_escrito(diferir, parcial=False)   # la página las ve aunque aún no estén en la base
+    return ya
+
+
+def _escribir_diferidas(todas: bool = False):
+    """Escribe las horas en curso diferidas cuyo plazo venció (o todas, al apagar)."""
+    if not supabase:
+        return
+    ahora = time.time()
+    with _dif_lock:
+        filas = [f for k, f in _diferidas.items()
+                 if todas or ahora - _ult_abierta.get(k, 0) >= RESUMEN_ABIERTA_SEG]
+    if filas:
+        _escribir_filas(filas)
+
+
+def _diferidas_lista() -> list:
+    with _dif_lock:
+        return list(_diferidas.values())
 
 
 # (TAG, fecha, hora) -> firma del contenido escrito en «resumenes» (en memoria; se pierde al reiniciar,
@@ -465,6 +592,7 @@ def _res_cacheado(clave, cols, filtro, build_query, max_rows: int = 50000) -> li
         for seq, _, fs, parcial in _res_log:   # lo escrito mientras se leía
             if seq > seq0:
                 _res_aplicar(e, fs, parcial)
+        _res_aplicar(e, _diferidas_lista(), False)   # horas en curso aún no escritas en la base
         _res_cache[clave] = e
         ahora = time.time()
         for c in [c for c, x in _res_cache.items() if ahora - x["usado"] > RES_SIN_USO_SEG]:
@@ -581,10 +709,10 @@ def procesar_desde(data: dict, primero, **motor):
 # ~16 bytes por punto) y la base es solo un respaldo para reiniciar: cada señal se escribe como
 # máximo cada CRUDOS_ESCRITURA_SEG, comprimida (columna puntos_z), y todas al apagar.
 # Si el servidor se cae sin apagarse bien no se pierde nada importante: la macro manda las 12 h
-# completas de cada señal cada hora.
-# Cada señal con cambios se respalda a lo más una vez por hora (todo el respaldo comprimido pesa
+# completas de cada señal cada 3 horas.
+# Cada señal con cambios se respalda a lo más cada 3 horas (todo el respaldo comprimido pesa
 # ~4 MB). El respaldo al apagar no siempre alcanza a terminar antes de que Render corte el proceso.
-CRUDOS_ESCRITURA_SEG = 3600
+CRUDOS_ESCRITURA_SEG = 3 * 3600   # antes 1 h: la macro igual manda las 12 h completas de cada señal cada 3 h
 _mem = {}               # TAG -> {"meta": {tag, archivo, subido_en}, "t": array('q'), "v": array('d')}
 _sucios = set()         # señales con cambios aún no respaldados en la base
 _ult_escritura = {}     # TAG -> time.time() de la última escritura en la base
@@ -752,6 +880,7 @@ def _al_apagar():
     if supabase:
         try:
             _procesar_cola_resumenes()   # resúmenes que aún estaban en cola
+            _escribir_diferidas(todas=True)   # y las horas en curso aún no escritas
         except Exception as e:
             print(f"WARN resúmenes pendientes al apagar: {type(e).__name__}: {e}", flush=True)
         try:
