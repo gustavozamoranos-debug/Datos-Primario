@@ -47,3 +47,19 @@ CREATE TABLE IF NOT EXISTS crudos_ultimo (
 
 -- Promedio horario con el motor del equipo con carga (el sin carga usa promedio_sin_carga)
 ALTER TABLE resumenes ADD COLUMN IF NOT EXISTS promedio_con_carga DOUBLE PRECISION;
+
+-- Avisos SAP de sensores (solo inserción: la última fila de cada señal manda).
+-- accion = 'abrir' (con numero) deja la señal con aviso abierto; 'solucionar' lo cierra.
+CREATE TABLE IF NOT EXISTS avisos_sap (
+    id BIGSERIAL PRIMARY KEY,
+    tag TEXT NOT NULL,
+    accion TEXT NOT NULL CHECK (accion IN ('abrir', 'solucionar')),
+    numero TEXT,
+    detalle TEXT,
+    nivel TEXT,
+    creado_en TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_avisos_sap_tag ON avisos_sap(tag);
+ALTER TABLE avisos_sap ENABLE ROW LEVEL SECURITY;
+CREATE POLICY avisos_sap_select ON avisos_sap FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY avisos_sap_insert ON avisos_sap FOR INSERT TO anon, authenticated WITH CHECK (true);

@@ -956,6 +956,80 @@ def calidad_feedback_lista():
     return {"feedback": vig}
 
 
+# ===== Avisos SAP de sensores =====
+# Tabla «avisos_sap» de solo inserción (como calidad_feedback): cada fila es un evento sobre una señal
+# (accion «abrir» con su número de aviso, o «solucionar»). La última fila de cada señal manda: si es
+# «abrir», la señal tiene un aviso abierto y sale del panel de problemas de señal y del de alarmas.
+# La tabla es chica y solo este servidor la escribe: se lee una vez y queda en memoria hasta el próximo cambio.
+AVISO_ACCIONES = {"abrir", "solucionar"}
+AVISOS_SOLUCIONADOS_DIAS = 30
+_avisos_cache = {"t": 0.0, "filas": None}
+
+
+def _avisos_filas() -> list:
+    if time.time() - _avisos_cache["t"] < 3600 and _avisos_cache["filas"] is not None:
+        return _avisos_cache["filas"]
+    try:
+        filas = _fetch_all(lambda: supabase.table("avisos_sap").select("*").order("creado_en").order("id"))
+    except Exception as e:
+        print(f"WARN avisos_sap: {type(e).__name__}: {e}")
+        return _avisos_cache["filas"] or []
+    _avisos_cache.update(t=time.time(), filas=filas)
+    return filas
+
+
+def _avisos_estado() -> dict:
+    """{abiertos: [...], solucionados: [...]} con la última fila de cada señal. Los solucionados
+    (últimos AVISOS_SOLUCIONADOS_DIAS días) traen el número y la fecha en que se abrió."""
+    ultima, apertura = {}, {}
+    for f in _avisos_filas():
+        tag = (f.get("tag") or "").upper()
+        if f.get("accion") == "abrir":
+            apertura[tag] = f
+        ultima[tag] = f
+    limite = (datetime.utcnow() - timedelta(days=AVISOS_SOLUCIONADOS_DIAS)).isoformat()
+    abiertos, solucionados = [], []
+    for tag, f in ultima.items():
+        a = apertura.get(tag) or {}
+        if f.get("accion") == "abrir":
+            abiertos.append(dict(f, tag=tag, abierto_en=f.get("creado_en")))
+        elif (f.get("creado_en") or "") >= limite:
+            solucionados.append(dict(f, tag=tag, numero=f.get("numero") or a.get("numero"),
+                                     detalle=a.get("detalle"), abierto_en=a.get("creado_en"),
+                                     solucionado_en=f.get("creado_en")))
+    abiertos.sort(key=lambda f: f.get("creado_en") or "")
+    solucionados.sort(key=lambda f: f.get("creado_en") or "", reverse=True)
+    return {"abiertos": abiertos, "solucionados": solucionados}
+
+
+@app.get("/api/avisos")
+def avisos_lista():
+    """Avisos SAP abiertos y los solucionados de los últimos 30 días."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    return _avisos_estado()
+
+
+@app.post("/api/avisos")
+def avisos_guardar(datos: dict = Body(...)):
+    """Registra un evento de aviso: {tag, accion: abrir|solucionar, numero?, detalle?, nivel?}.
+    «abrir» exige el número de aviso SAP; «abrir» sobre una señal con aviso abierto cambia el número."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    tag = str(datos.get("tag") or "").strip().upper()
+    accion = str(datos.get("accion") or "").strip()
+    numero = re.sub(r"\s+", "", str(datos.get("numero") or ""))[:30]
+    if not tag or len(tag) > 100 or accion not in AVISO_ACCIONES:
+        raise HTTPException(status_code=400, detail="Faltan tag o acción (abrir, solucionar)")
+    if accion == "abrir" and not numero:
+        raise HTTPException(status_code=400, detail="Falta el número de aviso")
+    fila = dict(tag=tag, accion=accion, numero=numero or None,
+                detalle=str(datos.get("detalle") or "")[:500] or None, nivel=str(datos.get("nivel") or "")[:20] or None)
+    _ejecutar(supabase.table("avisos_sap").insert(fila, returning=ReturnMethod.minimal))
+    _avisos_cache.update(t=0.0)
+    return {"ok": True}
+
+
 @app.get("/api/calidad")
 def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.

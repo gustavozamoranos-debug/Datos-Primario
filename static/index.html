@@ -226,6 +226,28 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-btns button.fb-senal { background: #fff; border: 1px solid #3b9ee0; }
 .fb-btns button.fb-senal:hover { background: #fee2e2; }
 .ico-alerta { width: 1.2em; height: 1.15em; vertical-align: -0.2em; }
+.fb-btns button.fb-aviso { background: #fff; border: 1px solid #1d4ed8; }
+.fb-btns button.fb-aviso:hover { background: #dbeafe; }
+.q-badge.q-aviso { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
+#avisoForm { position: fixed; z-index: 9999; background: #fff; border: 1px solid #1d4ed8; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); padding: 10px 12px; width: 300px; font-size: 0.85rem; }
+#avisoForm h4 { margin: 0 0 4px; font-size: 0.9rem; color: #1e3a8a; }
+#avisoForm .af-det { color: var(--muted); font-size: 0.78rem; margin-bottom: 6px; max-height: 3.6em; overflow: hidden; }
+#avisoForm input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #9ca3af; border-radius: 4px; font-size: 0.95rem; font-family: inherit; }
+#avisoForm .af-btns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+#avisoForm .af-btns button { font-size: 0.8rem; padding: 4px 10px; }
+#avisoForm .af-err { color: #b91c1c; font-size: 0.78rem; margin-top: 4px; }
+.av-seccion { margin-bottom: 18px; }
+.hours-table.av-tabla { table-layout: auto; margin-top: 4px; }
+.hours-table.av-tabla th:first-child, .hours-table.av-tabla td:first-child { width: auto; white-space: nowrap; }
+.hours-table.av-tabla td, .hours-table.av-tabla th { padding: 5px 8px; }
+.av-seccion h3 { margin: 6px 0 8px; font-size: 1rem; }
+.av-zona td { background: #eff6ff; color: #1e3a8a; font-weight: 700; text-align: left; }
+.av-num { font-weight: 700; color: #1e3a8a; white-space: nowrap; }
+.av-num button { font-size: 0.75rem; padding: 0 4px; margin-left: 4px; background: transparent; color: #1e3a8a; border: 1px solid transparent; cursor: pointer; }
+.av-num button:hover { border-color: #93c5fd; }
+button.av-ok { font-size: 0.78rem; padding: 3px 8px; background: #dcfce7; color: #166534; border: 1px solid #22c55e; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+button.av-ok.confirmar { background: #16a34a; color: #fff; }
+#btnAvisos.con-avisos { border-color: #1d4ed8; }
 .fb-ok { font-size: 0.8rem; color: #15803d; font-weight: 700; margin-left: 6px; white-space: nowrap; }
 .pa-eq table.hours-table.senal td, .pa-eq table.hours-table.senal th { padding: 4px 4px; }
 .fb-celda { white-space: nowrap; padding-left: 4px !important; padding-right: 4px !important; }
@@ -353,6 +375,7 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
     <button id="btnResumen" type="button">Ver Resumen Turno</button>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
+    <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
     <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
@@ -472,6 +495,7 @@ function setView(mode) {
   document.getElementById('btnResumen').classList.toggle('view-active', mode === 'resumen');
   document.getElementById('btnAlarmas').classList.toggle('view-active', mode === 'alarmas');
   document.getElementById('btnSenal').classList.toggle('view-active', mode === 'senal');
+  document.getElementById('btnAvisos').classList.toggle('view-active', mode === 'avisos');
   document.getElementById('btnPrimario').classList.toggle('view-active', mode === 'primario');
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
@@ -509,6 +533,7 @@ function renderCurrentView() {
   if (viewMode === 'resumen') renderResumenTurno();
   else if (viewMode === 'alarmas') renderPanelAlarmas();
   else if (viewMode === 'senal') renderPanelSenal();
+  else if (viewMode === 'avisos') renderPanelAvisos();
   else if (viewMode === 'primario') renderPanelPrimario();
   else renderMultiDetail();
 }
@@ -702,6 +727,8 @@ function textoProblema(p) {
   return `${REGLA_LABEL[p.regla] || p.regla}: ${p.detalle}${cuando}`;
 }
 function badgeCalidad(tag) {
+  const av = avisoDe(tag);
+  if (av) return `<span class="q-badge q-aviso" title="Aviso SAP abierto N° ${escHtml(av.numero)}: ${escHtml(av.detalle || '')}">🧾 ${escHtml(av.numero)}</span>`;
   const q = calidadDe(tag);
   if (!q || q.estado === 'ok') return '';
   const lista = q.problemas.map(p => (p.activo ? '• ' : '◦ ') + textoProblema(p)).join('\n').replace(/"/g, '&quot;');
@@ -3896,10 +3923,11 @@ async function cargarAlarmasGlobal() {
         actual: ult ? (ult.final != null ? ult.final : ult.promedio) : (q && q.ultimo ? q.ultimo.v : null),
         short: info.short, desc: info.desc, eqId, area: eq ? eq.area : 'chancado' });
     });
-    alarmasGlobal = out.filter(a => a.desdeSenal || !alarmaDescartada(a));   // las marcadas «No real» no cuentan
+    // las marcadas «No real» no cuentan; las de sensores con aviso SAP abierto tampoco (es falla del sensor)
+    alarmasGlobal = out.filter(a => !alarmaConAviso(a) && (a.desdeSenal || !alarmaDescartada(a)));
     alarmasGlobalEn = new Date();
     alarmasGlobalError = '';
-    checkAndNotify(out.filter(a => !a.desdeSenal));
+    checkAndNotify(out.filter(a => !a.desdeSenal && !alarmaConAviso(a)));
   } catch (e) {
     alarmasGlobalError = e.message;
   }
@@ -5179,6 +5207,7 @@ function senalGlobal(soloDatos = false) {
   const desde = Date.now() - ventanaSenal * 3600e3;
   Object.values(calidadData).forEach(q => {
     if (!q || q.estado === 'ok') return;
+    if (avisoDe(q.tag)) return;   // ya tiene aviso SAP abierto: está en «Avisos abiertos»
     const enVentana = (q.problemas || []).filter(p => (p.activo || !p.hasta || new Date(p.hasta).getTime() >= desde)
       && esProblemaDatos(p) === soloDatos);
     if (!enVentana.length) return;
@@ -5282,10 +5311,11 @@ function botonesFeedback(a, p) {
   const det = escHtml(jsStr(textoProblema(p)));
   const no = `<button type="button" class="fb-falso" title="No es un problema real: deja de mostrarse en esta señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${p.nivel || ''}', '${det}', this)">👎</button>`;
   // Ya respondido: queda solo la opción elegida; un clic sobre ella la deshace
-  if (p.regla === 'manual') return `<span class="fb-btns"><button type="button" class="fb-senal fb-elegido" title="Enviado desde el panel de alarmas. Clic para devolverlo a alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'reactivar', '', '', this)">${ICO_SENAL}</button></span>`;
-  if (p.confirmado) return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmado como problema real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
+  const aviso = botonAviso(a.tagOrig || a.tag, textoProblema(p), p.nivel);
+  if (p.regla === 'manual') return `<span class="fb-btns"><button type="button" class="fb-senal fb-elegido" title="Enviado desde el panel de alarmas. Clic para devolverlo a alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'reactivar', '', '', this)">${ICO_SENAL}</button>${aviso}</span>`;
+  if (p.confirmado) return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmado como problema real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button>${aviso}</span>`;
   const alarma = `<button type="button" class="fb-alarma" title="Es una alarma de proceso, no de la señal: envía este sensor al panel de alarmas" onclick="event.stopPropagation(); fbMarcar('${tag}', 'a_alarmas', 'real', '${p.nivel || ''}', '${det}', this)">${ICO_ALERTA}</button>`;
-  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}${alarma}</span>`;
+  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: es un problema de la señal" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${p.nivel || ''}', '${det}', this)">👍</button>${no}${alarma}${aviso}</span>`;
 }
 // Sensores enviados desde el panel de señal al de alarmas (regla «a_alarmas»)
 function enviadasAAlarmas() { return feedbackLista.filter(f => f.regla === 'a_alarmas' && f.veredicto === 'real'); }
@@ -5310,16 +5340,17 @@ function alarmaDescartada(a) {
   return !!hasta && hasta > new Date();
 }
 function botonesFeedbackAlarma(a) {
-  if (a.desdeSenal) return `<span class="fb-btns"><button type="button" class="fb-alarma fb-elegido" title="Enviada desde el panel de problemas de señal. Clic para devolverla a señal" onclick="event.stopPropagation(); fbMarcar('${escHtml(jsStr(a.tagFb))}', 'a_alarmas', 'reactivar', '', '', this)">${ICO_ALERTA}</button></span>`;
+  const t = textoAlarma(a);
+  const aviso = botonAviso(a.tag, `Alarma ${(a.alarma && a.alarma.nivel) || ''} · ${t.desc}: ${t.valor} (${t.limite}) ${t.hora}`.replace(/\s+/g, ' ').trim(), a.st === 'crit' ? 'crit' : 'warn');
+  if (a.desdeSenal) return `<span class="fb-btns"><button type="button" class="fb-alarma fb-elegido" title="Enviada desde el panel de problemas de señal. Clic para devolverla a señal" onclick="event.stopPropagation(); fbMarcar('${escHtml(jsStr(a.tagFb))}', 'a_alarmas', 'reactivar', '', '', this)">${ICO_ALERTA}</button>${aviso}</span>`;
   const f = fbVigente(a.tag, reglaAlarma(a));
   const tag = escHtml(jsStr(a.tag)), regla = escHtml(jsStr(reglaAlarma(a)));
-  const t = textoAlarma(a);
   const det = escHtml(jsStr(`${t.desc}: ${t.valor} (${t.limite}) ${t.hora}`));
   const nivel = escHtml(jsStr((a.alarma && a.alarma.nivel) || ''));
   const no = `<button type="button" class="fb-falso" title="No real: oculta esta alarma de este sensor por ${FB_ALARMA_HORAS} h" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'falso', '${nivel}', '${det}', this)">👎</button>`;
   const senal = `<button type="button" class="fb-senal" title="Problema de señal: envía este sensor al panel de problemas de señal" onclick="event.stopPropagation(); fbMarcar('${tag}', 'manual', 'real', '${a.st === 'crit' ? 'crit' : 'warn'}', '${det}', this)">${ICO_SENAL}</button>`;
   if (f && f.veredicto === 'real') return `<span class="fb-btns"><button type="button" class="fb-real fb-elegido" title="Confirmada como alarma real. Clic para deshacer" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'reactivar', '', '', this)">👍</button></span>`;
-  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}</span>`;
+  return `<span class="fb-btns"><button type="button" class="fb-real" title="Real: la alarma corresponde a una condición real del equipo" onclick="event.stopPropagation(); fbMarcar('${tag}', '${regla}', 'real', '${nivel}', '${det}', this)">👍</button>${no}${senal}${aviso}</span>`;
 }
 async function fbMarcar(tag, regla, veredicto, nivel, detalle, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
@@ -5411,6 +5442,209 @@ function htmlListaNoReales(deAlarmas) {
     ${filas ? `<table class="hours-table"><thead><tr><th style="text-align:left;">Sensor</th><th style="text-align:left;">${deAlarmas ? 'Alarma' : 'Problema'}</th><th style="text-align:left;">Detalle al marcarlo</th><th>Marcado</th><th></th></tr></thead><tbody>${filas}</tbody></table>`
       : '<p style="color:var(--muted);margin:6px 0;">Ninguno.</p>'}
   </details>`;
+}
+
+// ===== Avisos SAP: señales con problema de sensor que ya tienen aviso de mantención =====
+// Desde el panel de problemas de señal o el de alarmas se registra el número de aviso; la señal sale de
+// esos paneles y queda en «Avisos abiertos» hasta que se marca como solucionada. Se guarda en Supabase
+// (tabla avisos_sap) y se lee una sola vez al abrir la página y después de cada cambio.
+let avisosAbiertos = [], avisosSolucionados = [], avisosCargados = false, avisosError = '', avSolAbierta = false;
+const ICO_AVISO = '<svg class="ico-alerta" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="19" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/><rect x="8.5" y="1.5" width="7" height="3.5" rx="1" fill="#1d4ed8"/><text x="12" y="16.5" text-anchor="middle" font-size="8.5" font-weight="700" font-family="Arial,sans-serif" fill="#1d4ed8">N°</text></svg>';
+function avisoDe(tag) {
+  if (!tag || !avisosAbiertos.length) return null;
+  const t = canonTag(String(tag)).toUpperCase(), o = String(tag).toUpperCase();
+  return avisosAbiertos.find(a => a.tag === o || canonTag(a.tag).toUpperCase() === t) || null;
+}
+// Alarma de un sensor con aviso abierto: no cuenta (es falla del sensor). Las inteligentes combinan
+// varios sensores y se siguen mostrando.
+function alarmaConAviso(a) { return !a.intel && !!avisoDe(a.tag); }
+function botonAviso(tag, detalle, nivel) {
+  const t = escHtml(jsStr(tag)), d = escHtml(jsStr(detalle || '')), n = escHtml(jsStr(nivel || ''));
+  return `<button type="button" class="fb-aviso" title="Problema del sensor con aviso SAP: ingresa el número de aviso y la señal pasa a «Avisos abiertos»" onclick="event.stopPropagation(); abrirFormAviso('${t}', '${d}', '${n}', this)">${ICO_AVISO}</button>`;
+}
+async function cargarAvisos() {
+  try {
+    const res = await fetch('/api/avisos');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error');
+    avisosAbiertos = data.abiertos || [];
+    avisosSolucionados = data.solucionados || [];
+    avisosCargados = true; avisosError = '';
+  } catch (e) { avisosError = e.message; console.warn('Avisos SAP:', e.message); }
+  avisosRefrescar();
+}
+// Vuelve a dibujar lo que depende de los avisos (paneles, contadores y lista de sensores)
+function avisosRefrescar() {
+  const b = document.getElementById('btnAvisos');
+  if (b) {
+    b.textContent = avisosAbiertos.length ? `Avisos abiertos (${avisosAbiertos.length})` : 'Avisos abiertos';
+    b.classList.toggle('con-avisos', avisosAbiertos.length > 0);
+  }
+  const antes = alarmasGlobal.length;
+  alarmasGlobal = alarmasGlobal.filter(a => !alarmaConAviso(a));
+  const ba = document.getElementById('btnAlarmas');
+  if (ba && antes !== alarmasGlobal.length) ba.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+  actualizarBotonSenal();
+  renderSensorList();
+  if (['senal', 'alarmas', 'avisos'].includes(viewMode)) renderCurrentView();
+  renderMovil();
+}
+// Formulario flotante junto al botón para escribir el número de aviso
+function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
+  cerrarFormAviso();
+  const info = infoSensorGlobal(tag);
+  const f = document.createElement('div');
+  f.id = 'avisoForm';
+  f.onclick = e => e.stopPropagation();
+  f.innerHTML = `<h4>${numeroActual ? 'Cambiar número de aviso' : 'Registrar aviso SAP'} · ${escHtml(info.short || tag)}</h4>
+    <div class="af-det">${escHtml(nombreEquipoDeTag(tag))}${detalle ? ' · ' + escHtml(detalle) : ''}</div>
+    <input id="avisoNumero" type="text" inputmode="numeric" maxlength="30" placeholder="N° de aviso (ej. 10458231)" value="${escHtml(numeroActual || '')}" autocomplete="off">
+    <div class="af-err" id="avisoErr"></div>
+    <div class="af-btns"><button type="button" onclick="cerrarFormAviso()">Cancelar</button><button type="button" id="avisoGuardar" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8;">Guardar</button></div>`;
+  document.body.appendChild(f);
+  const r = btn ? btn.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, bottom: innerHeight / 3, top: innerHeight / 3 };
+  const left = Math.max(8, Math.min(r.right - f.offsetWidth, innerWidth - f.offsetWidth - 8));
+  const top = r.bottom + f.offsetHeight + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - f.offsetHeight - 4);
+  f.style.left = left + 'px'; f.style.top = top + 'px';
+  const inp = f.querySelector('#avisoNumero');
+  const guardar = () => guardarAviso(tag, inp.value, detalle, nivel);
+  f.querySelector('#avisoGuardar').onclick = guardar;
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') guardar(); else if (e.key === 'Escape') cerrarFormAviso(); });
+  inp.focus(); inp.select();
+  setTimeout(() => document.addEventListener('click', cerrarFormAviso, { once: true }), 0);
+}
+function cerrarFormAviso() { const f = document.getElementById('avisoForm'); if (f) f.remove(); }
+async function postAviso(cuerpo) {
+  let error = '';
+  for (let intento = 0; intento < 2; intento++) {   // un reintento si la red o el servidor fallan
+    try {
+      const res = await fetch('/api/avisos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return '';
+    } catch (e) { error = e.message; if (!intento) await new Promise(r => setTimeout(r, 1500)); }
+  }
+  return error || 'error';
+}
+async function guardarAviso(tag, numero, detalle, nivel) {
+  numero = String(numero || '').replace(/\s+/g, '');
+  const err = document.getElementById('avisoErr'), btn = document.getElementById('avisoGuardar');
+  if (!numero) { if (err) err.textContent = 'Ingresa el número de aviso.'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+  const previo = avisoDe(tag);
+  if (previo && !detalle) detalle = previo.detalle;   // al cambiar el número se conserva el problema original
+  const error = await postAviso({ tag, accion: 'abrir', numero, detalle, nivel });
+  if (error) {
+    if (err) err.textContent = 'No se pudo guardar: ' + error;
+    if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+    return;
+  }
+  cerrarFormAviso();
+  // Se aplica de inmediato y luego se confirma con el servidor
+  const T = String(tag).toUpperCase();
+  avisosAbiertos = avisosAbiertos.filter(a => a !== previo && a.tag !== T);
+  avisosAbiertos.push({ tag: T, numero, detalle, nivel, accion: 'abrir', creado_en: new Date().toISOString(), abierto_en: new Date().toISOString() });
+  avisosRefrescar();
+  cargarAvisos();
+}
+async function solucionarAviso(tag, btn) {
+  if (btn && !btn.classList.contains('confirmar')) {   // primer clic: pide confirmar
+    btn.classList.add('confirmar'); btn.textContent = '¿Confirmar?';
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('confirmar'); btn.textContent = '✓ Solucionado'; } }, 4000);
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  const av = avisoDe(tag);
+  const error = await postAviso({ tag, accion: 'solucionar', numero: av ? av.numero : '' });
+  if (error) { alertaSuave('No se pudo marcar como solucionado: ' + error); if (btn) { btn.disabled = false; btn.classList.remove('confirmar'); btn.textContent = '✓ Solucionado'; } return; }
+  avisosAbiertos = avisosAbiertos.filter(a => a !== av);
+  if (av) avisosSolucionados.unshift({ ...av, accion: 'solucionar', solucionado_en: new Date().toISOString() });
+  avisosRefrescar();
+  cargarAvisos();
+  cargarCalidad(); cargarAlarmasGlobal();   // la señal vuelve a evaluarse en los paneles
+}
+// Zona del equipo (subcategoría del selector de equipos) y su orden, para agrupar los avisos
+function zonaDeEquipo(eqId) {
+  const eq = EQUIPOS.find(e => e.id === eqId);
+  for (const area of AREAS) {
+    for (let g = 0; g < area.grupos.length; g++) {
+      const [label, ids] = area.grupos[g];
+      if (ids.includes(eqId)) return { area: area.id, zona: label || (eq ? eq.label : eqId), orden: g };
+    }
+  }
+  return { area: eq ? eq.area : 'chancado', zona: 'Otros', orden: 99 };
+}
+function diasDesde(iso) {
+  const d = fechaUTC(iso);
+  if (!d) return '';
+  const n = Math.floor((Date.now() - d.getTime()) / 86400e3);
+  return n <= 0 ? 'hoy' : n === 1 ? '1 día' : n + ' días';
+}
+function valorActualAviso(tag) {
+  const q = calidadDe(canonTag(tag)) || calidadDe(tag);
+  if (q && q.ultimo && q.ultimo.v != null) return { v: q.ultimo.v, t: q.ultimo.t ? horaCorta(q.ultimo.t) : '' };
+  const u = ultimoAlarmas[canonTag(tag).toUpperCase()];
+  return u ? { v: u.v, t: horaActualizado(u.actualizado) } : null;
+}
+function filasAvisos(lista, solucionados) {
+  const ordenEq = id => { const i = EQUIPOS.findIndex(e => e.id === id); return i < 0 ? 999 : i; };
+  const items = lista.map(a => {
+    const tag = canonTag(a.tag), eqId = equipoIdDeTag(tag), z = zonaDeEquipo(eqId), info = infoSensorGlobal(tag), eq = EQUIPOS.find(e => e.id === eqId);
+    return { ...a, tagC: tag, eqId, ...z, info, eqNombre: !eq ? nombreEquipoDeTag(tag) : eq.harnero ? eq.titulo : eq.label };
+  }).sort((x, y) => x.orden - y.orden || ordenEq(x.eqId) - ordenEq(y.eqId) || x.info.short.localeCompare(y.info.short));
+  return items;
+}
+function htmlTablaAvisos(items, solucionados) {
+  const cols = solucionados ? 7 : 8;
+  let html = `<table class="hours-table av-tabla"><thead><tr><th style="text-align:left;">Equipo</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
+    <th style="text-align:left;">N° aviso</th><th style="text-align:left;min-width:220px;">Problema al abrir el aviso</th><th>Abierto</th>${solucionados ? '<th>Solucionado</th>' : '<th>Valor actual</th><th></th>'}</tr></thead><tbody>`;
+  let zonaPrev = null;
+  items.forEach(a => {
+    if (a.zona !== zonaPrev) { html += `<tr class="av-zona"><td colspan="${cols}">${escHtml(a.zona)}</td></tr>`; zonaPrev = a.zona; }
+    const m = (a.info.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+    const desc = (m ? m[1] : a.info.desc || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+    const t = escHtml(jsStr(a.tag)), abierto = fechaUTC(a.abierto_en || a.creado_en);
+    const va = solucionados ? null : valorActualAviso(a.tag);
+    html += `<tr style="cursor:pointer;" onclick="irASensor('${escHtml(jsStr(a.tagC))}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tagC)}">
+      <td style="text-align:left;">${escHtml(a.eqNombre)}</td>
+      <td style="text-align:left;font-weight:600;">${escHtml(a.info.short)}</td>
+      <td style="text-align:left;">${escHtml(desc || a.info.short)}</td>
+      <td class="av-num" style="text-align:left;">${escHtml(a.numero || '-')}${solucionados ? '' : `<button type="button" title="Cambiar el número de aviso" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this, '${escHtml(jsStr(a.numero || ''))}')">✎</button>`}</td>
+      <td style="text-align:left;white-space:normal;">${escHtml(a.detalle || '')}</td>
+      <td style="white-space:nowrap;">${abierto ? horaActualizado(abierto) : '-'}<div class="pa-sub">${diasDesde(a.abierto_en || a.creado_en)}</div></td>
+      ${solucionados ? `<td style="white-space:nowrap;">${horaActualizado(fechaUTC(a.solucionado_en))}</td>`
+        : `<td>${va ? fmtValor(va.v) + (m && m[2] ? ' ' + escHtml(m[2]) : '') : '-'}<div class="pa-sub">${va ? va.t : ''}</div></td>
+      <td><button type="button" class="av-ok" title="El sensor quedó reparado: cierra el aviso y la señal vuelve a revisarse en los paneles" onclick="event.stopPropagation(); solucionarAviso('${t}', this)">✓ Solucionado</button></td>`}</tr>`;
+  });
+  return html + `</tbody></table>`;
+}
+function renderPanelAvisos() {
+  let html = `<div class="card"><h2>Avisos abiertos</h2>
+    <div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
+      <span style="color:var(--muted);">${avisosAbiertos.length} aviso${avisosAbiertos.length === 1 ? '' : 's'} abierto${avisosAbiertos.length === 1 ? '' : 's'}</span></div>
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Sensores con problema y aviso SAP. Se agregan con el botón ${ICO_AVISO} del panel de problemas de señal o del panel de alarmas, y mientras el aviso esté abierto la señal no aparece en esos paneles.
+    Quedan abiertos hasta marcarlos «Solucionado». Ordenados por zona y equipo; haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+  if (avisosError) html += `<p style="color:#b91c1c;">No se pudieron cargar los avisos: ${escHtml(avisosError)}</p>`;
+  if (!avisosCargados && !avisosError) html += `<p>Cargando…</p>`;
+  const items = filasAvisos(avisosAbiertos);
+  // Chancado (con tambores acidificadores si los hay) y Ripios
+  const secciones = [['chancado', 'Chancado', ['chancado', 'tambores']], ['ripios', 'Ripios', ['ripios']]];
+  const usados = new Set(secciones.flatMap(s => s[2]));
+  const otros = items.filter(a => !usados.has(a.area));
+  if (otros.length) secciones.push(['otros', 'Otras áreas', [...new Set(otros.map(a => a.area))]]);
+  secciones.forEach(([id, label, areas]) => {
+    const deSec = items.filter(a => areas.includes(a.area))
+      .sort((x, y) => areas.indexOf(x.area) - areas.indexOf(y.area));
+    html += `<div class="pa-area av-seccion"><h3>${label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${deSec.length} aviso${deSec.length === 1 ? '' : 's'}</span></h3>`;
+    html += deSec.length ? htmlTablaAvisos(deSec, false) : (avisosCargados ? `<p style="color:#15803d;font-weight:600;margin:4px 0;">✓ Sin avisos abiertos</p>` : '');
+    html += `</div>`;
+  });
+  if (avisosSolucionados.length) {
+    html += `<details class="fb-lista" ${avSolAbierta ? 'open' : ''} ontoggle="avSolAbierta = this.open">
+      <summary>✓ Avisos solucionados en los últimos 30 días (${avisosSolucionados.length})</summary>
+      ${htmlTablaAvisos(filasAvisos(avisosSolucionados), true)}</details>`;
+  }
+  setMainHTML(html + `</div>`);
 }
 
 // Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
@@ -5807,6 +6041,7 @@ function iniciarMovil() {
   document.getElementById('status').textContent = '';
   renderMovil();
   if (mvPantalla === 'resumen') mvIniciarResumen();
+  cargarAvisos();
   cargarFeedback().finally(() => cargarAlarmasGlobal());
   cargarCalidad();
   setInterval(() => { if (!document.hidden) { cargarAlarmasGlobal(); cargarCalidad(); } }, 60000);
@@ -5841,6 +6076,7 @@ if (MODO_MOVIL) {
 } else {
   document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
   document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
+  document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
   setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 5 * 60000);
   setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
@@ -5861,6 +6097,7 @@ if (MODO_MOVIL) {
     if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
   });
   cargarFeedback();
+  cargarAvisos();
   initPiTrend();
   cargarFechas();
   cargarAlarmasGlobal();
