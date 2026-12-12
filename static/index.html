@@ -6287,7 +6287,7 @@ const IA_TIPOS = {
 };
 const IA_RECO_BASE = 'Verificar estado de sensor y conexionado en busca de anomalías físicas, corrosión, humedad o sulfatación, fallas de continuidad o conexión a masa.';
 const IA_PRIORIDADES = ['1 - Muy alta', '2 - Alta', '3 - Media', '4 - Baja'];
-const IA_COLORES = ['#e00000', '#111111', '#1f3bff', '#b000b0'];
+const IA_COLORES = ['#ff0000', '#111111', '#1f3bff', '#b000b0'];
 let iaEstado = null;
 
 // Qué mide el sensor, según su tag
@@ -6393,6 +6393,16 @@ async function iaCargarDatos() {
     e.filas = data.resultados || [];
     e.error = '';
   } catch (err) { e.filas = []; e.error = err.message; }
+  // Datos crudos de PI (últimas ~12 h del último TXT) para que el gráfico se vea como la tendencia de PI
+  e.crudos = {};
+  try {
+    const rc = await fetch(`/api/crudos?tags=${encodeURIComponent([...tags].map(t => t.toUpperCase()).join(','))}`);
+    const dc = rc.ok ? await rc.json() : { crudos: [] };
+    (dc.crudos || []).forEach(c => {
+      const pts = (c.puntos || []).map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v) }));
+      if (pts.length) e.crudos[canonTag(c.tag || '').toUpperCase()] = pts;
+    });
+  } catch (err) { console.warn('Sin datos crudos para el informe:', err.message); }
   e.corr = corr;
   e.cargando = false;
   iaCalcular();
@@ -6553,77 +6563,119 @@ function iaPintarCuerpo() {
 }
 
 // ----- Gráfico estilo PI (fondo gris, como las capturas de los informes) -----
+// Traza al estilo PI: datos crudos donde existen (últimas ~12 h del último TXT) y, antes, los valores de
+// cada hora en su orden real (inicio, mínimo y máximo en su instante, final), para que se vean los
+// peaks y caídas como en PI y no se aplanen en el promedio horario. Un null corta la línea.
+function iaTraza(tag, soloPromedio) {
+  const pts = [];
+  iaSerie(tag).forEach(r => {
+    const h0 = new Date(`${r.fecha}T${pad2(r.hora)}:00:00`).getTime();
+    const p = [];
+    const add = (t, v) => { if (v != null && !isNaN(v) && isFinite(t)) p.push({ t, v: Number(v) }); };
+    const enHora = (ts, def) => { const t = ts ? new Date(ts).getTime() : NaN; return t >= h0 && t < h0 + 3600e3 ? t : h0 + def; };
+    if (soloPromedio) add(h0 + 1800e3, r.promedio);
+    else {
+      add(h0, r.inicio != null ? r.inicio : r.promedio);
+      add(enHora(r.maximo_ts, 1200e3), r.maximo);
+      add(enHora(r.minimo_ts, 2400e3), r.minimo);
+      add(h0 + 3599e3, r.final != null ? r.final : r.promedio);
+    }
+    if (!p.length) return;
+    p.sort((x, y) => x.t - y.t);
+    if (pts.length && p[0].t - pts[pts.length - 1].t > 2.5 * 3600e3) pts.push({ t: p[0].t - 1, v: null });
+    pts.push(...p);
+  });
+  if (soloPromedio) return pts;
+  const cr = (iaEstado.crudos || {})[canonTag(tag).toUpperCase()] || (iaEstado.crudos || {})[String(tag).toUpperCase()];
+  if (cr && cr.length) {
+    const d = cr[0].t;
+    const antes = pts.filter(q => q.t < d);
+    return antes.length ? antes.concat([{ t: d - 1, v: null }], cr) : cr.slice();
+  }
+  return pts;
+}
+// Escala fija con paso redondo (1, 2, 2,5 o 5 × 10ⁿ), unas 8 divisiones, como el eje de PI
+function iaEscalaPI(lo, hi) {
+  if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 100; }
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const bruto = (hi - lo) / 8, p10 = Math.pow(10, Math.floor(Math.log10(bruto)));
+  const paso = [1, 2, 2.5, 5, 10].map(m => m * p10).find(m => m >= bruto - 1e-12);
+  let a = Math.floor(lo / paso + 1e-9) * paso, b = Math.ceil(hi / paso - 1e-9) * paso;
+  if (b <= a) b = a + paso;
+  const dec = paso >= 1 && Number.isInteger(paso) ? 0 : Math.min(3, Math.max(1, -Math.floor(Math.log10(paso)) + (paso / p10 === 2.5 ? 1 : 0)));
+  return { lo: a, hi: b, paso, fmt: v => (Math.abs(v) < paso / 1e6 ? 0 : v).toFixed(dec).replace('.', ',') };
+}
 function iaDibujar(cv) {
   const e = iaEstado, ctx = cv.getContext('2d');
   const W = cv.width, H = cv.height, k = W / 800;
   const sens = e.sens || iaSensores();
-  const series = sens.map((s, i) => ({ s, color: IA_COLORES[i % IA_COLORES.length], filas: iaSerie(s.tag) }));
-  const corr = e.corr && !sens.some(s => s.tagC.toUpperCase() === canonTag(e.corr).toUpperCase()) ? iaSerie(e.corr) : [];
+  const series = sens.map((s, i) => ({ s, color: IA_COLORES[i % IA_COLORES.length], pts: iaTraza(s.tag) }));
+  const corr = e.corr && !sens.some(s => s.tagC.toUpperCase() === canonTag(e.corr).toUpperCase()) ? iaTraza(e.corr, true) : [];   // corriente: promedio horario, solo de referencia
   const fin = Date.now(), ini = fin - e.diasUsados * 86400e3;
-  const L = 52 * k, R = (corr.length ? 46 : 14) * k, T = 12 * k, B = (34 + 13 * (series.length + (corr.length ? 1 : 0))) * k;
-  ctx.fillStyle = '#c8c8c8'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#7f7f7f'; ctx.fillRect(L, T, W - L - R, H - T - B);
-  // Una escala por unidad: la primera va en el eje izquierdo; las demás llevan su rango en la leyenda
-  const escalas = {};
+  const L = 44 * k, R = (corr.length ? 34 : 14) * k, T = 12 * k, B = (34 + 13 * (series.length + (corr.length ? 1 : 0))) * k;
+  const pw = W - L - R, ph = H - T - B;
+  // Colores de PI ProcessBook: marco gris claro, fondo gris, grilla negra
+  ctx.fillStyle = '#c0c0c0'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#808080'; ctx.fillRect(L, T, pw, ph);
+  // Una escala por unidad (con todos los valores del período, incluidos peaks); la primera va en el eje izquierdo
+  const rangos = {};
   series.forEach(x => {
-    const vals = x.filas.flatMap(r => [r.promedio, r.maximo, r.minimo]).filter(v => v != null && !isNaN(v));
-    const e2 = escalas[x.s.uni] = escalas[x.s.uni] || { lo: Infinity, hi: -Infinity };
-    vals.forEach(v => { if (v < e2.lo) e2.lo = v; if (v > e2.hi) e2.hi = v; });
+    const r = rangos[x.s.uni] = rangos[x.s.uni] || { lo: Infinity, hi: -Infinity };
+    x.pts.forEach(q => { if (q.v != null && q.t >= ini) { if (q.v < r.lo) r.lo = q.v; if (q.v > r.hi) r.hi = q.v; } });
   });
-  Object.values(escalas).forEach(e2 => {
-    if (!isFinite(e2.lo)) { e2.lo = 0; e2.hi = 1; }
-    if (e2.hi - e2.lo < 1e-9) { e2.lo -= 1; e2.hi += 1; }
-    const pad = (e2.hi - e2.lo) * 0.08; e2.lo -= pad; e2.hi += pad;
-  });
+  const escalas = {};
+  Object.entries(rangos).forEach(([u, r]) => { escalas[u] = iaEscalaPI(r.lo, r.hi); });
   const esc0 = escalas[series[0].s.uni];
-  let lo = esc0.lo, hi = esc0.hi;
-  const x = t => L + (t - ini) / (fin - ini) * (W - L - R);
-  const yDe = e2 => v => T + (1 - (v - e2.lo) / (e2.hi - e2.lo)) * (H - T - B);
+  const x = t => L + (t - ini) / (fin - ini) * pw;
+  const yDe = e2 => v => T + (1 - (v - e2.lo) / (e2.hi - e2.lo)) * ph;
   const y = yDe(esc0);
-  ctx.strokeStyle = '#5f5f5f'; ctx.lineWidth = 1; ctx.font = `${10 * k}px Arial`; ctx.fillStyle = '#111';
-  for (let i = 0; i <= 5; i++) {
-    const v = lo + (hi - lo) * i / 5, yy = y(v);
+  ctx.strokeStyle = '#000'; ctx.lineWidth = Math.max(1, 0.8 * k); ctx.font = `${10 * k}px Arial`; ctx.fillStyle = '#000';
+  const nY = Math.round((esc0.hi - esc0.lo) / esc0.paso);
+  for (let i = 0; i <= nY; i++) {
+    const v = esc0.lo + esc0.paso * i, yy = Math.round(y(v)) + 0.5;
     ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - R, yy); ctx.stroke();
-    ctx.textAlign = 'right'; ctx.fillText(fmtValor(v), L - 4 * k, yy + 3 * k);
+    ctx.textAlign = 'right'; ctx.fillText(esc0.fmt(v), L - 4 * k, yy + 3 * k);
   }
   const pasos = Math.min(8, e.diasUsados);
   for (let i = 0; i <= pasos; i++) {
-    const t = ini + (fin - ini) * i / pasos, xx = x(t), d = new Date(t);
+    const t = ini + (fin - ini) * i / pasos, xx = Math.round(x(t)) + 0.5, d = new Date(t);
     ctx.beginPath(); ctx.moveTo(xx, T); ctx.lineTo(xx, H - B); ctx.stroke();
     ctx.textAlign = i === 0 ? 'left' : i === pasos ? 'right' : 'center';
-    ctx.fillText(`${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:00`, xx, H - B + 12 * k);
+    ctx.fillText(`${pad2(d.getDate())}-${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:00`, xx, H - B + 12 * k);
   }
-  const linea = (filas, campo, color, ancho, fy) => {
-    ctx.strokeStyle = color; ctx.lineWidth = ancho * k; ctx.beginPath();
-    let prev = null;
-    filas.forEach(r => {
-      const v = r[campo]; const t = r.t.getTime();
-      if (v == null || isNaN(v) || t < ini) { prev = null; return; }
-      const xx = x(t), yy = fy(v);
-      if (prev && t - prev > 2.5 * 3600e3) ctx.moveTo(xx, yy); else if (prev) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy);
-      prev = t;
+  const linea = (pts, color, ancho, fy) => {
+    ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+    ctx.strokeStyle = color; ctx.lineWidth = ancho * k; ctx.lineJoin = 'round'; ctx.beginPath();
+    let abierta = false;
+    pts.forEach(q => {
+      if (q.v == null || isNaN(q.v) || q.t < ini) { abierta = false; return; }
+      const xx = x(q.t), yy = fy(q.v);
+      if (abierta) ctx.lineTo(xx, yy); else { ctx.moveTo(xx, yy); abierta = true; }
     });
-    ctx.stroke();
+    ctx.stroke(); ctx.restore();
   };
   if (corr.length) {
-    const cv2 = corr.map(r => r.promedio).filter(v => v != null);
-    const chi = Math.max(100, ...cv2), clo = 0;
-    const y2 = v => T + (1 - (v - clo) / (chi - clo)) * (H - T - B);
-    linea(corr, 'promedio', '#2fbf3f', 1.2, y2);
-    ctx.fillStyle = '#1b7a26'; ctx.textAlign = 'left';
-    for (let i = 0; i <= 4; i++) ctx.fillText(Math.round(clo + (chi - clo) * i / 4) + '', W - R + 4 * k, y2(clo + (chi - clo) * i / 4) + 3 * k);
+    const cmax = Math.max(100, ...corr.filter(q => q.v != null).map(q => q.v));
+    const chi = Math.ceil(cmax / 25) * 25, clo = 0;
+    const y2 = v => T + (1 - (v - clo) / (chi - clo)) * ph;
+    linea(corr, '#00c000', 0.8, y2);
+    ctx.fillStyle = '#006400'; ctx.textAlign = 'left';
+    for (let v = clo; v <= chi; v += 25) ctx.fillText(String(v), W - R + 4 * k, y2(v) + 3 * k);
   }
-  series.forEach(({ s, filas, color }) => { const fy = yDe(escalas[s.uni]); linea(filas, 'maximo', color + '88', 0.8, fy); linea(filas, 'promedio', color, 1.6, fy); });
+  series.forEach(({ s, pts, color }) => linea(pts, color, 1, yDe(escalas[s.uni])));
+  ctx.strokeStyle = '#000'; ctx.lineWidth = Math.max(1, 0.8 * k); ctx.strokeRect(L, T, pw, ph);
   const xi = x(e.inicio.getTime());
   if (xi >= L && xi <= W - R) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 1.5 * k; ctx.setLineDash([5 * k, 4 * k]); ctx.beginPath(); ctx.moveTo(xi, T); ctx.lineTo(xi, H - B); ctx.stroke(); ctx.setLineDash([]); }
   ctx.textAlign = 'left'; ctx.font = `${10 * k}px Arial`;
   let ly = H - B + 26 * k;
+  const conCrudo = Object.keys(e.crudos || {}).length > 0;
+  const origen = conCrudo ? 'datos crudos de PI en las últimas 12 h; antes, mínimo y máximo de cada hora' : 'mínimo y máximo de cada hora en su instante';
   series.forEach(({ s, color }) => {
     ctx.fillStyle = color; ctx.fillRect(L, ly - 7 * k, 14 * k, 3 * k);
-    const e2 = escalas[s.uni], propia = e2 !== esc0 ? `; escala ${fmtValor(e2.lo)} a ${fmtValor(e2.hi)}${s.uni ? ' ' + s.uni : ''}` : '';
-    ctx.fillStyle = '#111'; ctx.fillText(`${s.tagC} · ${s.info.desc || ''} (promedio horario; máximo en tono claro${propia})`, L + 20 * k, ly); ly += 13 * k;
+    const e2 = escalas[s.uni], propia = e2 !== esc0 ? `; escala ${e2.fmt(e2.lo)} a ${e2.fmt(e2.hi)}${s.uni ? ' ' + s.uni : ''}` : '';
+    ctx.fillStyle = '#000'; ctx.fillText(`${s.tagC} · ${s.info.desc || ''} (${origen}${propia})`, L + 20 * k, ly); ly += 13 * k;
   });
-  if (corr.length) { ctx.fillStyle = '#2fbf3f'; ctx.fillRect(L, ly - 7 * k, 14 * k, 3 * k); ctx.fillStyle = '#111'; ctx.fillText(`${e.corr} · corriente del equipo [%] (eje derecho)`, L + 20 * k, ly); }
+  if (corr.length) { ctx.fillStyle = '#00c000'; ctx.fillRect(L, ly - 7 * k, 14 * k, 3 * k); ctx.fillStyle = '#000'; ctx.fillText(`${e.corr} · corriente del equipo [%] (eje derecho)`, L + 20 * k, ly); }
 }
 
 // ----- PPTX: plantilla + JSZip -----
