@@ -17,6 +17,7 @@ Los tiempos de los puntos son segundos "hora local como UTC" (igual que crudos_u
 from datetime import datetime, timezone, timedelta
 import re
 from bisect import bisect_right
+from functools import lru_cache
 from statistics import median
 from typing import Dict, List, Optional
 
@@ -164,6 +165,7 @@ def _equipo_chancador_suelto(tag: str):
     return None
 
 
+@lru_cache(maxsize=16384)   # depende solo del nombre del tag; se llama miles de veces por subida
 def _equipo(tag: str) -> str:
     """Equipo al que pertenece el tag: PRIMARIO para el chancador, o el harnero normalizado."""
     ph = _partes_harnero(tag)
@@ -189,6 +191,7 @@ def _equipo(tag: str) -> str:
     return pref
 
 
+@lru_cache(maxsize=16384)   # depende solo del nombre del tag; se llama miles de veces por subida
 def _es_corriente(tag: str) -> bool:
     if tag.upper() == TAG_CORRIENTE:
         return True
@@ -822,6 +825,7 @@ _RE_CAJA_SEC = re.compile(r"^VIT\d+[A-F]$")   # secundarios (140): cajas A-F, mo
 _RE_CAJA_TER = re.compile(r"^VIT\d+[A-D]$")   # terciarios (145): cajas A-D, motor E
 
 
+@lru_cache(maxsize=16384)   # depende solo del nombre del tag; se llama miles de veces por subida
 def es_vib_caja_harnero(tag: str) -> bool:
     ph = _partes_harnero(tag)
     if not ph or "SN" not in ph[0]:
