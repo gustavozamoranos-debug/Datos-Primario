@@ -578,7 +578,7 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
             continue   # detenido la mayor parte del tramo: es normal que no cambie
         extra = f" ({op_seg/60:.0f} min con el equipo operando)" if frac is not None and frac < 0.95 else ""
         if sin_senal:
-            add("fija", "crit", f"corriente en {v:.2f} por {(b - a)/60:.0f} min con los demás boguies operando{extra}: "
+            add("fija", "crit", f"corriente en {v:.2f} por {(b - a)/60:.0f} min con el tripper operando (otros boguies o carga en C150APIL:WIT){extra}: "
                 "sin señal o boguie detenido", a, b, f"> {umbral:g} con el tripper operando")
             continue
         add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b,
@@ -666,6 +666,9 @@ REGLAS_PROPIAS = ("fija", "saturacion", "bad", "rango", "oscilacion")
 # demás (semana 06-12-2026: ±3 % habitual, máx. ±10 %). Uno que se aparta más que esto, en la mediana de la
 # última hora con el tripper operando, tiene un comportamiento fuera de lo habitual.
 BOGUIE_TOL_PCT = 10.0
+# Pesómetro que confirma que el tripper 160-TB-002 opera: sobre esto (t/h) hay carga pasando
+TAG_PESOMETRO_TRIPPER = "C150APIL:WIT"
+WIT_TRIPPER_ON = 300.0
 
 
 def _ultimo_valido_fn(puntos: List[list]):
@@ -871,14 +874,19 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
     for t, f in por_tag.items():
         if _es_boguie(t):
             boguies.setdefault(_equipo(t), {})[t] = f.get("puntos") or []
+    # Pesómetro del apilador (C150APIL:WIT): con carga pasando, el tripper está operando aunque sus
+    # boguies no muestren corriente (Gustavo, 12-12-2026). Se suma como una «corriente» más: 100 con
+    # carga, 0 sin carga.
+    wit = (por_tag.get(TAG_PESOMETRO_TRIPPER) or {}).get("puntos") or []
+    wit_on = [[t, None if v is None else (100.0 if v > WIT_TRIPPER_ON else 0.0)] for t, v in wit]
     for eq, bs in boguies.items():
-        corrientes[eq] = _max_paso(list(bs.values()))
+        corrientes[eq] = _max_paso(list(bs.values()) + [wit_on])
     hermanos = {}
 
     def _corr_hermanos(t):
         if t not in hermanos:
             eq = _equipo(t)
-            hermanos[t] = _max_paso([p for tg, p in boguies[eq].items() if tg != t])
+            hermanos[t] = _max_paso([p for tg, p in boguies[eq].items() if tg != t] + [wit_on])
         return hermanos[t]
 
     # Equipos con línea: su corriente se completa con el estado de la correa que los alimenta
@@ -892,7 +900,7 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
 
     def corr_de(t):
         eq = _equipo(t)
-        if _es_boguie(t) and len(boguies.get(eq, {})) > 1:
+        if _es_boguie(t) and (len(boguies.get(eq, {})) > 1 or wit_on):
             return _corr_hermanos(t.upper())   # cada boguie se juzga con los demás andando
         if eq in cajas:
             if eq not in con_vib:
