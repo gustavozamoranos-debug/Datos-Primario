@@ -2202,7 +2202,7 @@ const PLANTA_GRUPOS = {
 // separadores como '_' (en la búsqueda '_' calza con cualquier carácter: "S140_CV008" -> "S140:CV008_II")
 // Sensores que también se muestran en otros equipos: las correas 160 comparten el pesómetro del
 // apilador C150APIL:WIT (Gustavo, 02-12-2026)
-const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021'], 'S130CV003:WIT026': ['S140CR003'], 'S140CV004:WIT126': ['S140CR004'] };
+const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021', '160TB02'], 'S130CV003:WIT026': ['S140CR003'], 'S140CV004:WIT126': ['S140CR004'] };
 function esDeEquipo(r, eq, conCompartidos = true) {
   return r[3] === eq || (conCompartidos && (PLANTA_COMPARTIDOS[r[0]] || []).includes(eq));
 }
