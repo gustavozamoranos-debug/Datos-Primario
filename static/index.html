@@ -1239,6 +1239,32 @@ function corrienteHarnero(tag) {
   const c = HARNEROS[eq].find(([sen]) => sen === 'II' || sen === 'AI');
   return c ? `${eq}:${c[0]}` : null;
 }
+// Harnero detenido según la vibración de sus cajas (igual que el servidor): si casi todas vibran en ~0
+// está detenido aunque la corriente, que PI guarda solo al cambiar, todavía no lo muestre.
+const VIB_DETENIDO = 0.5, VIB_DETENIDO_FRAC = 0.75, VIB_DETENIDO_MIN = 3;
+function cajasHarnero(tag) {
+  const eq = (tag || '').split(':')[0];
+  return HARNEROS[eq] ? HARNEROS[eq].filter(([sen, d]) => /^VIT/.test(sen) && /caja/i.test(d)).map(([sen]) => `${eq}:${sen}`) : [];
+}
+function vibIndicaDetenido(vals) {
+  vals = vals.filter(v => v != null && !isNaN(v));
+  if (vals.length < VIB_DETENIDO_MIN) return null;
+  return vals.filter(v => v < VIB_DETENIDO).length / vals.length >= VIB_DETENIDO_FRAC;
+}
+// Horas con el harnero detenido o con una detención/partida según la vibración de las cajas:
+// {clave fecha_hora: 'todo' | 'parcial'}. rowsDe(tag) -> filas horarias de ese tag.
+function paradasHarnero(tag, rowsDe) {
+  const cajas = cajasHarnero(tag);
+  if (cajas.length < VIB_DETENIDO_MIN) return null;
+  const porHora = {};
+  cajas.forEach(c => (rowsDe(c) || []).forEach(r => { (porHora[r.fecha + '_' + r.hora] = porHora[r.fecha + '_' + r.hora] || []).push(r); }));
+  const out = {};
+  Object.entries(porHora).forEach(([k, rs]) => {
+    if (vibIndicaDetenido(rs.map(r => r.maximo))) out[k] = 'todo';
+    else if (vibIndicaDetenido(rs.map(r => r.minimo))) out[k] = 'parcial';
+  });
+  return out;
+}
 
 // ============================================================
 // Ripios (área 220): rotopala, correas y equipos móviles. Lista sacada de los gráficos de PI
@@ -2597,7 +2623,7 @@ function getSensorInfo(tag) {
 // toda la hora, filasCorr = filas de esa corriente): detenido el equipo puede estar intervenido,
 // y las cajas de los harneros se calientan justo después de parar (lubricación por chapoteo).
 // Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
-function evaluarAlarmaFilas(tag, rows, filasCorr) {
+function evaluarAlarmaFilas(tag, rows, filasCorr, paradas) {
   let evalRows = rows, parcial = new Set();
   const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
   const sinPartida = /[:_](II|AI)$/i.test(tag || '');
@@ -2619,6 +2645,16 @@ function evaluarAlarmaFilas(tag, rows, filasCorr) {
     // venir del equipo detenido (vibración ~0, temperatura fría): solo se usa su máximo.
     parcial = new Set(filasCorr.filter(r => (r.arranques || 0) > 0 || (r.detenciones_con_carga || 0) > 0 || (r.detenciones_vacio || 0) > 0)
       .map(r => r.fecha + '_' + r.hora));
+  }
+  // Harneros: horas detenidas o con detención/partida según la vibración de las cajas (la corriente
+  // puede venir atrasada). Detenido toda la hora no alarma; en la hora de la detención o partida solo
+  // cuenta el máximo con el equipo andando, y en temperaturas solo si el servidor lo separó del total
+  // (las cajas se calientan por chapoteo justo después de parar).
+  if (paradas && !esDigital) {
+    evalRows = evalRows.filter(r => paradas[r.fecha + '_' + r.hora] !== 'todo');
+    evalRows.forEach(r => { if (paradas[r.fecha + '_' + r.hora] === 'parcial') parcial.add(r.fecha + '_' + r.hora); });
+    if (/:TIT/i.test(tag || '')) evalRows = evalRows.filter(r => paradas[r.fecha + '_' + r.hora] !== 'parcial'
+      || (r.maximo_sin_partida != null && r.maximo != null && r.maximo_sin_partida < r.maximo));
   }
   // Corrientes de motor (harneros, chancadores, correas, tambores…): los peaks de partida son
   // normales, se evalúa el máximo sin partida (las horas procesadas antes de separarlo usan el máximo)
@@ -2681,7 +2717,8 @@ function computeSensorStats() {
     const corrTag = corrienteEquipo(s.tag);
     const filasCorr = corrTag && corrTag.toUpperCase() !== s.tag.toUpperCase()
       ? currentData.filter(r => (r.tag || '').toUpperCase() === corrTag.toUpperCase()) : null;
-    const { st, alarma } = evaluarAlarmaFilas(s.tag, rows, filasCorr);
+    const paradas = paradasHarnero(s.tag, t => currentData.filter(r => (r.tag || '').toUpperCase() === t.toUpperCase() && horasRecientes.includes(r.hora)));
+    const { st, alarma } = evaluarAlarmaFilas(s.tag, rows, filasCorr, paradas);
 
     return ajustarPorFeedback({ ...s, avg, st, alarma, hasData: true });
   }).map(s => s.hasData ? s : ajustarPorFeedback(s));
@@ -3939,7 +3976,7 @@ async function cargarAlarmasGlobal() {
       if (!rows || !rows.length) return;
       const corrTag = corrienteEquipo(tag);
       const filasCorr = corrTag && corrTag.toUpperCase() !== tag.toUpperCase() ? (porTag[corrTag.toUpperCase()] || []) : null;
-      const { st, alarma } = evaluarAlarmaFilas(tag, rows, filasCorr);
+      const { st, alarma } = evaluarAlarmaFilas(tag, rows, filasCorr, paradasHarnero(tag, t => porTag[t.toUpperCase()]));
       if (st === 'ok') return;
       const info = infoSensorGlobal(tag);
       const eqId = equipoIdDeTag(tag);
@@ -4302,9 +4339,10 @@ async function infDatos(zona, turno) {
     if (!enZona(eqId) || avisoDe(tag)) return;
     const corrTag = corrienteEquipo(tag);
     const filasCorr = corrTag && corrTag.toUpperCase() !== tag.toUpperCase() ? (porTag[corrTag.toUpperCase()] || []) : null;
+    const paradas = paradasHarnero(tag, t => porTag[t.toUpperCase()]);
     const porHora = {};
     rows.forEach(r => {
-      const ev = evaluarAlarmaFilas(tag, [r], filasCorr);
+      const ev = evaluarAlarmaFilas(tag, [r], filasCorr, paradas);
       if (ev.st !== 'ok') porHora[r.fecha + '_' + r.hora] = { st: ev.st, ...ev.alarma };
     });
     if (!Object.keys(porHora).length) return;
@@ -5698,7 +5736,7 @@ function renderPanelSenal() {
     const celdaProb = p => `<td style="text-align:left;white-space:normal;"><div class="calidad-prob ${p.activo ? '' : 'hist'}">${p.activo ? '•' : '◦'} ${textoProblema(p)}</div></td>
       <td class="fb-celda">${botonesFeedback(a, p)}</td>`;
     const tr = `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">`;
-    return `<td${rs} style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : 'Resuelto'}</td>
+    return `<td${rs} style="${color}font-weight:700;text-align:left;">${a.st === 'crit' ? 'Crítico' : a.st === 'warn' ? 'Advertencia' : equipoDetenidoAhora(a.tag) ? '<span title="El equipo está detenido: el problema no se puede dar por resuelto hasta que vuelva a operar">Equipo detenido</span>' : 'Resuelto'}</td>
       <td${rs} style="text-align:left;font-weight:600;">${a.short}</td>
       <td${rs} style="text-align:left;">${desc || a.short}</td>
       <td style="text-align:left;white-space:normal;"><div class="calidad-prob ${probs[0].activo ? '' : 'hist'}">${probs[0].activo ? '•' : '◦'} ${textoProblema(probs[0])}</div></td>
@@ -6002,7 +6040,18 @@ async function guardarAviso(tag, numero, detalle, nivel, fechaSap) {
 }
 // ¿La señal volvió a la normalidad? Sin problemas activos en el detector de señal y, si el aviso vino del
 // panel de alarmas, con su valor actual dentro de los límites.
+// Equipo detenido ahora: su corriente en ~0 o, en harneros, las cajas sin vibrar
+function equipoDetenidoAhora(tag) {
+  const ultimoDe = t => { const q = calidadDe(canonTag(t)) || calidadDe(t); if (q && q.ultimo && q.ultimo.v != null) return q.ultimo.v;
+    const u = ultimoAlarmas[canonTag(t).toUpperCase()]; return u ? u.v : null; };
+  const corr = corrienteEquipo(canonTag(tag));
+  const vc = corr ? ultimoDe(corr) : null;
+  if (vc != null && vc <= UMBRAL_MOTOR_ON) return true;
+  return vibIndicaDetenido(cajasHarnero(canonTag(tag)).map(ultimoDe)) === true;
+}
 function estadoSenalAviso(av) {
+  // Con el equipo detenido sus señales no se evalúan: que no haya problemas no significa que se normalizó
+  if (equipoDetenidoAhora(av.tag)) return { normal: false, detenido: true, motivos: ['Equipo detenido: la señal no se puede confirmar hasta que vuelva a operar'] };
   const q = calidadDe(canonTag(av.tag)) || calidadDe(av.tag);
   const activos = q ? (q.problemas || []).filter(p => p.activo && p.regla !== 'manual') : [];
   const va = valorActualAviso(av.tag);

@@ -724,6 +724,59 @@ def _corriente_efectiva(propia: List[list], linea_parada, tiempos: List[float]) 
     return out
 
 
+# Harneros detenidos según la vibración de sus cajas. PI guarda la corriente solo al cambiar y su archivo
+# puede llegar después que los de vibración y temperatura: con la corriente atrasada, el harnero recién
+# detenido parece andando y sus señales (vibración en ~0, cajas calentándose por chapoteo) daban problemas
+# de señal y alarmas en cada detención. Si casi todas las cajas vibran en ~0, el harnero está detenido
+# aunque la corriente todavía no lo muestre. El motor (última letra) no cuenta: vibra poco aun andando.
+VIB_DETENIDO = 0.5            # gE3: bajo esto la caja no vibra
+VIB_DETENIDO_FRAC = 0.75      # fracción de cajas bajo VIB_DETENIDO para dar el harnero por detenido
+VIB_DETENIDO_MIN = 3          # cajas con dato necesarias para decidir
+_RE_CAJA_SEC = re.compile(r"^VIT\d+[A-F]$")   # secundarios (140): cajas A-F, motor G
+_RE_CAJA_TER = re.compile(r"^VIT\d+[A-D]$")   # terciarios (145): cajas A-D, motor E
+
+
+def es_vib_caja_harnero(tag: str) -> bool:
+    ph = _partes_harnero(tag)
+    if not ph or "SN" not in ph[0]:
+        return False
+    return bool((_RE_CAJA_SEC if ph[0].startswith("S140") else _RE_CAJA_TER).match(ph[1]))
+
+
+def _harnero_detenido_vib_fn(series: List[List[list]]):
+    """f(t) -> True (detenido), False (andando) o None (sin datos suficientes), según el último valor
+    válido de cada caja hasta t."""
+    ults = [_ultimo_valido(pts) for pts in series if pts]
+
+    def f(t):
+        vals = [v for tv, v in (u(t) for u in ults) if tv is not None]
+        if len(vals) < VIB_DETENIDO_MIN:
+            return None
+        return sum(1 for v in vals if v < VIB_DETENIDO) / len(vals) >= VIB_DETENIDO_FRAC
+    return f
+
+
+def con_parada_por_vibracion(corriente: Optional[List[list]], series_cajas: List[List[list]]) -> Optional[List[list]]:
+    """Corriente del harnero con 0 en los instantes en que sus cajas indican que está detenido."""
+    series_cajas = [s for s in series_cajas if s]
+    if len(series_cajas) < VIB_DETENIDO_MIN:
+        return corriente
+    det = _harnero_detenido_vib_fn(series_cajas)
+    corriente = corriente or []
+    raw_t = [p[0] for p in corriente]
+    tiempos = set(raw_t)
+    for s in series_cajas:
+        tiempos.update(p[0] for p in s)
+    out = []
+    for t in sorted(tiempos):
+        if det(t):
+            out.append([t, 0])
+            continue
+        i = bisect_right(raw_t, t) - 1
+        out.append([t, corriente[i][1] if i >= 0 else None])
+    return out
+
+
 def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dict]] = None,
                  ahora_utc: Optional[datetime] = None) -> dict:
     ahora_utc = ahora_utc or datetime.now(timezone.utc)
@@ -738,7 +791,21 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
     # Equipos con línea: su corriente se completa con el estado de la correa que los alimenta
     efectivas = {}
 
+    cajas = {}
+    for tg, f in por_tag.items():
+        if es_vib_caja_harnero(tg):
+            cajas.setdefault(_equipo(tg), []).append(f.get("puntos") or [])
+    con_vib = {}
+
     def corr_de(t):
+        eq = _equipo(t)
+        if eq in cajas:
+            if eq not in con_vib:
+                con_vib[eq] = con_parada_por_vibracion(_corr_linea(t), cajas[eq])
+            return con_vib[eq]
+        return _corr_linea(t)
+
+    def _corr_linea(t):
         eq = _equipo(t)
         linea = LINEA_DE.get(eq)
         if not linea:
@@ -854,6 +921,15 @@ def motor_de(tag: str, tags_disponibles, obtener) -> Optional[List[list]]:
     """Corriente efectiva del motor del equipo del sensor: [[seg, valor], ...] con Bad Input = 0 y,
     si el equipo no tiene corriente propia, el estado de la línea que lo alimenta (detenida = 0).
     obtener(tag) -> puntos crudos de ese tag (o []). None si no hay cómo saber si opera."""
+    eq = _equipo(tag)
+    cajas = [t for t in tags_disponibles if es_vib_caja_harnero(t) and _equipo(t) == eq]
+    base = _motor_linea(tag, tags_disponibles, obtener)
+    if len(cajas) >= VIB_DETENIDO_MIN:
+        return con_parada_por_vibracion(base, [obtener(t) or [] for t in cajas]) or None
+    return base
+
+
+def _motor_linea(tag: str, tags_disponibles, obtener) -> Optional[List[list]]:
     eq = _equipo(tag)
     corr = corriente_del_equipo(tag, tags_disponibles)
     propia = (obtener(corr) or []) if corr else []
