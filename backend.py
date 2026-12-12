@@ -146,7 +146,9 @@ def _procesar_subida(file, files):
                     fila["_desde_nuevo"] = int((primero - _EPOCH).total_seconds())
                 crudos.append(fila)
             if primero is not None:
-                pendientes.append((data, primero))   # solo el tramo del archivo: la cola no guarda las 12 h
+                # la cola guarda solo el nombre y la hora del primer punto nuevo: los puntos ya quedaron en
+                # memoria (guardar_crudos) y se leen de ahí al procesar
+                pendientes.append(({"tag": data.get("tag"), "file": data.get("file") or nombre}, primero))
         except Exception as e:
             errores.append({"archivo": nombre, "error": f"{type(e).__name__}: {e}"})
             print(f"ERROR procesando {nombre}: {type(e).__name__}: {e}")
@@ -175,10 +177,11 @@ def _procesar_subida(file, files):
 
 
 # ===== Resúmenes horarios en segundo plano =====
-# TAG -> (tramo del último archivo subido, hora del primer punto nuevo). Solo se guarda el tramo (no las
-# 12 h, la memoria de Render es justa): al procesar se une con los crudos en memoria, que ya traen todo
-# lo subido. Si llega otra subida de la misma señal antes de procesarla, queda el tramo más nuevo y el
-# primer punto nuevo más antiguo de los dos, para recalcular todas las horas tocadas.
+# TAG -> ({tag, file}, hora del primer punto nuevo). No se guardan puntos: al procesar se leen las 12 h de
+# los crudos en memoria, que ya traen todo lo subido. (Guardar el tramo de cada archivo hizo caer el
+# servidor por memoria el 12-12: al reiniciar la macro llegan las 12 h completas de las ~1.000 señales.)
+# Si llega otra subida de la misma señal antes de procesarla, queda la hora más antigua de las dos, para
+# recalcular todas las horas tocadas.
 _cola_res = {}
 _cola_lock = threading.Lock()
 _cola_evento = threading.Event()
@@ -210,7 +213,8 @@ def _procesar_cola_resumenes():
     resultados = []
     for tag, (data, primero) in lote.items():
         try:
-            unido, _ = unir_con_previos(data, _crudos_previos([tag]).get(tag))
+            unido = {**data, "points": [{"time": _EPOCH + timedelta(seconds=t), "value": v, "is_bad": v is None}
+                                        for t, v in (_crudos_previos([tag]).get(tag) or [])]}
             resultados.append(procesar_desde(unido, primero, **_motor_para(unido)))
             del unido
         except Exception as e:
