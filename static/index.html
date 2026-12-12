@@ -161,6 +161,9 @@ button.con-problemas { background: #4f46e5 !important; }
 .pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
 .pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
 .panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
+.pa-eq-head .pa-nueva-tag { background: #4f46e5; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
+.pa-eq.pa-eq-nueva { border: 2px solid var(--pa-nueva, #4f46e5); border-radius: 8px; padding: 6px 8px; margin: 4px 0; background: #eef2ff; }
+.panel-alarmas tbody tr.pa-fila-nueva { outline: 2px solid var(--pa-nueva, #4f46e5); outline-offset: -2px; }
 .pa-hist { background: #e2e8f0; color: #475569; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
 .pa-bar button.pa-volver { background: #1e293b; color: white; border-color: #1e293b; }
 .pa-bar button.pa-informe { background: #1e3a5f; color: white; border-color: #1e3a5f; font-weight: 600; }
@@ -4036,6 +4039,7 @@ async function cargarAlarmasGlobal() {
     alarmasGlobal = out.filter(a => !alarmaConAviso(a) && (a.desdeSenal || !alarmaDescartada(a)));
     alarmasGlobalEn = new Date();
     alarmasGlobalError = '';
+    registrarAlarmasNuevas(alarmasGlobal);
     checkAndNotify(out.filter(a => !a.desdeSenal && !alarmaConAviso(a)));
   } catch (e) {
     alarmasGlobalError = e.message;
@@ -4051,6 +4055,49 @@ async function cargarAlarmasGlobal() {
 }
 
 let paAbiertos = JSON.parse(localStorage.getItem('paAbiertos') || '{}');   // equipo -> desplegado (por panel)
+// Alarmas nuevas: aparecen con su equipo desplegado y un recuadro que dura PA_NUEVA_MIN minutos desde que
+// se ven por primera vez en el panel (pestaña visible); los últimos minutos el recuadro se va aclarando.
+// Todo se calcula en el navegador con las alarmas ya cargadas: no hace consultas nuevas a Supabase.
+const PA_NUEVA_MIN = 10;
+let paVistas = JSON.parse(localStorage.getItem('paVistas') || 'null');   // clave -> ms en que se vio (0 = ya conocida, null = aún no vista)
+let paVistasVentana = Number(localStorage.getItem('paVistasVentana')) || 0;
+function claveAlarmaPanel(a) {
+  return a.intel ? `${a.tag}@${a.intel.tipo}@${a.intel.t}` : `${a.tag}-${a.st}`;
+}
+// Se llama con cada carga de alarmas: marca las que no estaban y despliega su equipo
+function registrarAlarmasNuevas(lista) {
+  const claves = lista.map(claveAlarmaPanel);
+  // Primera vez en este navegador o cambio de ventana: lo que hay se toma como conocido, sin recuadro
+  const base = !paVistas || paVistasVentana !== ventanaHoras;
+  const prev = paVistas || {};
+  const sig = {};
+  lista.forEach((a, i) => {
+    const k = claves[i];
+    if (k in prev) { sig[k] = prev[k]; return; }
+    sig[k] = base ? 0 : null;
+    if (!base) paAbiertos['alarmas:' + a.eqId] = true;
+  });
+  paVistas = sig; paVistasVentana = ventanaHoras;
+  localStorage.setItem('paVistas', JSON.stringify(paVistas));
+  localStorage.setItem('paVistasVentana', String(ventanaHoras));
+  localStorage.setItem('paAbiertos', JSON.stringify(paAbiertos));
+}
+// Intensidad del recuadro (0 = sin recuadro). Al mostrarse por primera vez con la pestaña visible parte el conteo.
+function intensidadNueva(a) {
+  if (!paVistas) return 0;
+  const k = claveAlarmaPanel(a);
+  if (!(k in paVistas) || paVistas[k] === 0) return 0;
+  if (paVistas[k] == null) {
+    if (document.hidden || viewMode !== 'alarmas') return 1;
+    paVistas[k] = Date.now();
+    localStorage.setItem('paVistas', JSON.stringify(paVistas));
+  }
+  const min = (Date.now() - paVistas[k]) / 60000;
+  if (min >= PA_NUEVA_MIN) return 0;
+  const desde = PA_NUEVA_MIN - 3;   // los últimos 3 minutos se aclara
+  return min <= desde ? 1 : Math.max(0.25, 1 - 0.75 * (min - desde) / 3);
+}
+function colorNueva(f) { return `rgba(79,70,229,${f.toFixed(2)})`; }
 function paLista(panel) { return panel === 'senal' ? senalGlobal() : alarmasGlobal; }
 function paRender(panel) { if (panel === 'senal') renderPanelSenal(); else renderPanelAlarmas(); }
 function paToggleEq(panel, eqId) {
@@ -4129,18 +4176,23 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
       const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
       const nCrit = items.filter(a => a.st === 'crit').length, nHist = items.filter(a => a.st === 'hist').length;
       const nWarn = items.length - nCrit - nHist;
-      const abierto = !!paAbiertos[panel + ':' + eqId];
+      const intens = panel === 'alarmas' ? items.map(intensidadNueva) : items.map(() => 0);
+      const nNuevas = intens.filter(f => f > 0).length;
+      const abierto = !!paAbiertos[panel + ':' + eqId];   // al llegar una alarma nueva su equipo queda desplegado (registrarAlarmasNuevas)
       const idJs = String(eqId).replace(/'/g, "\\'");
-      html += `<div class="pa-eq"><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
+      const fEq = Math.max(0, ...intens);
+      html += `<div class="pa-eq${nNuevas ? ' pa-eq-nueva' : ''}"${nNuevas ? ` style="--pa-nueva:${colorNueva(fEq)};"` : ''}><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
           <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
           ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}${nHist ? `<span class="pa-hist">${nHist} resuelto${nHist === 1 ? '' : 's'}</span>` : ''}
+          ${nNuevas ? `<span class="pa-nueva-tag" title="Alarma${nNuevas === 1 ? '' : 's'} aparecida${nNuevas === 1 ? '' : 's'} recién; el recuadro se quita a los ${PA_NUEVA_MIN} minutos de verla${nNuevas === 1 ? '' : 's'}">${nNuevas} nueva${nNuevas === 1 ? '' : 's'}</span>` : ''}
           <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
           ${eqId ? `<button type="button" onclick="event.stopPropagation(); verEquipoEnGrafico('${panel}', '${idJs}')" title="Graficar todos los sensores afectados de este equipo">Ver en gráfico</button>` : ''}
         </div>`;
       if (abierto) {
         html += `<table class="hours-table panel-alarmas ${panel}"><thead><tr>${cabecera}</tr></thead><tbody>`;
-        items.forEach(a => {
-          html += `<tr style="cursor:pointer;" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">${fila(a)}</tr>`;
+        items.forEach((a, i) => {
+          const f = intens[i];
+          html += `<tr${f ? ' class="pa-fila-nueva"' : ''} style="cursor:pointer;${f ? `--pa-nueva:${colorNueva(f)};` : ''}" onclick="irASensor('${a.tag.replace(/'/g, "\\'")}')" title="Ir a la tabla y al gráfico de ${a.tag}">${fila(a)}</tr>`;
         });
         html += `</tbody></table>`;
       }
