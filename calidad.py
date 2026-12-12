@@ -199,6 +199,31 @@ def _es_corriente(tag: str) -> bool:
     return _equipo(tag) != "PRIMARIO" and _sensor(tag) in ("II", "AI")
 
 
+def _es_boguie(tag: str) -> bool:
+    """Corriente de un boguie de tripper (S160TB02:Boguie1..16): motores en paralelo del mismo carro."""
+    ec = _equipo_correa(tag)
+    return bool(ec and "TB" in ec and _sensor(tag).startswith("BOGUIE"))
+
+
+def _max_paso(series: List[List[list]]) -> List[list]:
+    """Máximo instante a instante de varias corrientes (cada una vale su último punto hasta el siguiente;
+    Bad Input = 0). Sirve para saber si el tripper anda aunque alguno de sus boguies no tenga señal."""
+    series = [s for s in series if s]
+    if not series:
+        return []
+    tiempos = sorted({t for s in series for t, _ in s})
+    idx, act, out = [0] * len(series), [None] * len(series), []
+    for t in tiempos:
+        for k, s in enumerate(series):
+            while idx[k] < len(s) and s[idx[k]][0] <= t:
+                v = s[idx[k]][1]
+                act[k] = 0 if v is None else v
+                idx[k] += 1
+        vals = [v for v in act if v is not None]
+        out.append([t, max(vals) if vals else 0])
+    return out
+
+
 # Corriente de la unidad hidráulica (UPH) de chancadores secundarios y terciarios
 # (140_CH2_L1:CR00201_AI ... 145_CH3_L3:CR01101_AI): normalmente en 0; solo se activa al ajustar el setting.
 _RE_UPH = re.compile(r"^14[05]_CH\d_L\d[_:]CR0*(\d+?)01_AI$")
@@ -278,6 +303,11 @@ def _defecto_por_tipo(tag: str) -> dict:
                     fija_min=120, detectar_picos=False)
     if _RE_DIGITAL.search(tag.upper()):
         return dict(tipo="digital")   # funcionando, atollo, pull cord, corte, en vacío, nivel alto
+    if _es_boguie(tag):
+        # Boguies del tripper: andan todos juntos. Uno en 0 con los demás operando no es «equipo
+        # detenido» sino un boguie sin señal (160-TB-002, Boguie10 y 15 en 0.0 fijo, 12-12-2026)
+        return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
+                    fija_min=30, detectar_picos=False, cero_es_falla=True)
     if sen in ("II", "AI") or ((_equipo_correa(tag) or _equipo_tambor(tag)) and _es_corriente(tag)):
         return dict(tipo="analogica", rango_min=0, rango_max=None, max_cambio_min=None, tol_fija=0.05,
                     fija_min=30, detectar_picos=False)
@@ -538,7 +568,8 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         # También en la corriente: los puntos en 0 (detenido) se quitaron antes, así que un valor
         # antes y otro después de una detención parecerían una señal fija durante la detención
         frac = _operando_fraccion(corriente, a, b, umbral) if corriente else None
-        if es_corr and v <= umbral:
+        sin_senal = es_corr and v <= umbral and lim.get("cero_es_falla")
+        if es_corr and v <= umbral and not sin_senal:
             continue   # corriente en 0 = equipo detenido, no es falla
         # Solo cuenta el tiempo con el equipo operando: si estuvo detenido parte del tramo,
         # la señal debe seguir fija al menos `fija_min` minutos con el equipo en marcha
@@ -546,6 +577,10 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if op_seg < fija_seg:
             continue   # detenido la mayor parte del tramo: es normal que no cambie
         extra = f" ({op_seg/60:.0f} min con el equipo operando)" if frac is not None and frac < 0.95 else ""
+        if sin_senal:
+            add("fija", "crit", f"corriente en {v:.2f} por {(b - a)/60:.0f} min con los demás boguies operando{extra}: "
+                "sin señal o boguie detenido", a, b, f"> {umbral:g} con el tripper operando")
+            continue
         add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b,
             f"variar > {tol:g} en {fija_seg/60:.0f} min")
 
@@ -785,8 +820,23 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
     # Corriente de cada equipo: el chancador usa II; cada harnero su propia II o AI
     corrientes = {"PRIMARIO": por_tag.get(TAG_CORRIENTE, {}).get("puntos") or []}
     for t, f in por_tag.items():
-        if _es_corriente(t) and _equipo(t) != "PRIMARIO":
+        if _es_corriente(t) and _equipo(t) != "PRIMARIO" and not _es_boguie(t):
             corrientes[_equipo(t)] = f.get("puntos") or []
+    # Tripper: anda si anda cualquiera de sus boguies (antes quedaba la corriente del último boguie
+    # en orden alfabético, y uno sin señal podía dejar todo el equipo como «detenido»)
+    boguies: Dict[str, Dict[str, list]] = {}
+    for t, f in por_tag.items():
+        if _es_boguie(t):
+            boguies.setdefault(_equipo(t), {})[t] = f.get("puntos") or []
+    for eq, bs in boguies.items():
+        corrientes[eq] = _max_paso(list(bs.values()))
+    hermanos = {}
+
+    def _corr_hermanos(t):
+        if t not in hermanos:
+            eq = _equipo(t)
+            hermanos[t] = _max_paso([p for tg, p in boguies[eq].items() if tg != t])
+        return hermanos[t]
 
     # Equipos con línea: su corriente se completa con el estado de la correa que los alimenta
     efectivas = {}
@@ -799,6 +849,8 @@ def evaluar_todo(filas_crudos: List[dict], tabla_limites: Optional[Dict[str, dic
 
     def corr_de(t):
         eq = _equipo(t)
+        if _es_boguie(t) and len(boguies.get(eq, {})) > 1:
+            return _corr_hermanos(t.upper())   # cada boguie se juzga con los demás andando
         if eq in cajas:
             if eq not in con_vib:
                 con_vib[eq] = con_parada_por_vibracion(_corr_linea(t), cajas[eq])
