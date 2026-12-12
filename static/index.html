@@ -6335,6 +6335,7 @@ function iaDetectarTipo(av) {
   const regla = Object.keys(REGLA_LABEL).find(k => det.startsWith(REGLA_LABEL[k] + ':'));
   return iaTipoDeRegla(regla, v);
 }
+function iaFechaHora(t) { const d = new Date(t); return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 function iaFechaTxt(d) { return d ? `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}` : ''; }
 function iaFechaLarga(d) {
   const m = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -6432,6 +6433,11 @@ function iaCalcular() {
     const ref = antes.length >= 6 ? antes : serie;
     s.normalCon = iaMediana(ref.map(r => r.promedio_con_carga));
     s.normalSin = iaMediana(ref.map(r => r.promedio_sin_carga));
+    // Extremos de todo el período graficado (con mínimos y máximos en su instante y crudos), para la descripción y el gráfico
+    const desdeG = Date.now() - (e.diasUsados || e.dias) * 86400e3;
+    const tr = iaTraza(s.tag).filter(q => q.v != null && q.t >= desdeG);
+    s.minPer = tr.length ? tr.reduce((m, q) => q.v < m.v ? q : m) : null;
+    s.maxPer = tr.length ? tr.reduce((m, q) => q.v > m.v ? q : m) : null;
     s.horasFija = (() => { let n = 0; for (let i = base.length - 1; i >= 0 && base[i].maximo != null && base[i].minimo != null && Math.abs(base[i].maximo - base[i].minimo) < 1e-6; i--) n++; return n; })();
   });
   e.sens = sens;
@@ -6474,11 +6480,14 @@ function iaDescripcion(tipo, sens) {
       }
     }
   };
+  // Valores negativos alcanzados en el período graficado (ej. caídas al fondo inferior de escala)
+  const negTxt = s => s.minPer && s.minPer.v < 0
+    ? ` Registra caídas a valores negativos de hasta ${iaFmt(s.minPer.v)}${u(s)} (${iaFechaHora(s.minPer.t)}).` : '';
   const conocido = ['fija', 'bad', 'intermitente', 'bajo', 'saturacion', 'picos', 'par'].includes(tipo);
   const obs = conocido && s0.av && s0.av.nivel === 'manual' && s0.av.detalle ? `\nObservación: ${String(s0.av.detalle).trim()}` : '';
-  if (sens.length === 1) return `${cab} con ${detalle(s0)}${obs}`;
+  if (sens.length === 1) return `${cab} con ${detalle(s0)}${negTxt(s0)}${obs}`;
   lineas.push(cab + '.');
-  sens.forEach(s => lineas.push(`${s.short} con ${detalle(s)}`));
+  sens.forEach(s => lineas.push(`${s.short} con ${detalle(s)}${negTxt(s)}`));
   return lineas.join('\n') + obs;
 }
 // Acciones o recomendaciones según el tipo de falla y lo que mide el sensor
@@ -6601,6 +6610,8 @@ function iaEscalaPI(lo, hi) {
   const bruto = (hi - lo) / 8, p10 = Math.pow(10, Math.floor(Math.log10(bruto)));
   const paso = [1, 2, 2.5, 5, 10].map(m => m * p10).find(m => m >= bruto - 1e-12);
   let a = Math.floor(lo / paso + 1e-9) * paso, b = Math.ceil(hi / paso - 1e-9) * paso;
+  if (lo - a < paso * 0.05) a -= paso;   // el extremo justo en el borde quedaría tapado por el marco
+  if (b - hi < paso * 0.05) b += paso;
   if (b <= a) b = a + paso;
   const dec = paso >= 1 && Number.isInteger(paso) ? 0 : Math.min(3, Math.max(1, -Math.floor(Math.log10(paso)) + (paso / p10 === 2.5 ? 1 : 0)));
   return { lo: a, hi: b, paso, fmt: v => (Math.abs(v) < paso / 1e6 ? 0 : v).toFixed(dec).replace('.', ',') };
@@ -6663,6 +6674,20 @@ function iaDibujar(cv) {
     for (let v = clo; v <= chi; v += 25) ctx.fillText(String(v), W - R + 4 * k, y2(v) + 3 * k);
   }
   series.forEach(({ s, pts, color }) => linea(pts, color, 1, yDe(escalas[s.uni])));
+  // Marca el valor negativo más bajo de cada señal
+  series.forEach(({ s, pts, color }) => {
+    let m = null; pts.forEach(q => { if (q.v != null && q.t >= ini && (!m || q.v < m.v)) m = q; });
+    if (!m || m.v >= 0) return;
+    const fy = yDe(escalas[s.uni]), mx = x(m.t), my = fy(m.v), r = 4 * k;
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
+    const txt2 = `mín. ${iaFmt(m.v)}${s.uni ? ' ' + s.uni : ''} (${iaFechaHora(m.t)})`;
+    ctx.font = `bold ${10 * k}px Arial`; const tw = ctx.measureText(txt2).width;
+    let tx = mx + 7 * k; if (tx + tw > W - R - 2 * k) tx = mx - 7 * k - tw;
+    const ty = Math.min(H - B - 4 * k, Math.max(T + 12 * k, my + 4 * k));
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(tx - 2 * k, ty - 10 * k, tw + 4 * k, 13 * k);
+    ctx.fillStyle = color === '#ff0000' ? '#b00000' : color; ctx.fillText(txt2, tx, ty); ctx.font = `${10 * k}px Arial`;
+  });
   ctx.strokeStyle = '#000'; ctx.lineWidth = Math.max(1, 0.8 * k); ctx.strokeRect(L, T, pw, ph);
   const xi = x(e.inicio.getTime());
   if (xi >= L && xi <= W - R) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 1.5 * k; ctx.setLineDash([5 * k, 4 * k]); ctx.beginPath(); ctx.moveTo(xi, T); ctx.lineTo(xi, H - B); ctx.stroke(); ctx.setLineDash([]); }
