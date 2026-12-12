@@ -32,6 +32,11 @@
   .sensor-item { border-width: 2px; }
   .sensor-item:hover { background: #fff7ed; }
   .sensor-item.active { background: #fff7ed; border-color: var(--primary); }
+  .si-aviso { flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid #93c5fd; border-radius: 6px; background: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; opacity: .45; }
+  .si-aviso svg { width: 16px; height: 16px; }
+  .sensor-item:hover .si-aviso, .si-aviso:focus-visible { opacity: 1; }
+  .si-aviso:hover { background: #dbeafe; border-color: #0a58c2; }
+  #avisoForm textarea { width: 100%; box-sizing: border-box; min-height: 64px; margin-top: 6px; font: inherit; font-size: .85rem; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; resize: vertical; }
   .sensor-info { flex: 1; min-width: 0; }
   .sensor-name { font-weight: 600; font-size: 0.9rem; }
   .sensor-meta { font-size: 0.75rem; color: var(--muted); }
@@ -2938,7 +2943,7 @@ function renderSensorList() {
           <div class="sensor-info">
             <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeRun(s.tag)}${badgeCalidad(s.tag)}</div>
             <div class="sensor-meta">${s.desc}</div>
-          </div>
+          </div>${avisoDe(s.tag) ? '' : botonAvisoManual(s.tag)}
         </div>`;
       });
       html += `</div>`;
@@ -5941,6 +5946,17 @@ function botonAviso(tag, detalle, nivel) {
   const t = escHtml(jsStr(tag)), d = escHtml(jsStr(detalle || '')), n = escHtml(jsStr(nivel || ''));
   return `<button type="button" class="fb-aviso" title="Problema del sensor: pasa la señal a «Avisos abiertos» con su número de aviso SAP, o como pendiente de creación si aún no existe" onclick="event.stopPropagation(); abrirFormAviso('${t}', '${d}', '${n}', this)">${ICO_AVISO}</button>`;
 }
+// Desde el buscador de sensores: cualquier señal se puede derivar a SAP escribiendo el problema a mano
+function botonAvisoManual(tag) {
+  const t = escHtml(jsStr(tag));
+  return `<button type="button" class="si-aviso" title="Derivar esta señal a «Avisos abiertos» (SAP) describiendo el problema" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '', this, '', true)">${ICO_AVISO}</button>`;
+}
+// Problemas activos que ya detectó la página, para proponerlos como descripción inicial
+function problemasDetectadosTexto(tag) {
+  const q = calidadDe(canonTag(tag)) || calidadDe(tag);
+  const act = q ? (q.problemas || []).filter(p => p.activo) : [];
+  return act.map(p => textoProblema(p)).filter(Boolean).join('; ');
+}
 async function cargarAvisos() {
   try {
     const res = await fetch('/api/avisos');
@@ -5969,7 +5985,7 @@ function avisosRefrescar() {
   renderMovil();
 }
 // Formulario flotante junto al botón para escribir el número de aviso
-function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
+function abrirFormAviso(tag, detalle, nivel, btn, numeroActual, manual) {
   cerrarFormAviso();
   const info = infoSensorGlobal(tag);
   // Al cambiar el número se conserva la fecha de apertura que ya tenía
@@ -5981,7 +5997,9 @@ function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
   f.onclick = e => e.stopPropagation();
   const editando = !!prev || !!avisoDe(tag);
   f.innerHTML = `<h4>${numeroActual ? 'Cambiar número de aviso' : editando ? 'Ingresar número de aviso' : 'Enviar a avisos abiertos'} · ${escHtml(info.short || tag)}</h4>
-    <div class="af-det">${escHtml(nombreEquipoDeTag(tag))}${detalle ? ' · ' + escHtml(detalle) : ''}</div>
+    <div class="af-det">${escHtml(nombreEquipoDeTag(tag))}${detalle && !manual ? ' · ' + escHtml(detalle) : ''}</div>
+    ${manual ? `<label class="af-fecha" style="display:block;">Descripción del problema
+      <textarea id="avisoDetalle" maxlength="500" placeholder="Ej.: señal congelada desde el lunes, lectura fuera de rango, sensor desconectado…">${escHtml(detalle || problemasDetectadosTexto(tag))}</textarea></label>` : ''}
     <input id="avisoNumero" type="text" inputmode="numeric" maxlength="30" placeholder="N° de aviso SAP (ej. 10458231)" value="${escHtml(numeroActual || '')}" autocomplete="off">
     ${editando ? '' : '<div class="af-det" style="margin:4px 0 0;">Si el aviso aún no se crea en SAP, deja el número vacío: queda «Pendiente de creación» y puedes generar el informe para solicitarlo.</div>'}
     <label class="af-fecha">Fecha de creación en SAP <span>(opcional)</span>
@@ -5994,10 +6012,18 @@ function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
   const top = r.bottom + f.offsetHeight + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - f.offsetHeight - 4);
   f.style.left = left + 'px'; f.style.top = top + 'px';
   const inp = f.querySelector('#avisoNumero');
-  const guardar = () => guardarAviso(tag, inp.value, detalle, nivel, f.querySelector('#avisoFecha').value);
+  const txt = f.querySelector('#avisoDetalle');
+  const guardar = () => {
+    if (txt) {
+      const d = txt.value.replace(/\s+/g, ' ').trim();
+      if (!d) { f.querySelector('#avisoErr').textContent = 'Describe el problema de la señal.'; txt.focus(); return; }
+      return guardarAviso(tag, inp.value, d, nivel || 'manual', f.querySelector('#avisoFecha').value);
+    }
+    return guardarAviso(tag, inp.value, detalle, nivel, f.querySelector('#avisoFecha').value);
+  };
   f.querySelector('#avisoGuardar').onclick = guardar;
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') guardar(); else if (e.key === 'Escape') cerrarFormAviso(); });
-  inp.focus(); inp.select();
+  if (txt) { txt.focus(); txt.setSelectionRange(txt.value.length, txt.value.length); } else { inp.focus(); inp.select(); }
   setTimeout(() => document.addEventListener('click', cerrarFormAviso, { once: true }), 0);
 }
 function cerrarFormAviso() { const f = document.getElementById('avisoForm'); if (f) f.remove(); }
@@ -6378,13 +6404,20 @@ function iaDescripcion(tipo, sens) {
       case 'saturacion': return `señal saturada en ${max}${u(s)} (fondo de escala) con promedio de ${prom}${u(s)}${s.normalCon != null ? `; su valor normal con carga es ${iaFmt(s.normalCon)}${u(s)}` : ''}.`;
       case 'picos': return `picos erráticos con máximos de hasta ${max}${u(s)} y promedio de ${prom}${u(s)}${s.normalCon != null ? ` (normal con carga ${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
       case 'par': return `diferencia anormal respecto de su sensor redundante: ${String(s.av.detalle || '').replace(/^[^:]*:\s*/, '') || `promedio ${prom}${u(s)}`}.`;
-      default: return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}.`;
+      default: {
+        // Aviso derivado desde el buscador: se usa la descripción escrita por el usuario
+        const man = s.av && s.av.nivel === 'manual' ? String(s.av.detalle || '').trim().replace(/\.$/, '') : '';
+        if (man) return `${man.charAt(0).toLowerCase() + man.slice(1)}${prom ? ` (promedio ${prom}${u(s)}, máximo ${max}${u(s)})` : ''}.`;
+        return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}.`;
+      }
     }
   };
-  if (sens.length === 1) return `${cab} con ${detalle(s0)}`;
+  const conocido = ['fija', 'bad', 'intermitente', 'bajo', 'saturacion', 'picos', 'par'].includes(tipo);
+  const obs = conocido && s0.av && s0.av.nivel === 'manual' && s0.av.detalle ? `\nObservación: ${String(s0.av.detalle).trim()}` : '';
+  if (sens.length === 1) return `${cab} con ${detalle(s0)}${obs}`;
   lineas.push(cab + '.');
   sens.forEach(s => lineas.push(`${s.short} con ${detalle(s)}`));
-  return lineas.join('\n');
+  return lineas.join('\n') + obs;
 }
 // Acciones o recomendaciones según el tipo de falla y lo que mide el sensor
 function iaAcciones(tipo, sens) {
