@@ -226,7 +226,7 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-btns button.fb-senal { background: #fff; border: 1px solid #3b9ee0; }
 .fb-btns button.fb-senal:hover { background: #fee2e2; }
 .ico-alerta { width: 1.2em; height: 1.15em; vertical-align: -0.2em; }
-.fb-btns button.fb-aviso { background: #fff; border: 1px solid #1d4ed8; }
+.fb-btns button.fb-aviso { background: #fff; border: 1px solid #0a58c2; }
 .fb-btns button.fb-aviso:hover { background: #dbeafe; }
 .q-badge.q-aviso { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
 #avisoForm { position: fixed; z-index: 9999; background: #fff; border: 1px solid #1d4ed8; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); padding: 10px 12px; width: 300px; font-size: 0.85rem; }
@@ -5449,7 +5449,7 @@ function htmlListaNoReales(deAlarmas) {
 // esos paneles y queda en «Avisos abiertos» hasta que se marca como solucionada. Se guarda en Supabase
 // (tabla avisos_sap) y se lee una sola vez al abrir la página y después de cada cambio.
 let avisosAbiertos = [], avisosSolucionados = [], avisosCargados = false, avisosError = '', avSolAbierta = false;
-const ICO_AVISO = '<svg class="ico-alerta" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="19" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/><rect x="8.5" y="1.5" width="7" height="3.5" rx="1" fill="#1d4ed8"/><text x="12" y="16.5" text-anchor="middle" font-size="8.5" font-weight="700" font-family="Arial,sans-serif" fill="#1d4ed8">N°</text></svg>';
+const ICO_AVISO = '<svg class="ico-alerta" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="gAvisoS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1ab6f4"/><stop offset="1" stop-color="#0a58c2"/></linearGradient></defs><rect x="1.5" y="2" width="21" height="20" rx="3.5" fill="url(#gAvisoS)"/><text x="12" y="17.6" text-anchor="middle" font-size="16" font-weight="900" font-family="Arial Black,Arial,Helvetica,sans-serif" fill="#fff">S</text></svg>';   // aviso SAP
 function avisoDe(tag) {
   if (!tag || !avisosAbiertos.length) return null;
   const t = canonTag(String(tag)).toUpperCase(), o = String(tag).toUpperCase();
