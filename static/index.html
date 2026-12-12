@@ -248,6 +248,29 @@ button.con-problemas { background: #4f46e5 !important; }
 button.av-ok { font-size: 0.78rem; padding: 3px 8px; background: #dcfce7; color: #166534; border: 1px solid #22c55e; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 button.av-ok.confirmar { background: #16a34a; color: #fff; }
 #btnAvisos.con-avisos { border-color: #1d4ed8; }
+button.av-inf { font-size: 0.78rem; padding: 3px 8px; background: #eff6ff; color: #1e3a8a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; white-space: nowrap; margin-bottom: 3px; }
+#iaModal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 10px; }
+#iaModal .ia-caja { background: #fff; border-radius: 10px; width: min(1100px, 100%); padding: 14px 18px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.85rem; }
+#iaModal .ia-cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 1rem; color: #1e3a8a; }
+#iaModal .ia-x { background: transparent; color: #475569; font-size: 1.1rem; padding: 2px 8px; }
+#iaModal .ia-fila { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+#iaModal .ia-fila .ia-f { flex: 1 1 180px; }
+#iaModal .ia-tipo { flex: 2 1 320px !important; }
+#iaModal .ia-f { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+#iaModal .ia-f > span { font-weight: 600; color: #6b21a8; font-size: 0.78rem; }
+#iaModal .ia-f em { font-weight: normal; color: #15803d; font-style: normal; }
+#iaModal input, #iaModal select, #iaModal textarea { font-family: inherit; font-size: 0.85rem; padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 5px; color: var(--text); background: #fff; }
+#iaModal textarea { resize: vertical; }
+#iaModal .ia-grid { display: grid; grid-template-columns: 280px 1fr; gap: 14px; margin-bottom: 6px; }
+#iaModal .ia-graf canvas { width: 100%; height: auto; border: 1px solid #cbd5e1; border-radius: 4px; }
+#iaModal .ia-nota { color: var(--muted); font-size: 0.76rem; }
+#iaModal .ia-hermanos { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+#iaModal .ia-hermanos label { margin-right: 10px; white-space: nowrap; }
+#iaModal .ia-acc { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
+#iaModal .ia-acc .ia-nota { margin-right: auto; }
+#iaModal .ia-acc button { font-size: 0.85rem; }
+#iaModal button.ia-desc { background: #1d4ed8; }
+@media (max-width: 760px) { #iaModal .ia-grid { grid-template-columns: 1fr; } }
 .fb-ok { font-size: 0.8rem; color: #15803d; font-weight: 700; margin-left: 6px; white-space: nowrap; }
 .pa-eq table.hours-table.senal td, .pa-eq table.hours-table.senal th { padding: 4px 4px; }
 .fb-celda { white-space: nowrap; padding-left: 4px !important; padding-right: 4px !important; }
@@ -5625,7 +5648,7 @@ function htmlTablaAvisos(items, solucionados) {
       <td style="white-space:nowrap;">${abierto ? horaActualizado(abierto) : '-'}<div class="pa-sub">${diasDesde(a.abierto_en || a.creado_en)}</div></td>
       ${solucionados ? `<td style="white-space:nowrap;">${horaActualizado(fechaUTC(a.solucionado_en))}</td>`
         : `<td>${va ? fmtValor(va.v) + (m && m[2] ? ' ' + escHtml(m[2]) : '') : '-'}<div class="pa-sub">${va ? va.t : ''}</div></td>
-      <td><button type="button" class="av-ok" title="El sensor quedó reparado: cierra el aviso y la señal vuelve a revisarse en los paneles" onclick="event.stopPropagation(); solucionarAviso('${t}', this)">✓ Solucionado</button></td>`}</tr>`;
+      <td><button type="button" class="av-inf" title="Genera el informe PPTX para solicitar el aviso SAP (formato «Equipos en monitoreo especial»)" onclick="event.stopPropagation(); abrirInformeAviso('${t}')">📄 Informe</button><br><button type="button" class="av-ok" title="El sensor quedó reparado: cierra el aviso y la señal vuelve a revisarse en los paneles" onclick="event.stopPropagation(); solucionarAviso('${t}', this)">✓ Solucionado</button></td>`}</tr>`;
   });
   return html + `</tbody></table>`;
 }
@@ -5634,7 +5657,7 @@ function renderPanelAvisos() {
     <div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
       <span style="color:var(--muted);">${avisosAbiertos.length} aviso${avisosAbiertos.length === 1 ? '' : 's'} abierto${avisosAbiertos.length === 1 ? '' : 's'}</span></div>
     <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Sensores con problema y aviso SAP. Se agregan con el botón ${ICO_AVISO} del panel de problemas de señal o del panel de alarmas, y mientras el aviso esté abierto la señal no aparece en esos paneles.
-    Quedan abiertos hasta marcarlos «Solucionado». Ordenados por zona y equipo; haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+    Quedan abiertos hasta marcarlos «Solucionado». Con «📄 Informe» se genera el PPTX para solicitar el aviso en SAP. Ordenados por zona y equipo; haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (avisosError) html += `<p style="color:#b91c1c;">No se pudieron cargar los avisos: ${escHtml(avisosError)}</p>`;
   if (!avisosCargados && !avisosError) html += `<p>Cargando…</p>`;
   const items = filasAvisos(avisosAbiertos);
@@ -5656,6 +5679,424 @@ function renderPanelAvisos() {
       ${htmlTablaAvisos(filasAvisos(avisosSolucionados), true)}</details>`;
   }
   setMainHTML(html + `</div>`);
+}
+
+// ===== Informe PPTX de solicitud de aviso SAP («Equipos en monitoreo especial») =====
+// Usa la plantilla static/vendor/plantilla_aviso_sap.pptx (el mismo formato de los informes que se envían
+// para crear el aviso) y la rellena en la página con JSZip: tabla de datos, gráfico de tendencia, descripción
+// y recomendaciones según el tipo de falla. El tipo se detecta del problema de señal registrado; si no se
+// puede, el usuario lo elige. Todo queda editable antes de descargar.
+const IA_TIPOS = {
+  fija: { label: 'Señal fija (congelada)' },
+  bad: { label: 'Bad Input / pérdida de señal' },
+  intermitente: { label: 'Pérdida de señal intermitente' },
+  bajo: { label: 'Valor bajo o cercano a cero' },
+  saturacion: { label: 'Saturada / fondo de escala' },
+  picos: { label: 'Picos o señal errática (ruido)' },
+  par: { label: 'Difiere de su sensor redundante' },
+  otro: { label: 'Otro / revisión general' },
+};
+const IA_RECO_BASE = 'Verificar estado de sensor y conexionado en busca de anomalías físicas, corrosión, humedad o sulfatación, fallas de continuidad o conexión a masa.';
+const IA_PRIORIDADES = ['1 - Muy alta', '2 - Alta', '3 - Media', '4 - Baja'];
+const IA_COLORES = ['#e00000', '#111111', '#1f3bff', '#b000b0'];
+let iaEstado = null;
+
+// Qué mide el sensor, según su tag
+function iaMedida(tag) {
+  const s = String(tag).toUpperCase().split(/[:_]/).pop();
+  const t = String(tag).toUpperCase();
+  if (/^PDI?T/.test(s)) return 'presión diferencial';
+  if (/^(TIT?|TE|TT)\d*/.test(s)) return 'temperatura';
+  if (/^(VIT?|VT|VE)\d*/.test(s)) return 'vibración';
+  if (/^PIT?\d*/.test(s)) return 'presión';
+  if (/^LIT?\d*/.test(s)) return 'nivel';
+  if (/^FIT?\d*/.test(s)) return 'flujo';
+  if (/^SIT?\d*/.test(s)) return 'velocidad';
+  if (/^ZI|^ZT/.test(s)) return 'posición';
+  if (/^WIT?/.test(s)) return 'peso';
+  if (/(^|[:_])(II|AI)$/.test(t) || /CR\d+01_AI$/.test(t)) return 'corriente';
+  return 'señal';
+}
+function iaUnidad(info) { const m = (info.desc || '').match(/\[([^\]]*)\]\s*$/); return m ? m[1] : ''; }
+function iaComponente(info) {
+  const m = (info.desc || '').match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+  return (m ? m[1] : info.desc || info.short || '').replace(/^(S?220|200)\s*[:\-]\s*/i, '').trim();
+}
+function iaEquipo(tag) {
+  const eq = EQUIPOS.find(e => e.id === equipoIdDeTag(canonTag(tag)));
+  return eq ? eq.label : nombreEquipoDeTag(tag);
+}
+// Tipo de falla a partir del problema de señal (regla del detector o texto guardado en el aviso)
+function iaTipoDeRegla(regla, valor, rangoMin) {
+  if (!regla) return null;
+  if (regla === 'fija') return 'fija';
+  if (['bad', 'sin_datos', 'perdida_pi'].includes(regla)) return 'bad';
+  if (regla === 'saturacion') return 'saturacion';
+  if (['picos', 'cambio_brusco', 'oscilacion'].includes(regla)) return 'picos';
+  if (regla === 'par') return 'par';
+  if (regla === 'rango') return valor != null && rangoMin != null && valor <= rangoMin ? 'bajo' : valor != null && valor < 5 ? 'bajo' : 'saturacion';
+  return null;
+}
+function iaDetectarTipo(av) {
+  const q = calidadDe(canonTag(av.tag)) || calidadDe(av.tag);
+  const p = q && (q.problemas || []).find(x => x.regla !== 'manual' && x.regla !== 'uph_sin_ajuste');
+  const v = q && q.ultimo ? q.ultimo.v : null;
+  if (p) { const t = iaTipoDeRegla(p.regla, v); if (t) return t; }
+  const det = String(av.detalle || '');
+  const regla = Object.keys(REGLA_LABEL).find(k => det.startsWith(REGLA_LABEL[k] + ':'));
+  return iaTipoDeRegla(regla, v);
+}
+function iaFechaTxt(d) { return d ? `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}` : ''; }
+function iaFechaLarga(d) {
+  const m = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return `${d.getDate()} de ${m[d.getMonth()]} de ${d.getFullYear()}`;
+}
+function iaInicioAnomalia(av) {
+  const q = calidadDe(canonTag(av.tag)) || calidadDe(av.tag);
+  const desdes = q ? (q.problemas || []).map(p => p.desde).filter(Boolean).sort() : [];
+  if (desdes.length) { const d = new Date(desdes[0]); if (!isNaN(d)) return d; }
+  return fechaUTC(av.abierto_en || av.creado_en) || new Date();
+}
+const iaMediana = l => { const a = l.filter(v => v != null && !isNaN(v)).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+const iaFmt = v => v == null || isNaN(v) ? '' : fmtValor(v);
+
+// Abre el formulario del informe para un aviso
+async function abrirInformeAviso(tag) {
+  const av = avisoDe(tag);
+  if (!av) return;
+  const eqId = equipoIdDeTag(canonTag(av.tag));
+  // Otros avisos abiertos del mismo equipo (un informe puede cubrir varios sensores, ej. vibración y temperatura de una caja)
+  const hermanos = avisosAbiertos.filter(a => a !== av && equipoIdDeTag(canonTag(a.tag)) === eqId);
+  const info = infoSensorGlobal(canonTag(av.tag));
+  const inicio = iaInicioAnomalia(av);
+  const tipo = iaDetectarTipo(av);
+  iaEstado = { av, eqId, hermanos, extra: new Set(), dias: 7, tipo, tipoAuto: !!tipo, inicio, filas: [], cargando: true,
+    campos: { equipo: iaEquipo(av.tag), componente: iaComponente(info), fecha: iaFechaTxt(inicio), valorInicio: '', normalCon: '', normalSin: '',
+      descripcion: '', acciones: '', aviso: av.numero || '', creacion: iaFechaTxt(fechaUTC(av.abierto_en || av.creado_en) || new Date()),
+      textoBreve: `Revisar sensor ${info.short} ${iaEquipo(av.tag)}`.slice(0, 40), prioridad: av.nivel === 'crit' ? IA_PRIORIDADES[1] : IA_PRIORIDADES[2] },
+    editados: new Set() };
+  iaPintarModal();
+  await iaCargarDatos();
+}
+function iaSensores() {
+  const e = iaEstado;
+  return [e.av, ...e.hermanos.filter(h => e.extra.has(h.tag))].map(a => {
+    const tagC = canonTag(a.tag), info = infoSensorGlobal(tagC);
+    return { av: a, tag: a.tag, tagC, info, short: info.short, uni: iaUnidad(info), medida: iaMedida(tagC) };
+  });
+}
+async function iaCargarDatos() {
+  const e = iaEstado;
+  e.cargando = true; iaPintarCuerpo();
+  const sens = iaSensores();
+  const corr = corrienteEquipo(sens[0].tagC);
+  const tags = new Set();
+  sens.forEach(s => { tags.add(s.tag); tags.add(s.tagC); });
+  if (corr) tags.add(corr);
+  // El rango parte al menos 1 día antes del inicio de la anomalía, para ver el comportamiento normal
+  const diasInicio = Math.ceil((Date.now() - e.inicio.getTime()) / 86400e3) + 1;
+  const dias = Math.min(31, Math.max(e.dias, diasInicio));
+  e.diasUsados = dias;
+  try {
+    const res = await fetch(`/api/historico?dias=${dias}&tags=${encodeURIComponent([...tags].join(','))}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Error al leer el histórico');
+    e.filas = data.resultados || [];
+    e.error = '';
+  } catch (err) { e.filas = []; e.error = err.message; }
+  e.corr = corr;
+  e.cargando = false;
+  iaCalcular();
+  iaPintarCuerpo();
+}
+function iaSerie(tag) {
+  const T = canonTag(tag).toUpperCase();
+  return iaEstado.filas.filter(r => canonTag(r.tag).toUpperCase() === T)
+    .map(r => ({ ...r, t: new Date(`${r.fecha}T${String(r.hora).padStart(2, '0')}:30:00`) }))
+    .sort((a, b) => a.t - b.t);
+}
+// Estadísticas por sensor y textos automáticos (los campos que el usuario editó no se tocan)
+function iaCalcular() {
+  const e = iaEstado, c = e.campos;
+  const sens = iaSensores();
+  const ini = e.inicio.getTime();
+  sens.forEach(s => {
+    const serie = iaSerie(s.tag);
+    const desde = serie.filter(r => r.t.getTime() >= ini - 3600e3);
+    const antes = serie.filter(r => r.t.getTime() < ini - 3600e3);
+    const base = desde.length ? desde : serie;
+    s.prom = base.length ? base.reduce((x, r) => x + (r.promedio || 0), 0) / base.length : null;
+    s.max = base.length ? Math.max(...base.map(r => r.maximo != null ? r.maximo : r.promedio)) : null;
+    s.min = base.length ? Math.min(...base.map(r => r.minimo != null ? r.minimo : r.promedio)) : null;
+    s.inicioV = desde.length ? desde[0].promedio : null;
+    s.ultimo = serie.length ? (serie[serie.length - 1].final != null ? serie[serie.length - 1].final : serie[serie.length - 1].promedio) : null;
+    const ref = antes.length >= 6 ? antes : serie;
+    s.normalCon = iaMediana(ref.map(r => r.promedio_con_carga));
+    s.normalSin = iaMediana(ref.map(r => r.promedio_sin_carga));
+    s.horasFija = (() => { let n = 0; for (let i = base.length - 1; i >= 0 && base[i].maximo != null && base[i].minimo != null && Math.abs(base[i].maximo - base[i].minimo) < 1e-6; i--) n++; return n; })();
+  });
+  e.sens = sens;
+  // Detección por los datos si el detector no dejó el tipo
+  if (!e.tipo && sens[0].horasFija >= 2) { e.tipo = 'fija'; e.tipoAuto = true; }
+  const s0 = sens[0], u0 = s0.uni ? `[${s0.uni}]` : '';
+  const set = (k, v) => { if (!e.editados.has(k)) c[k] = v; };
+  set('valorInicio', e.tipo === 'fija' ? 'Señal fija' : s0.inicioV != null ? `${iaFmt(s0.inicioV)} ${u0}`.trim() : '');
+  set('normalCon', s0.normalCon != null ? `${iaFmt(s0.normalCon)} ${u0}`.trim() : '');
+  set('normalSin', s0.normalSin != null ? `${iaFmt(s0.normalSin)} ${u0}`.trim() : '');
+  set('descripcion', iaDescripcion(e.tipo, sens));
+  set('acciones', iaAcciones(e.tipo, sens));
+}
+// Descripción del problema según el tipo de falla (una línea por sensor, como los informes de ejemplo)
+function iaDescripcion(tipo, sens) {
+  const c = iaEstado.campos, s0 = sens[0];
+  const medidas = [...new Set(sens.map(s => s.medida))];
+  const medTxt = medidas.length > 1 ? medidas.slice(0, -1).join(', ') + ' y ' + medidas[medidas.length - 1] : medidas[0];
+  const lineas = [];
+  const fechaIni = c.fecha || iaFechaTxt(iaEstado.inicio);
+  const cab = sens.length > 1
+    ? `Sensores de ${medTxt} de ${c.componente} presentan señal anormal`
+    : `Sensor de ${medTxt} ${s0.short} de ${c.componente} presenta señal anormal`;
+  const u = s => s.uni ? `[${s.uni}]` : '';
+  const detalle = s => {
+    const prom = iaFmt(s.prom), max = iaFmt(s.max), min = iaFmt(s.min), ult = iaFmt(s.ultimo);
+    switch (tipo) {
+      case 'fija': return `señal fija en ${ult || prom}${u(s)} desde el ${fechaIni}${s.horasFija ? ` (${s.horasFija} h sin variación)` : ''}, sin seguir los cambios de operación del equipo.`;
+      case 'bad': return `pérdida de señal (Bad Input) desde el ${fechaIni}${ult ? `; último valor recibido ${ult}${u(s)}` : ''}.`;
+      case 'intermitente': return `pérdida de señal intermitente desde el ${fechaIni}, con valores entre ${min}${u(s)} y ${max}${u(s)}${ult ? ` y actualmente en ${ult}${u(s)}` : ''}.`;
+      case 'bajo': return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}, muy por debajo de su valor normal${s.normalCon != null ? ` con carga (${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
+      case 'saturacion': return `señal saturada en ${max}${u(s)} (fondo de escala) con promedio de ${prom}${u(s)}${s.normalCon != null ? `; su valor normal con carga es ${iaFmt(s.normalCon)}${u(s)}` : ''}.`;
+      case 'picos': return `picos erráticos con máximos de hasta ${max}${u(s)} y promedio de ${prom}${u(s)}${s.normalCon != null ? ` (normal con carga ${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
+      case 'par': return `diferencia anormal respecto de su sensor redundante: ${String(s.av.detalle || '').replace(/^[^:]*:\s*/, '') || `promedio ${prom}${u(s)}`}.`;
+      default: return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}.`;
+    }
+  };
+  if (sens.length === 1) return `${cab} con ${detalle(s0)}`;
+  lineas.push(cab + '.');
+  sens.forEach(s => lineas.push(`${s.short} con ${detalle(s)}`));
+  return lineas.join('\n');
+}
+// Acciones o recomendaciones según el tipo de falla y lo que mide el sensor
+function iaAcciones(tipo, sens) {
+  const temp = sens.some(s => s.medida === 'temperatura'), vib = sens.some(s => s.medida === 'vibración');
+  switch (tipo) {
+    case 'fija': return 'Verificar en el PLC el estado del canal de entrada y la alimentación del transmisor (lazo 4-20 mA); comparar con una medición local. Revisar conexionado y continuidad del cable; si la señal no responde a los cambios del proceso, reemplazar el transmisor o sensor.';
+    case 'bad': return 'Revisar continuidad del cable desde el sensor hasta la caja de conexiones y la tarjeta de entrada; verificar alimentación del transmisor, fusible del canal y estado del módulo de E/S en el PLC. Confirmar la configuración del tag en PI.';
+    case 'intermitente': return 'Revisar conectores y terminales por soltura, corrosión o sulfatación, y el cable por daño mecánico en zonas de movimiento o vibración (verificar continuidad moviendo el cable). ' + IA_RECO_BASE;
+    case 'bajo': return temp
+      ? 'Valor cercano a cero sugiere RTD en cortocircuito o lazo sin corriente. Medir resistencia del elemento (PT100 ≈ 100 Ω a 0 °C, ≈ 115 Ω a 40 °C) y aislamiento a masa; revisar conexionado por humedad o sulfatación en la caja de conexiones y reemplazar el sensor si está dañado.'
+      : 'Valor bajo el rango normal sugiere lazo abierto o sin corriente (≤ 4 mA) o transmisor descalibrado. Medir corriente de lazo y alimentación del transmisor; revisar conexionado, calibración y escalamiento en el PLC.';
+    case 'saturacion': return temp
+      ? 'Valor en fondo de escala es típico de RTD o termocupla abierta. Medir continuidad del elemento sensor, revisar terminales y conexionado en la caja de conexiones y verificar el escalamiento en el PLC; reemplazar el sensor si está abierto.'
+      : 'Señal en fondo de escala sugiere circuito abierto o transmisor saturado. Medir corriente de lazo (≥ 20 mA), revisar conexionado y continuidad, y verificar rango y escalamiento del transmisor.';
+    case 'picos': return IA_RECO_BASE + ' Revisar malla o blindaje del cable y su conexión a tierra en un solo extremo, ruteo junto a cables de potencia o variadores' + (vib ? ', y montaje y torque del sensor de vibración.' : '.');
+    case 'par': return 'Comparar ambos sensores con una medición local (pirómetro o instrumento patrón) para identificar cuál está errado; revisar calibración y conexionado del sensor desviado.';
+    default: return IA_RECO_BASE;
+  }
+}
+
+// ----- Formulario -----
+function iaPintarModal() {
+  cerrarInformeAviso();
+  const m = document.createElement('div');
+  m.id = 'iaModal';
+  m.innerHTML = `<div class="ia-caja" onclick="event.stopPropagation()"><div class="ia-cab"><b>Informe para aviso SAP</b><button type="button" class="ia-x" onclick="cerrarInformeAviso()" title="Cerrar">✕</button></div><div id="iaCuerpo"></div></div>`;
+  m.onclick = cerrarInformeAviso;
+  document.body.appendChild(m);
+  iaPintarCuerpo();
+}
+function cerrarInformeAviso() { const m = document.getElementById('iaModal'); if (m) m.remove(); }
+function iaCampo(k, v) { iaEstado.campos[k] = v; iaEstado.editados.add(k); }
+function iaSetTipo(v) {
+  iaEstado.tipo = v || null; iaEstado.tipoAuto = false;
+  iaEstado.editados.delete('descripcion'); iaEstado.editados.delete('acciones'); iaEstado.editados.delete('valorInicio');
+  iaCalcular(); iaPintarCuerpo();
+}
+function iaSetDias(v) { iaEstado.dias = parseInt(v); iaCargarDatos(); }
+function iaSetFecha(v) {
+  const [d, m, y] = String(v).split('-').map(Number);
+  iaCampo('fecha', v);
+  if (y && m && d) { iaEstado.inicio = new Date(y, m - 1, d, 0, 0, 0); iaEstado.editados.delete('descripcion'); iaCalcular(); iaPintarCuerpo(); }
+}
+function iaToggleExtra(tag, on) {
+  if (on) iaEstado.extra.add(tag); else iaEstado.extra.delete(tag);
+  iaEstado.editados.delete('descripcion'); iaEstado.editados.delete('acciones');
+  iaCargarDatos();
+}
+function iaPintarCuerpo() {
+  const cont = document.getElementById('iaCuerpo');
+  if (!cont || !iaEstado) return;
+  const e = iaEstado, c = e.campos;
+  const inp = (k, label, extra = '') => `<label class="ia-f"><span>${label}</span><input type="text" value="${escHtml(c[k])}" oninput="iaCampo('${k}', this.value)" ${extra}></label>`;
+  const tipoOpts = `<option value="">— Elige el tipo de problema —</option>` + Object.entries(IA_TIPOS).map(([k, t]) => `<option value="${k}" ${e.tipo === k ? 'selected' : ''}>${t.label}</option>`).join('');
+  const sens = e.sens || iaSensores();
+  cont.innerHTML = `
+    <div class="ia-fila">
+      <label class="ia-f ia-tipo"><span>Tipo de problema de señal ${e.tipo && e.tipoAuto ? '<em>(detectado automáticamente)</em>' : !e.tipo ? '<em style="color:#b45309;">(no se pudo detectar: elígelo)</em>' : ''}</span><select onchange="iaSetTipo(this.value)">${tipoOpts}</select></label>
+      <label class="ia-f"><span>Gráfico</span><select onchange="iaSetDias(this.value)">${[3, 7, 14, 30].map(d => `<option value="${d}" ${e.dias === d ? 'selected' : ''}>Últimos ${d} días</option>`).join('')}</select></label>
+    </div>
+    ${e.hermanos.length ? `<div class="ia-hermanos"><span>Incluir otros sensores con aviso abierto en este equipo:</span> ${e.hermanos.map(h => `<label><input type="checkbox" ${e.extra.has(h.tag) ? 'checked' : ''} onchange="iaToggleExtra('${escHtml(jsStr(h.tag))}', this.checked)"> ${escHtml(infoSensorGlobal(canonTag(h.tag)).short)} (aviso ${escHtml(h.numero)})</label>`).join(' ')}</div>` : ''}
+    <div class="ia-grid">
+      <div class="ia-datos">
+        ${inp('equipo', 'Equipo')}${inp('componente', 'Componente')}
+        <label class="ia-f"><span>Fecha inicio anomalía</span><input type="text" value="${escHtml(c.fecha)}" placeholder="dd-mm-aaaa" onchange="iaSetFecha(this.value)"></label>
+        <label class="ia-f"><span>Sensor asociado</span><input type="text" value="${escHtml(sens.map(s => s.short).join(' '))}" disabled></label>
+        ${inp('valorInicio', 'Valor inicio anomalía')}${inp('normalCon', 'Valor normal con carga')}${inp('normalSin', 'Valor normal sin carga')}
+      </div>
+      <div class="ia-graf">${e.cargando ? '<p class="ia-nota">Cargando datos…</p>' : e.error ? `<p style="color:#b91c1c;">${escHtml(e.error)}</p>` : '<canvas id="iaCanvas" width="800" height="302"></canvas>'}
+        <div class="ia-nota">Tendencia horaria (promedio y máximo) desde el histórico de la página${e.corr ? ', con la corriente del equipo en el eje derecho' : ''}. La línea amarilla marca el inicio de la anomalía.</div></div>
+    </div>
+    <label class="ia-f ia-ancho"><span>Descripción</span><textarea rows="3" oninput="iaCampo('descripcion', this.value)">${escHtml(c.descripcion)}</textarea></label>
+    <label class="ia-f ia-ancho"><span>Acciones o recomendaciones</span><textarea rows="3" oninput="iaCampo('acciones', this.value)">${escHtml(c.acciones)}</textarea></label>
+    <div class="ia-fila">${inp('aviso', 'Aviso asociado')}${inp('creacion', 'Fecha de creación')}${inp('textoBreve', 'Texto breve (máx. 40)', 'maxlength="40"')}
+      <label class="ia-f"><span>Prioridad</span><select onchange="iaCampo('prioridad', this.value)">${IA_PRIORIDADES.map(p => `<option ${c.prioridad === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label></div>
+    <div class="ia-acc"><span class="ia-nota" id="iaMsg"></span><button type="button" onclick="cerrarInformeAviso()">Cancelar</button>
+      <button type="button" class="ia-desc" onclick="descargarInformeAviso(this)" ${e.cargando ? 'disabled' : ''}>⬇ Descargar PPTX</button></div>`;
+  const cv = document.getElementById('iaCanvas');
+  if (cv) iaDibujar(cv);
+}
+
+// ----- Gráfico estilo PI (fondo gris, como las capturas de los informes) -----
+function iaDibujar(cv) {
+  const e = iaEstado, ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, k = W / 800;
+  const sens = e.sens || iaSensores();
+  const series = sens.map((s, i) => ({ s, color: IA_COLORES[i % IA_COLORES.length], filas: iaSerie(s.tag) }));
+  const corr = e.corr && !sens.some(s => s.tagC.toUpperCase() === canonTag(e.corr).toUpperCase()) ? iaSerie(e.corr) : [];
+  const fin = Date.now(), ini = fin - e.diasUsados * 86400e3;
+  const L = 52 * k, R = (corr.length ? 46 : 14) * k, T = 12 * k, B = (34 + 13 * (series.length + (corr.length ? 1 : 0))) * k;
+  ctx.fillStyle = '#c8c8c8'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#7f7f7f'; ctx.fillRect(L, T, W - L - R, H - T - B);
+  // Una escala por unidad: la primera va en el eje izquierdo; las demás llevan su rango en la leyenda
+  const escalas = {};
+  series.forEach(x => {
+    const vals = x.filas.flatMap(r => [r.promedio, r.maximo, r.minimo]).filter(v => v != null && !isNaN(v));
+    const e2 = escalas[x.s.uni] = escalas[x.s.uni] || { lo: Infinity, hi: -Infinity };
+    vals.forEach(v => { if (v < e2.lo) e2.lo = v; if (v > e2.hi) e2.hi = v; });
+  });
+  Object.values(escalas).forEach(e2 => {
+    if (!isFinite(e2.lo)) { e2.lo = 0; e2.hi = 1; }
+    if (e2.hi - e2.lo < 1e-9) { e2.lo -= 1; e2.hi += 1; }
+    const pad = (e2.hi - e2.lo) * 0.08; e2.lo -= pad; e2.hi += pad;
+  });
+  const esc0 = escalas[series[0].s.uni];
+  let lo = esc0.lo, hi = esc0.hi;
+  const x = t => L + (t - ini) / (fin - ini) * (W - L - R);
+  const yDe = e2 => v => T + (1 - (v - e2.lo) / (e2.hi - e2.lo)) * (H - T - B);
+  const y = yDe(esc0);
+  ctx.strokeStyle = '#5f5f5f'; ctx.lineWidth = 1; ctx.font = `${10 * k}px Arial`; ctx.fillStyle = '#111';
+  for (let i = 0; i <= 5; i++) {
+    const v = lo + (hi - lo) * i / 5, yy = y(v);
+    ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - R, yy); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(fmtValor(v), L - 4 * k, yy + 3 * k);
+  }
+  const pasos = Math.min(8, e.diasUsados);
+  for (let i = 0; i <= pasos; i++) {
+    const t = ini + (fin - ini) * i / pasos, xx = x(t), d = new Date(t);
+    ctx.beginPath(); ctx.moveTo(xx, T); ctx.lineTo(xx, H - B); ctx.stroke();
+    ctx.textAlign = i === 0 ? 'left' : i === pasos ? 'right' : 'center';
+    ctx.fillText(`${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:00`, xx, H - B + 12 * k);
+  }
+  const linea = (filas, campo, color, ancho, fy) => {
+    ctx.strokeStyle = color; ctx.lineWidth = ancho * k; ctx.beginPath();
+    let prev = null;
+    filas.forEach(r => {
+      const v = r[campo]; const t = r.t.getTime();
+      if (v == null || isNaN(v) || t < ini) { prev = null; return; }
+      const xx = x(t), yy = fy(v);
+      if (prev && t - prev > 2.5 * 3600e3) ctx.moveTo(xx, yy); else if (prev) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy);
+      prev = t;
+    });
+    ctx.stroke();
+  };
+  if (corr.length) {
+    const cv2 = corr.map(r => r.promedio).filter(v => v != null);
+    const chi = Math.max(100, ...cv2), clo = 0;
+    const y2 = v => T + (1 - (v - clo) / (chi - clo)) * (H - T - B);
+    linea(corr, 'promedio', '#2fbf3f', 1.2, y2);
+    ctx.fillStyle = '#1b7a26'; ctx.textAlign = 'left';
+    for (let i = 0; i <= 4; i++) ctx.fillText(Math.round(clo + (chi - clo) * i / 4) + '', W - R + 4 * k, y2(clo + (chi - clo) * i / 4) + 3 * k);
+  }
+  series.forEach(({ s, filas, color }) => { const fy = yDe(escalas[s.uni]); linea(filas, 'maximo', color + '88', 0.8, fy); linea(filas, 'promedio', color, 1.6, fy); });
+  const xi = x(e.inicio.getTime());
+  if (xi >= L && xi <= W - R) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 1.5 * k; ctx.setLineDash([5 * k, 4 * k]); ctx.beginPath(); ctx.moveTo(xi, T); ctx.lineTo(xi, H - B); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.textAlign = 'left'; ctx.font = `${10 * k}px Arial`;
+  let ly = H - B + 26 * k;
+  series.forEach(({ s, color }) => {
+    ctx.fillStyle = color; ctx.fillRect(L, ly - 7 * k, 14 * k, 3 * k);
+    const e2 = escalas[s.uni], propia = e2 !== esc0 ? `; escala ${fmtValor(e2.lo)} a ${fmtValor(e2.hi)}${s.uni ? ' ' + s.uni : ''}` : '';
+    ctx.fillStyle = '#111'; ctx.fillText(`${s.tagC} · ${s.info.desc || ''} (promedio horario; máximo en tono claro${propia})`, L + 20 * k, ly); ly += 13 * k;
+  });
+  if (corr.length) { ctx.fillStyle = '#2fbf3f'; ctx.fillRect(L, ly - 7 * k, 14 * k, 3 * k); ctx.fillStyle = '#111'; ctx.fillText(`${e.corr} · corriente del equipo [%] (eje derecho)`, L + 20 * k, ly); }
+}
+
+// ----- PPTX: plantilla + JSZip -----
+async function iaAsegurarJSZip() { if (!window.JSZip) await infCargarScript('/static/vendor/jszip.min.js'); }
+function iaXml(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+// Párrafos: lista de líneas; cada línea, lista de trozos [texto, negrita]
+function iaParrafos(lineas) {
+  return lineas.map(runs => `<a:p>${runs.filter(r => r[0] !== '').map(([t, b]) => `<a:r><a:rPr lang="es-CL"${b ? ' b="1"' : ''} dirty="0"/><a:t>${iaXml(t)}</a:t></a:r>`).join('')}<a:endParaRPr lang="es-CL" dirty="0"/></a:p>`).join('');
+}
+// Valor con su unidad: el número en negrita, como en los informes
+function iaRunsValor(txt) {
+  const m = String(txt || '').match(/^\s*(-?[\d.,]+)\s*(.*)$/);
+  return m ? [[m[1], true], [m[2] ? m[2] : '', false]] : [[txt || '', false]];
+}
+// Negrita para los tags de sensores y los números con unidad dentro de un texto
+function iaRunsTexto(linea, tags) {
+  const re = new RegExp(`(${[...tags.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), '-?\\d+(?:[.,]\\d+)?(?=\\s*\\[)'].join('|')})`, 'g');
+  const out = []; let i = 0, m;
+  while ((m = re.exec(linea))) { if (m.index > i) out.push([linea.slice(i, m.index), false]); out.push([m[0], true]); i = m.index + m[0].length; }
+  if (i < linea.length) out.push([linea.slice(i), false]);
+  return out.length ? out : [['', false]];
+}
+function iaPonerTexto(xml, idx, parrafos) {
+  const re = new RegExp(`(<p:sp>(?:(?!</p:sp>).)*?<p:ph [^>]*idx="${idx}"(?:(?!</p:sp>).)*?<a:lstStyle/>)(?:(?!</p:sp>).)*?(</p:txBody>)`, 's');
+  return xml.replace(re, (_, a, b) => a + parrafos + b);
+}
+async function descargarInformeAviso(btn) {
+  const e = iaEstado, c = e.campos;
+  const msg = document.getElementById('iaMsg');
+  if (!e.tipo && !e.editados.has('descripcion')) { if (msg) msg.textContent = 'Elige el tipo de problema de señal.'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Generando…'; }
+  try {
+    await iaAsegurarJSZip();
+    const res = await fetch('/static/vendor/plantilla_aviso_sap.pptx');
+    if (!res.ok) throw new Error('No se pudo leer la plantilla');
+    const zip = await JSZip.loadAsync(await res.arrayBuffer());
+    let xml = await zip.file('ppt/slides/slide1.xml').async('string');
+    const sens = e.sens || iaSensores();
+    const tags = sens.map(s => s.short);
+    xml = xml.replace(/(type="datetime4"><a:rPr[^>]*\/>(?:<a:pPr\/>)?<a:t>)[^<]*(<\/a:t>)/, `$1${iaFechaLarga(new Date())}$2`);
+    xml = iaPonerTexto(xml, 28, iaParrafos([[[c.equipo, false]]]));
+    xml = iaPonerTexto(xml, 29, iaParrafos([[[c.componente, false]]]));
+    xml = iaPonerTexto(xml, 30, iaParrafos([[[c.fecha, false]]]));
+    xml = iaPonerTexto(xml, 31, iaParrafos([[[tags.join(' '), true]]]));
+    xml = iaPonerTexto(xml, 32, iaParrafos([iaRunsValor(c.valorInicio)]));
+    xml = iaPonerTexto(xml, 33, iaParrafos([iaRunsValor(c.normalCon)]));
+    xml = iaPonerTexto(xml, 34, iaParrafos([iaRunsValor(c.normalSin)]));
+    xml = iaPonerTexto(xml, 37, iaParrafos(String(c.descripcion).split('\n').map(l => iaRunsTexto(l, tags))));
+    xml = iaPonerTexto(xml, 36, iaParrafos([[['   ' + c.acciones, false]]]));
+    xml = iaPonerTexto(xml, 38, iaParrafos([[[c.aviso, true]]]));
+    xml = iaPonerTexto(xml, 39, iaParrafos([[[c.creacion, false]]]));
+    xml = iaPonerTexto(xml, 40, iaParrafos([[[c.textoBreve, false]]]));
+    xml = iaPonerTexto(xml, 42, iaParrafos([[[c.prioridad, false]]]));
+    zip.file('ppt/slides/slide1.xml', xml);
+    // Gráfico en alta resolución, con la proporción del recuadro de la plantilla
+    const cv = document.createElement('canvas'); cv.width = 1600; cv.height = 604;
+    iaDibujar(cv);
+    const jpg = cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+    zip.file('ppt/media/image3.jpeg', jpg, { base64: true });
+    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE' });
+    const nombre = `Problema de señal - ${c.equipo} - ${tags.join(' ')}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.pptx';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = nombre;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    if (msg) msg.textContent = 'Descargado: ' + nombre;
+  } catch (err) {
+    if (msg) msg.textContent = 'No se pudo generar el informe: ' + err.message;
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '⬇ Descargar PPTX'; }
 }
 
 // Abre el equipo de un sensor, lo marca en la selección y muestra su tabla
