@@ -580,6 +580,9 @@ def evaluar_tag(tag: str, puntos: List[list], lim: dict, corriente: Optional[Lis
         if sin_senal:
             add("fija", "crit", f"corriente en {v:.2f} por {(b - a)/60:.0f} min con el tripper operando (otros boguies o carga en C150APIL:WIT){extra}: "
                 "sin señal o boguie detenido", a, b, f"> {umbral:g} con el tripper operando")
+            # Los demás boguies sí traen datos: no es una pérdida de PI aunque otras señales de la
+            # planta queden fijas en el mismo tramo (12 h completas)
+            probs[-1]["no_perdida_pi"] = True
             continue
         add("fija", "crit", f"señal fija en {v:.2f} por {(b - a)/60:.0f} min{extra}", a, b,
             f"variar > {tol:g} en {fija_seg/60:.0f} min")
@@ -706,7 +709,9 @@ def evaluar_boguie(tag: str, puntos: List[list], hermanos: Dict[str, list], umbr
     return dict(regla="par", nivel="warn",
                 detalle=f"{'sobre' if d > 0 else 'bajo'} la mediana de los demás boguies por {abs(d):.1f} % en la última hora "
                         "(fuera de lo habitual: los boguies llevan la misma carga)",
-                desde=_fmt(fin - 3600), hasta=_fmt(fin), activo=fin >= ref_fin - 3600, limite=f"± {tol:g} % de la mediana de los demás")
+                # activo: es el estado de los últimos datos del boguie (si los archivos se atrasan, eso lo
+                # informa «sin datos»; antes quedaba como resuelto apenas otras señales llegaban más nuevas)
+                desde=_fmt(fin - 3600), hasta=_fmt(fin), activo=True, limite=f"± {tol:g} % de la mediana de los demás")
 
 
 def _par_con_falla_propia(par: str, por_tag: dict, tabla_limites, corriente, ref_fin) -> bool:
@@ -1003,7 +1008,8 @@ def _seg(s: str) -> float:
 
 
 def _marcar_perdida_pi(listas: List[List[dict]]) -> None:
-    fijas = [p for probs in listas for p in probs if p.get("regla") == "fija" and p.get("desde") and p.get("hasta")]
+    fijas = [p for probs in listas for p in probs if p.get("regla") == "fija" and p.get("desde") and p.get("hasta")
+             and not p.get("no_perdida_pi")]
     tramos = [(_seg(p["desde"]), _seg(p["hasta"])) for p in fijas]
     for p, (a, b) in zip(fijas, tramos):
         juntas = sum(1 for a2, b2 in tramos if abs(a2 - a) <= PERDIDA_PI_TOL_SEG and abs(b2 - b) <= PERDIDA_PI_TOL_SEG)
