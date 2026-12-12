@@ -50,6 +50,7 @@ ALTER TABLE resumenes ADD COLUMN IF NOT EXISTS promedio_con_carga DOUBLE PRECISI
 
 -- Avisos SAP de sensores (solo inserción: la última fila de cada señal manda).
 -- accion = 'abrir' (con numero) deja la señal con aviso abierto; 'solucionar' lo cierra.
+-- El orden de los eventos es el id; creado_en es la fecha de apertura (la de creación en SAP si se ingresó).
 CREATE TABLE IF NOT EXISTS avisos_sap (
     id BIGSERIAL PRIMARY KEY,
     tag TEXT NOT NULL,

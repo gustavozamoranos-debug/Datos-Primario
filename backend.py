@@ -21,6 +21,7 @@ import ctypes
 import httpx
 import shutil
 from datetime import datetime, date, timedelta
+from zoneinfo import ZoneInfo
 from typing import List, Optional
 
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
@@ -961,6 +962,8 @@ def calidad_feedback_lista():
 # (accion «abrir» con su número de aviso, o «solucionar»). La última fila de cada señal manda: si es
 # «abrir», la señal tiene un aviso abierto y sale del panel de problemas de señal y del de alarmas.
 # La tabla es chica y solo este servidor la escribe: se lee una vez y queda en memoria hasta el próximo cambio.
+# El orden de los eventos es el de inserción (id). «creado_en» es la fecha de apertura del aviso: la de
+# creación en SAP si se ingresó (mediodía de Chile de ese día) o la del registro en la web.
 AVISO_ACCIONES = {"abrir", "solucionar"}
 AVISOS_SOLUCIONADOS_DIAS = 30
 _avisos_cache = {"t": 0.0, "filas": None}
@@ -970,7 +973,7 @@ def _avisos_filas() -> list:
     if time.time() - _avisos_cache["t"] < 3600 and _avisos_cache["filas"] is not None:
         return _avisos_cache["filas"]
     try:
-        filas = _fetch_all(lambda: supabase.table("avisos_sap").select("*").order("creado_en").order("id"))
+        filas = _fetch_all(lambda: supabase.table("avisos_sap").select("*").order("id"))
     except Exception as e:
         print(f"WARN avisos_sap: {type(e).__name__}: {e}")
         return _avisos_cache["filas"] or []
@@ -1012,8 +1015,9 @@ def avisos_lista():
 
 @app.post("/api/avisos")
 def avisos_guardar(datos: dict = Body(...)):
-    """Registra un evento de aviso: {tag, accion: abrir|solucionar, numero?, detalle?, nivel?}.
-    «abrir» exige el número de aviso SAP; «abrir» sobre una señal con aviso abierto cambia el número."""
+    """Registra un evento de aviso: {tag, accion: abrir|solucionar, numero?, detalle?, nivel?, fecha_sap?}.
+    «abrir» exige el número de aviso SAP; «abrir» sobre una señal con aviso abierto cambia el número.
+    fecha_sap (AAAA-MM-DD, opcional): fecha de creación del aviso en SAP, queda como fecha de apertura."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     tag = str(datos.get("tag") or "").strip().upper()
@@ -1025,6 +1029,15 @@ def avisos_guardar(datos: dict = Body(...)):
         raise HTTPException(status_code=400, detail="Falta el número de aviso")
     fila = dict(tag=tag, accion=accion, numero=numero or None,
                 detalle=str(datos.get("detalle") or "")[:500] or None, nivel=str(datos.get("nivel") or "")[:20] or None)
+    fecha_sap = str(datos.get("fecha_sap") or "").strip()
+    if accion == "abrir" and fecha_sap:
+        try:
+            d = date.fromisoformat(fecha_sap)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Fecha SAP inválida, usa AAAA-MM-DD")
+        if d > datetime.now(ZoneInfo("America/Santiago")).date() or d.year < 2015:
+            raise HTTPException(status_code=400, detail="La fecha SAP no puede ser futura ni anterior a 2015")
+        fila["creado_en"] = datetime(d.year, d.month, d.day, 12, tzinfo=ZoneInfo("America/Santiago")).isoformat()
     _ejecutar(supabase.table("avisos_sap").insert(fila, returning=ReturnMethod.minimal))
     _avisos_cache.update(t=0.0)
     return {"ok": True}

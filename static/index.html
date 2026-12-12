@@ -236,6 +236,9 @@ button.con-problemas { background: #4f46e5 !important; }
 #avisoForm .af-btns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
 #avisoForm .af-btns button { font-size: 0.8rem; padding: 4px 10px; }
 #avisoForm .af-err { color: #b91c1c; font-size: 0.78rem; margin-top: 4px; }
+#avisoForm .af-fecha { display: block; margin-top: 6px; font-size: 0.78rem; color: #334155; }
+#avisoForm .af-fecha span { color: var(--muted); }
+#avisoForm .af-fecha input { margin-top: 2px; font-size: 0.85rem; padding: 4px 6px; }
 .av-seccion { margin-bottom: 18px; }
 .hours-table.av-tabla { table-layout: auto; margin-top: 4px; }
 .hours-table.av-tabla th:first-child, .hours-table.av-tabla td:first-child { width: auto; white-space: nowrap; }
@@ -5916,12 +5919,18 @@ function avisosRefrescar() {
 function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
   cerrarFormAviso();
   const info = infoSensorGlobal(tag);
+  // Al cambiar el número se conserva la fecha de apertura que ya tenía
+  const prev = numeroActual ? avisoDe(tag) : null;
+  const fPrev = prev ? fechaUTC(prev.abierto_en || prev.creado_en) : null;
+  const fechaPrevia = fPrev ? fechaLocalStr(fPrev) : '';
   const f = document.createElement('div');
   f.id = 'avisoForm';
   f.onclick = e => e.stopPropagation();
   f.innerHTML = `<h4>${numeroActual ? 'Cambiar número de aviso' : 'Registrar aviso SAP'} · ${escHtml(info.short || tag)}</h4>
     <div class="af-det">${escHtml(nombreEquipoDeTag(tag))}${detalle ? ' · ' + escHtml(detalle) : ''}</div>
     <input id="avisoNumero" type="text" inputmode="numeric" maxlength="30" placeholder="N° de aviso (ej. 10458231)" value="${escHtml(numeroActual || '')}" autocomplete="off">
+    <label class="af-fecha">Fecha de creación en SAP <span>(opcional)</span>
+      <input id="avisoFecha" type="date" max="${fechaLocalStr(new Date())}" value="${escHtml(fechaPrevia)}"></label>
     <div class="af-err" id="avisoErr"></div>
     <div class="af-btns"><button type="button" onclick="cerrarFormAviso()">Cancelar</button><button type="button" id="avisoGuardar" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8;">Guardar</button></div>`;
   document.body.appendChild(f);
@@ -5930,7 +5939,7 @@ function abrirFormAviso(tag, detalle, nivel, btn, numeroActual) {
   const top = r.bottom + f.offsetHeight + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - f.offsetHeight - 4);
   f.style.left = left + 'px'; f.style.top = top + 'px';
   const inp = f.querySelector('#avisoNumero');
-  const guardar = () => guardarAviso(tag, inp.value, detalle, nivel);
+  const guardar = () => guardarAviso(tag, inp.value, detalle, nivel, f.querySelector('#avisoFecha').value);
   f.querySelector('#avisoGuardar').onclick = guardar;
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') guardar(); else if (e.key === 'Escape') cerrarFormAviso(); });
   inp.focus(); inp.select();
@@ -5949,14 +5958,16 @@ async function postAviso(cuerpo) {
   }
   return error || 'error';
 }
-async function guardarAviso(tag, numero, detalle, nivel) {
+async function guardarAviso(tag, numero, detalle, nivel, fechaSap) {
   numero = String(numero || '').replace(/\s+/g, '');
   const err = document.getElementById('avisoErr'), btn = document.getElementById('avisoGuardar');
   if (!numero) { if (err) err.textContent = 'Ingresa el número de aviso.'; return; }
+  fechaSap = /^\d{4}-\d{2}-\d{2}$/.test(fechaSap || '') ? fechaSap : '';
+  if (fechaSap && fechaSap > fechaLocalStr(new Date())) { if (err) err.textContent = 'La fecha de SAP no puede ser futura.'; return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
   const previo = avisoDe(tag);
   if (previo && !detalle) detalle = previo.detalle;   // al cambiar el número se conserva el problema original
-  const error = await postAviso({ tag, accion: 'abrir', numero, detalle, nivel });
+  const error = await postAviso({ tag, accion: 'abrir', numero, detalle, nivel, ...(fechaSap ? { fecha_sap: fechaSap } : {}) });
   if (error) {
     if (err) err.textContent = 'No se pudo guardar: ' + error;
     if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
@@ -5966,7 +5977,8 @@ async function guardarAviso(tag, numero, detalle, nivel) {
   // Se aplica de inmediato y luego se confirma con el servidor
   const T = String(tag).toUpperCase();
   avisosAbiertos = avisosAbiertos.filter(a => a !== previo && a.tag !== T);
-  avisosAbiertos.push({ tag: T, numero, detalle, nivel, accion: 'abrir', creado_en: new Date().toISOString(), abierto_en: new Date().toISOString() });
+  const apertura = (fechaSap ? new Date(fechaSap + 'T12:00:00') : new Date()).toISOString();
+  avisosAbiertos.push({ tag: T, numero, detalle, nivel, accion: 'abrir', creado_en: apertura, abierto_en: apertura });
   avisosRefrescar();
   cargarAvisos();
 }
@@ -6034,7 +6046,7 @@ function htmlTablaAvisos(items, solucionados) {
       <td style="text-align:left;">${escHtml(desc || a.info.short)}</td>
       <td class="av-num" style="text-align:left;">${escHtml(a.numero || '-')}${solucionados ? '' : `<button type="button" title="Cambiar el número de aviso" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this, '${escHtml(jsStr(a.numero || ''))}')">✎</button>`}</td>
       <td style="text-align:left;white-space:normal;">${escHtml(a.detalle || '')}</td>
-      <td style="white-space:nowrap;">${abierto ? horaActualizado(abierto) : '-'}<div class="pa-sub">${diasDesde(a.abierto_en || a.creado_en)}</div></td>
+      <td style="white-space:nowrap;">${abierto ? `${String(abierto.getDate()).padStart(2, '0')}-${String(abierto.getMonth() + 1).padStart(2, '0')}-${abierto.getFullYear()}` : '-'}<div class="pa-sub">${diasDesde(a.abierto_en || a.creado_en)}</div></td>
       ${solucionados ? `<td style="white-space:nowrap;">${horaActualizado(fechaUTC(a.solucionado_en))}</td>`
         : `<td>${va ? fmtValor(va.v) + (m && m[2] ? ' ' + escHtml(m[2]) : '') : '-'}<div class="pa-sub">${va ? va.t : ''}</div></td>
       <td><button type="button" class="av-inf" title="Genera el informe PPTX para solicitar el aviso SAP (formato «Equipos en monitoreo especial»)" onclick="event.stopPropagation(); abrirInformeAviso('${t}')">📄 Informe</button><br><button type="button" class="av-ok" title="El sensor quedó reparado: cierra el aviso y la señal vuelve a revisarse en los paneles" onclick="event.stopPropagation(); solucionarAviso('${t}', this)">✓ Solucionado</button></td>`}</tr>`;
