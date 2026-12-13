@@ -1044,25 +1044,28 @@ def _historial_primario():
 def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
+    # Sensores con aviso SAP abierto (o señal forzada en DGM): falla conocida, no entran a ninguna alarma
+    # inteligente. Si el aviso está en una señal clave (ej. corriente), esa alarma no se calcula mientras siga abierto.
     try:
-        try:   # sensores con aviso SAP abierto: falla conocida, no generan alarma
-            con_aviso = {f["tag"] for f in _avisos_estado()["abiertos"]} if supabase else set()
-        except Exception as e:
-            print(f"WARN avisos para alarmas: {type(e).__name__}: {e}")
-            con_aviso = set()
-        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas, _historial_setting() if supabase else None, con_aviso)
+        con_aviso = {(f.get("tag") or "").upper() for f in _avisos_estado()["abiertos"]} if supabase else set()
+    except Exception as e:
+        print(f"WARN avisos para alarmas: {type(e).__name__}: {e}")
+        con_aviso = set()
+    filas_al = [f for f in filas if (f.get("tag") or "").upper() not in con_aviso] if con_aviso else filas
+    try:
+        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas_al, _historial_setting() if supabase else None, con_aviso)
     except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
     # Chancador primario: detenciones, estándares y riesgo mecánico (panel propio + alarmas en el panel general)
     try:
-        prim = primario_eventos.evaluar_primario(filas, _historial_primario() if supabase else None)
+        prim = primario_eventos.evaluar_primario(filas_al, _historial_primario() if supabase else None)
         data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
         data["primario"] = prim
     except Exception as e:
         print(f"WARN primario: {type(e).__name__}: {e}")
         data["primario"] = dict(disponible=False, motivo=f"Error al evaluar: {type(e).__name__}")
-    del filas
+    del filas, filas_al
     _calidad_cache.update(t=time.time(), data=data)
     _liberar_memoria()
     return data
