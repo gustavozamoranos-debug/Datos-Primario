@@ -4602,20 +4602,29 @@ function infTurnoEn(fecha, hora) {
   if (hora >= 7 && hora < 19) return infTurno('dia', fecha);
   return infTurno('noche', hora >= 19 ? fecha : infSumarDias(fecha, -1));
 }
-// El turno en curso y los 4 anteriores (/api/alarmas_base solo entrega los últimos días)
+// Los datos crudos de PI cubren solo las últimas 12 h (CRUDOS_HORAS del backend), lo mismo que dura un turno.
+// Por eso el informe de un turno terminado se puede generar solo al cierre, hasta INF_GRACIA_MIN minutos
+// después de que termina: más tarde los gráficos ya no tienen los crudos de todo el turno y quedan con el
+// promedio horario (líneas rectas que esconden los peaks). El turno en curso se puede generar siempre (parcial).
+const INF_GRACIA_MIN = 60;
+// El turno en curso y, durante la primera hora después del cambio de turno, el que acaba de terminar
 function infTurnosRecientes() {
   const a = infAhoraPlanta();
-  let t = infTurnoEn(a.fecha, a.hora);
+  const t = infTurnoEn(a.fecha, a.hora);
   const out = [t];
-  for (let i = 0; i < 4; i++) { t = t.tipo === 'dia' ? infTurno('noche', infSumarDias(t.fecha, -1)) : infTurno('dia', t.fecha); out.push(t); }
+  const minDesdeCambio = ((a.hora - (t.tipo === 'dia' ? 7 : 19) + 24) % 24) * 60 + a.min;
+  if (minDesdeCambio < INF_GRACIA_MIN) out.push(t.tipo === 'dia' ? infTurno('noche', infSumarDias(t.fecha, -1)) : infTurno('dia', t.fecha));
   return out;
 }
-let infTurnoSel = null;   // clave del turno elegido en el panel (por defecto, el último turno terminado)
+let infTurnoSel = null;   // clave del turno elegido en el panel (por defecto, el turno recién terminado si aún se puede)
 function htmlSelectorInforme() {
   const ts = infTurnosRecientes();
-  if (!ts.find(t => t.clave === infTurnoSel)) infTurnoSel = ts[1].clave;
-  return `<label title="Turno día 07:00–18:59 · turno noche 19:00–06:59 (hora de Chile)">Traspaso de turno:
-      <select onchange="infTurnoSel=this.value">${ts.map((t, i) => `<option value="${t.clave}" ${t.clave === infTurnoSel ? 'selected' : ''}>${escHtml(t.nombre)}${i === 0 ? ' (en curso)' : ''}</option>`).join('')}</select></label>
+  if (!ts.find(t => t.clave === infTurnoSel)) infTurnoSel = (ts[1] || ts[0]).clave;
+  const hCambio = ts[0].tipo === 'dia' ? '07' : '19', hLimite = inf2(Number(hCambio) + INF_GRACIA_MIN / 60);
+  const ayuda = ts[1] ? `El informe del turno que terminó se puede generar hasta las ${hLimite}:00; después los datos crudos ya no cubren todo el turno.`
+    : `El informe de un turno se genera al cierre, entre las ${ts[0].tipo === 'dia' ? '19' : '07'}:00 y las ${ts[0].tipo === 'dia' ? '20' : '08'}:00: los datos crudos cubren solo las últimas 12 h.`;
+  return `<label title="Turno día 07:00–18:59 · turno noche 19:00–06:59 (hora de Chile). ${ayuda}">Traspaso de turno:
+      <select onchange="infTurnoSel=this.value">${ts.map((t, i) => `<option value="${t.clave}" ${t.clave === infTurnoSel ? 'selected' : ''}>${escHtml(t.nombre)}${i === 0 ? ' (en curso, parcial)' : ' (recién terminado)'}</option>`).join('')}</select></label>
     <button type="button" class="pa-informe" onclick="generarInformeTurnoPDF('chancado', this)" title="PDF de traspaso de turno de Chancado (CH-A-AA): chancador primario con sus eventos y estándares, alarmas por equipo en orden de importancia, avisos SAP abiertos">📄 PDF Chancado</button>
     <button type="button" class="pa-informe" onclick="generarInformeTurnoPDF('ripios', this)" title="PDF de traspaso de turno de Ripios: Rotopala, alarmas por equipo en orden de importancia, avisos SAP abiertos">📄 PDF Ripios</button>`;
 }
@@ -5092,7 +5101,17 @@ async function generarInformeTurnoPDF(zona, btn) {
   const txtBtn = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'Preparando…'; }
   try {
-    const turno = infTurnosRecientes().find(t => t.clave === infTurnoSel) || infTurnosRecientes()[1];
+    const ts = infTurnosRecientes();
+    const turno = ts.find(t => t.clave === infTurnoSel);
+    if (!turno) {
+      // El turno elegido ya pasó la hora de gracia (la página quedó abierta): sin crudos de todo el turno
+      alert(`El informe de un turno terminado se genera solo hasta ${INF_GRACIA_MIN} minutos después del cambio de turno: `
+        + 'después los datos crudos de PI (últimas 12 h) ya no cubren todo el turno y los gráficos quedan incompletos. '
+        + 'Elige el turno en curso.');
+      infTurnoSel = ts[0].clave;
+      if (typeof renderPanelAlarmas === 'function') renderPanelAlarmas();
+      return;
+    }
     const [D] = await Promise.all([infDatos(zona, turno), infAsegurarJsPDF()]);
     abrirFormFlujo(D);
   } catch (e) {
