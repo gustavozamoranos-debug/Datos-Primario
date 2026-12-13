@@ -1866,7 +1866,57 @@ const PLANTA_SENSORES = [
   ["S140CR004:T5", "Temperatura devanado motor T5", "°C", "S140CR004", "temperaturas"],
   ["S140CR004:T6", "Temperatura devanado motor T6", "°C", "S140CR004", "temperaturas"],
   ["S140CR004:T7", "Temperatura devanado motor T7", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T8", "Temperatura devanado motor T8", "°C", "S140CR004", "temperaturas"]
+  ["S140CR004:T8", "Temperatura devanado motor T8", "°C", "S140CR004", "temperaturas"],
+  // Alimentadores (feeders): pantalla «Alimentadores» de ProcessBook, macro ListarTagsFeeders (13-12-2026).
+  // Corriente, velocidad, temperatura del estanque de aceite, atollo (LSHH) y pull cords de cada alimentador.
+  // Las velocidades que ya estaban en su chancador se comparten en PLANTA_COMPARTIDOS.
+  ["S130FE002011:FE002011_AI", "FE002 Corriente Motor Alimentador", "%", "130FE002", "corriente"],
+  ["S130FE002:TIT081", "FE002 Temperatura Estanque Aceite Alimentador", "°C", "130FE002", "temperaturas"],
+  ["S140FE002:LSHH084", "FE002 ATOLLO", "", "130FE002", "estado"],
+  ["S140FE002:HSS083A", "FE002 Pull cord A", "", "130FE002", "estado"],
+  ["S140FE002:HSS083B", "FE002 Pull cord B", "", "130FE002", "estado"],
+  ["S140FE002:SIT081", "FE002 Velocidad cero de Alimentador", "%", "130FE002", "velocidad"],
+  ["S130FE003011:FE003011_AI", "FE003 Corriente Motor Alimentador", "%", "130FE003", "corriente"],
+  ["S130FE003:TIT091", "FE003 Temperatura Estanque Aceite", "°C", "130FE003", "temperaturas"],
+  ["S140FE003:LSHH094", "FE003 ATOLLO", "", "130FE003", "estado"],
+  ["S140FE003:HSS093A", "FE003 Pull cord A", "", "130FE003", "estado"],
+  ["S140FE003:HSS093B", "FE003 Pull cord B", "", "130FE003", "estado"],
+  ["S130FE004:TIT001", "FE004 TIT001 Temperatura Estanque Aceite Alimentador", "%", "130FE004", "temperaturas"],
+  ["S140FE004:LSHH004", "FE004 ATOLLO", "", "130FE004", "estado"],
+  ["S140FE004:HSS003A", "FE004 Pull cord A", "", "130FE004", "estado"],
+  ["S140FE004:HSS003B", "FE004 Pull cord B", "", "130FE004", "estado"],
+  ["S130FE005:TIT011", "FE005 Temperatura Estanque Aceite Alimentador", "%", "130FE005", "temperaturas"],
+  ["S140FE005:LSHH014", "FE005 ATOLLO", "", "130FE005", "estado"],
+  ["S140FE005:HSS013A", "FE005 Pull cord A", "", "130FE005", "estado"],
+  ["S140FE005:HSS013B", "FE005 Pull cord B", "", "130FE005", "estado"],
+  ["S130:FE006011_AI", "CORRIENTE MOTOR FE006011", "%", "130FE006", "corriente"],
+  ["S140CV006:LSHH041", "CV006 ATOLLO", "", "130FE006", "estado"],
+  ["S130:TIT101", "TEMP TK ACEITE MTR FE006", "°C", "130FE006", "temperaturas"],
+  ["S140FE006:HSS103A", "FE006 Pull cord A", "", "130FE006", "estado"],
+  ["S140FE006:HSS103B", "FE006 Pull cord B", "", "130FE006", "estado"],
+  ["S130:FE007011_AI", "CORRIENTE MOTOR FE007011", "%", "130FE007", "corriente"],
+  ["S140FE007:LSHH114", "FE007 ATOLLO", "", "130FE007", "estado"],
+  ["S130:TIT111", "TEMP TK ACEITE MTR FE007", "°C", "130FE007", "temperaturas"],
+  ["S140FE007:HSS113A", "FE007 Pull cord A", "", "130FE007", "estado"],
+  ["S140FE007:HSS113B", "FE007 Pull cord B", "", "130FE007", "estado"],
+  ["S145FE010:LSHH024", "FE010 ATOLLO", "", "145FE010", "estado"],
+  ["S145FE011:LSHH044", "FE011 ATOLLO", "", "145FE011", "estado"],
+  ["S145FE012:LSHH064", "FE012 ATOLLO", "", "145FE012", "estado"],
+  ["S145FE013:LSHH084", "FE013 ATOLLO", "", "145FE013", "estado"],
+  ["S145:FE014011_AI", "CORRIENTE MOTOR FE014011", "%", "145FE014", "corriente"],
+  ["S145FE014:LSHH104", "FE014 ATOLLO", "", "145FE014", "estado"],
+  ["S145:FE015011_AI", "CORRIENTE MOTOR FE015011", "%", "145FE015", "corriente"],
+  ["S145FE015:LSHH124", "FE015 ATOLLO", "", "145FE015", "estado"],
+  ["S147FE018:SIT052", "FE018 Velocidad cero correa", "%", "147FE018", "velocidad"],
+  ["S147FE018:LSHH056", "FE018 ATOLLO", "", "147FE018", "estado"],
+  ["S147FE019:SIT062", "FE019 Velocidad cero correa", "%", "147FE019", "velocidad"],
+  ["S147FE019:LSHH066", "FE019 ATOLLO", "", "147FE019", "estado"],
+  ["S147:FE020012_AI", "CORRIENTE MOTOR FE020012", "%", "147FE020", "corriente"],
+  ["S147FE020:SIT072", "FE020 Velocidad cero correa", "%", "147FE020", "velocidad"],
+  ["S147FE020:LSHH076", "FE020 ATOLLO", "", "147FE020", "estado"],
+  ["C120FE001:CPDA", "120FE001 Condición de Partida y funcionando", "", "120FE001", "estado"],
+  ["S120FE001:CPDA", "FE001 Condición de Partida", "", "120FE001", "estado"],
+  ["S120FE001:LSHH043", "FE001 ATOLLO", "", "120FE001", "estado"],
 ];
 Object.entries({ ...CHANCADORES_SEC, ...CHANCADORES_TER }).forEach(([eq, [lit]]) => {
   if (!PLANTA_SENSORES.some(r => r[3] === eq && r[4] === 'nivel'))
@@ -2201,13 +2251,17 @@ const PLANTA_GRUPOS = {
   correasChanc: { label: 'Correas', tipo: 'Correa',
     eqs: ['120CV001', '130CV002', '140CV007', '140CV008', '145CV010', '145CV011', '145CV012', '145CV022', '147CV013', '147CV014', '147CV015',
           '147CV023', '150CV017', '150CV018', '160CV019', '160CV020', '160CV021', '160TB02'] },
+  alimentadores: { label: 'Alimentadores', tipo: 'Alimentador',
+    eqs: ['120FE001', '130FE002', '130FE003', '130FE004', '130FE005', '130FE006', '130FE007', '145FE010', '145FE011', '145FE012', '145FE013', '145FE014', '145FE015', '147FE018', '147FE019', '147FE020'] },
   tambores: { label: 'Tambores acidificadores', eqs: ['150AD001', '150AD002', '150AD003'], tipo: 'Tambor acidificador' },
 };
 // Prefijos para pedir al servidor solo los tags de estos equipos: el tag completo, con ':' y otros
 // separadores como '_' (en la búsqueda '_' calza con cualquier carácter: "S140_CV008" -> "S140:CV008_II")
 // Sensores que también se muestran en otros equipos: las correas 160 comparten el pesómetro del
 // apilador C150APIL:WIT (Gustavo, 02-12-2026)
-const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021', '160TB02'], 'S130CV003:WIT026': ['S140CR003'], 'S140CV004:WIT126': ['S140CR004'] };
+const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021', '160TB02'], 'S130CV003:WIT026': ['S140CR003'], 'S140CV004:WIT126': ['S140CR004'],
+  // Velocidades de los alimentadores: siguen en su chancador y también se ven en el alimentador
+  'S130FE002:SIT081': ['130FE002'], 'S130FE003:SIT091': ['130FE003'], 'S130FE004011:FE004011_AI': ['130FE004'], 'S130FE004:SIT001': ['130FE004'], 'S130FE005011:FE005011_AI': ['130FE005'], 'S130FE005:SIT011': ['130FE005'], 'S145FE010:SIT021': ['145FE010'], 'S145FE011:SIT041': ['145FE011'], 'S145FE012:SIT061': ['145FE012'], 'S145FE013:SIT081': ['145FE013'], 'S145FE014:SIT101': ['145FE014'], 'S145FE015:SIT121': ['145FE015'], 'S120FE001:SIT040': ['120FE001'] };
 function esDeEquipo(r, eq, conCompartidos = true) {
   return r[3] === eq || (conCompartidos && (PLANTA_COMPARTIDOS[r[0]] || []).includes(eq));
 }
@@ -2455,6 +2509,7 @@ EQUIPOS.forEach(e => { if (!e.area) e.area = 'chancado'; });
 // Secciones del selector y sus subcategorías
 const AREAS = [
   { id: 'chancado', label: 'Chancado', grupos: [['', ['primario']],
+    ['Alimentadores', ['alimentadores', ...PLANTA_GRUPOS.alimentadores.eqs]],
     ['Chancadores secundarios', ['chancSec', ...PLANTA_GRUPOS.chancSec.eqs]],
     ['Chancadores terciarios', ['chancTer', ...PLANTA_GRUPOS.chancTer.eqs]],
     ['Harneros secundarios', ['secundarios', 'S140SN001', 'S140SN002', 'S140SN003']],
@@ -4285,6 +4340,7 @@ const INF_TIPOS = {
 const INF_ZONAS = {
   chancado: { nombre: 'Chancado', sigla: 'CH-A-AA', areas: ['chancado', 'tambores'], foco: 'primario',
     orden: () => [['Chancador primario', ['primario']],
+      ['Alimentadores', PLANTA_GRUPOS.alimentadores.eqs],
       ['Chancadores secundarios', PLANTA_GRUPOS.chancSec.eqs], ['Chancadores terciarios', PLANTA_GRUPOS.chancTer.eqs],
       ['Harneros secundarios', ['S140SN001', 'S140SN002', 'S140SN003']],
       ['Harneros terciarios', ['S145SN005', 'S145SN006', 'S145SN007', 'S145SN008', 'S145SN009', 'S145SN010']],
