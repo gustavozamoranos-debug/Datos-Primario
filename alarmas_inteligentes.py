@@ -31,6 +31,11 @@ señal, y se muestran en el panel de alarmas.
    Con el tambor operando (sin partida), el valor instantáneo (mediana móvil de 5 min) sobre H y sobre su
    nivel habitual (mediana de 6 h). Se cruza con la corriente del motor, el tonelaje de la correa y la
    velocidad (RPM), valores instantáneos y promedio, para separar causas operacionales de mecánicas.
+
+5. Corriente de motores de correas (chancado, aglomerado, 160 y 220)
+   Sobreconsumo: un motor sobre 100 % sostenido (30 s o más) o con un peak fuerte (110 % o más), fuera de
+   la partida; se avisa apenas llega el dato. Peaks reiterados: toques breves sobre 100 % que se repiten
+   (3 o más en 60 min). Se cruzan con los demás motores de la correa y con el tonelaje.
 """
 import re
 from bisect import bisect_left, bisect_right
@@ -1168,6 +1173,273 @@ def evaluar_diferencial(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optiona
                 g_desde=g_a, g_hasta=t_fin, series=series)
 
 
+# ===== Corriente de motores de correas: sobreconsumo (> 100 %) y peaks reiterados =====
+# Corriente de cada motor en % de su nominal. Dos alarmas por correa (Gustavo, 13-12-2026):
+#  - Sobreconsumo: el motor sobre 100 % de forma sostenida (CORREA_SOBRE_SEG o más) o con un peak fuerte
+#    (CORREA_FUERTE o más, en 2 lecturas o más), fuera de la partida. Se informa apenas llega el dato y el
+#    navegador lo avisa al tiro (aviso emergente del panel de alarmas).
+#  - Peaks reiterados: toques breves sobre 100 % que se repiten (CORREA_PEAKS_N o más en 60 min), con
+#    rearme bajo CORREA_REARME, como en los chancadores.
+# Se cruza con los demás motores de la correa (si suben todos es carga; si sube uno solo, desbalance: ver
+# el diferencial entre motores) y con el tonelaje de la correa cuando tiene pesómetro.
+# Datos 07-12 al 13-12-2026: las 120-CV-001 andan en 84 % y tocan 100-104 % por 5-15 s; la 160-CV-020 M2
+# estuvo 330 s sobre 100 % (máx. 109 %); en las partidas hay peaks de 110-120 % por 5-10 s (no se avisan);
+# las 220 y la 160-CV-020 tienen lecturas sueltas de 400-800 % (peaks de señal, se descartan sobre 200 %).
+_M = lambda pref, n: [f"{pref}_M{i}:II" for i in range(1, n + 1)]
+CORREAS_CORRIENTE = {
+    "120CV001": dict(motores=["S120CV001:II", "S120CV001002:II", "S120CV001003:II"], pesometro="S120CV001:WIT014"),
+    "130CV002": dict(motores=["S130CV002:II"], pesometro="S130CV002:WIT076"),
+    "140CV007": dict(motores=["S140CV007:II"]),
+    "145CV010": dict(motores=["S145CV010:II"]),
+    "145CV011": dict(motores=["S145CV011:II"], pesometro="S145CV011:WIT490"),
+    "145CV012": dict(motores=["S145CV01201:II", "S145CV01202:II", "S145CV01203:II"], pesometro="C150APIL:WIT"),
+    "145CV022": dict(motores=["S145CV022:II"]),
+    "147CV013": dict(motores=["S147CV013:II"]),
+    "147CV014": dict(motores=["S147CV014:II"]),
+    "147CV023": dict(motores=["S147CV023:II"]),
+    "150CV017": dict(motores=["S150CV017:II"]),
+    "150CV018": dict(motores=["S150CV018:II"]),
+    "160CV019": dict(motores=_M("S160CV019", 2)),
+    "160CV020": dict(motores=_M("S160CV020", 2)),
+    "160CV021": dict(motores=_M("S160CV021", 2)),
+    "220CV001": dict(motores=_M("S220CV001", 2), pesometro="S220CV005:WIT"),
+    "220CV002": dict(motores=_M("S220CV002", 2), pesometro="S220CV005:WIT"),
+    "220CV003": dict(motores=_M("S220CV003", 2), pesometro="S220CV005:WIT"),
+    "220CV005": dict(motores=_M("S220CV005", 2), pesometro="S220CV005:WIT"),
+    "220CV005A": dict(motores=_M("S220CV005A", 4), pesometro="S220CV005:WIT"),
+    "220CV006": dict(motores=_M("S220CV006", 4), pesometro="S220CV005:WIT"),
+    "220CV007": dict(motores=_M("S220CV007", 2), pesometro="S220CV005:WIT"),
+    "220CV008": dict(motores=_M("S220CV008", 2), pesometro="S220CV005:WIT"),
+}
+CORREA_ON = 10.0            # %: sobre esto el motor está andando
+CORREA_MAX_VALIDO = 200.0   # %: sobre esto es un peak de señal (las 220 y la 160-CV-020 tienen lecturas de 400-800 %)
+CORREA_PARTIDA_SEG = 60     # s tras partir en que los peaks son de partida (más, si sigue sobre 100 %)
+CORREA_SOBRE_SEG = 30       # s: sobre 100 % por esto o más = sobreconsumo
+CORREA_FUERTE = 110.0       # %: peak que se avisa aunque sea breve (con 2 lecturas o más sobre 100 %)
+CORREA_CRIT_SEG = 120       # s: sobreconsumo por esto o más = crítica
+CORREA_CRIT_VALOR = 115.0   # %: o con máximo sobre esto
+CORREA_CRIT_N = 3           # o con esta cantidad de sobreconsumos en los datos en memoria
+CORREA_HUECO_SEG = 600      # s: sin lecturas por más de esto, el tramo sobre 100 % se corta en la última lectura
+CORREA_REARME = 95.0        # %: tras un peak, la corriente debe bajar de esto para contar otro
+CORREA_PEAKS_N = 3          # peaks en 60 min para avisar (advertencia)
+CORREA_PEAKS_CRIT = 6       # peaks en 60 min para crítica (o condición sostenida por PEAKS_CRIT_SEG)
+CORREA_OTRO_ALTO = 90.0     # %: otro motor de la correa sobre esto en el evento = la correa viene cargada
+CORREA_GRAF_SEG = 1800      # s: ±30 min alrededor del evento en el gráfico (peaks: la ventana de 60 min)
+
+
+def _corr_pts(por_tag: Dict[str, dict], tag: str, max_valido: float = None) -> List[list]:
+    return sorted((p for p in (por_tag.get((tag or "").upper()) or {}).get("puntos") or []
+                   if p[1] is not None and (max_valido is None or p[1] <= max_valido)), key=lambda p: p[0])
+
+
+def _partidas_motor(pts: List[list]) -> List[float]:
+    """Instantes en que el motor parte (de detenido a andando)."""
+    out, prev = [], None
+    for t, v in pts:
+        if prev is not None and prev <= CORREA_ON < v:
+            out.append(t)
+        prev = v
+    return out
+
+
+def _tramos_sobre_100(pts: List[list]) -> List[dict]:
+    """Tramos de lecturas seguidas >= 100 % fuera de la partida: inicio, fin, máximo, lecturas."""
+    partidas = _partidas_motor(pts)
+    tramos, cur = [], None
+    for i, (t, v) in enumerate(pts):
+        if v >= 100:
+            if cur is None:
+                j = bisect_right(partidas, t) - 1
+                cur = dict(ini=t, fin=t, max=v, t_max=t, n=1,
+                           partida=j >= 0 and t - partidas[j] < CORREA_PARTIDA_SEG)
+            else:
+                cur["n"] += 1
+                if v > cur["max"]:
+                    cur["max"], cur["t_max"] = v, t
+            # el valor rige hasta la lectura siguiente (PI guarda por excepción), salvo un hueco largo
+            sig = pts[i + 1][0] if i + 1 < len(pts) else t
+            cur["fin"] = sig if sig - t <= CORREA_HUECO_SEG else t
+            cur["activo"] = i + 1 == len(pts)
+        elif cur is not None:
+            tramos.append(cur)
+            cur = None
+    if cur is not None:
+        tramos.append(cur)
+    return [dict(c, dur=c["fin"] - c["ini"]) for c in tramos if not c["partida"]]
+
+
+def _peaks_correa(pts: List[list]) -> List[tuple]:
+    """Peaks >= 100 % (una vez por subida: se rearma bajo CORREA_REARME), fuera de la partida."""
+    partidas = _partidas_motor(pts)
+    peaks, armado = [], True
+    for t, v in pts:
+        j = bisect_right(partidas, t) - 1
+        en_partida = j >= 0 and t - partidas[j] < CORREA_PARTIDA_SEG
+        if v >= 100 and armado and not en_partida:
+            peaks.append((t, v))
+            armado = False
+        if v < CORREA_REARME:
+            armado = True
+    return peaks
+
+
+def _valor_en(pts: List[list], t: float) -> Optional[float]:
+    """Último valor hasta t (vigente hasta CORREA_HUECO_SEG). Sin dato si el archivo de la señal termina antes
+    de t (cada señal se exporta a su hora: la de un motor puede llegar hasta 10 min antes que la de otro)."""
+    if not pts or t > pts[-1][0] + 60:
+        return None
+    i = bisect_right(pts, t, key=lambda p: p[0]) - 1
+    return pts[i][1] if i >= 0 and t - pts[i][0] <= CORREA_HUECO_SEG else None
+
+
+def _cruce_correa(cfg: dict, motores: Dict[str, List[list]], m: str, t: float, por_tag: Dict[str, dict]):
+    """Otros motores de la correa en el instante t y tonelaje frente a la hora previa. Devuelve (texto, ctx)."""
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    partes, ctx = [], {}
+    otros = {n: _valor_en(p, t) for n, p in motores.items() if n != m}
+    sin_dato = [n for n, v in otros.items() if v is None and motores[n]]
+    otros = {n: v for n, v in otros.items() if v is not None}
+    if sin_dato:
+        partes.append(f"sin dato aún de {', '.join(sin_dato)} a esa hora")
+    if otros:
+        ctx["otros_motores"] = {n: round(v, 1) for n, v in otros.items()}
+        lista = ", ".join(f"{n} {fmt(v)} [%]" for n, v in otros.items())
+        if all(v >= CORREA_OTRO_ALTO for v in otros.values()):
+            partes.append(f"los demás motores también vienen altos ({lista}): la correa viene cargada")
+        elif any(v >= CORREA_OTRO_ALTO for v in otros.values()):
+            partes.append(f"demás motores: {lista}")
+        else:
+            partes.append(f"solo este motor sube ({lista}): posible desbalance de carga entre motores, revisar diferencial")
+    pes = cfg.get("pesometro")
+    if pes:
+        w = _corr_pts(por_tag, pes)
+        prev = [v for tt, v in w if t - 3600 <= tt < t - 300]
+        evt = [v for tt, v in w if t - 300 <= tt <= t + 60]
+        if prev and evt:
+            pv, ev = sum(prev) / len(prev), max(evt)
+            ctx["tonelaje"] = dict(tag=pes, evento=round(ev), prom_previo=round(pv))
+            miles = lambda v: f"{v:,.0f}".replace(",", ".")
+            var = (ev - pv) / pv * 100 if pv > 0 else None
+            partes.append(f"tonelaje {miles(ev)} [t/h] (hora previa {miles(pv)} [t/h]"
+                          + (f", {'+' if var >= 0 else ''}{fmt(var, 0)} %)" if var is not None else ")"))
+    return ("; ".join(partes), ctx)
+
+
+CORREA_GRAF_PTS = 200        # puntos por serie en el gráfico (se guarda el máximo de cada tramo: no se pierden los peaks)
+
+
+def _reducir(pts: List[list], a: float, b: float, dec: int = 1) -> List[list]:
+    """Puntos en [a, b], a lo más CORREA_GRAF_PTS (máximo de cada tramo), para no agrandar la respuesta de /api."""
+    paso = max(1.0, (b - a) / CORREA_GRAF_PTS)
+    cajas: Dict[int, list] = {}
+    for t, v in pts:
+        if a <= t <= b:
+            k = int((t - a) // paso)
+            if k not in cajas or v > cajas[k][1]:
+                cajas[k] = [t, round(v, dec) if dec else round(v)]
+    return [cajas[k] for k in sorted(cajas)]
+
+
+def _series_correa(cfg: dict, motores: Dict[str, List[list]], por_tag: Dict[str, dict], a: float, b: float) -> List[dict]:
+    series = [dict(tag=tag, nombre=f"Corriente {n} [%]", eje="vib", puntos=_reducir(motores[n], a, b))
+              for n, tag in zip(motores, cfg["motores"])]
+    pes = cfg.get("pesometro")
+    if pes:
+        w = _reducir(_corr_pts(por_tag, pes), a, b, 0)
+        if w:
+            series.append(dict(tag=pes, nombre=f"Tonelaje {pes} [t/h]", eje="propia", puntos=w))
+    return series
+
+
+def evaluar_corriente_correa(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> List[dict]:
+    nombres = [f"M{i}" for i in range(1, len(cfg["motores"]) + 1)]
+    motores = {n: _corr_pts(por_tag, tag, CORREA_MAX_VALIDO) for n, tag in zip(nombres, cfg["motores"])}
+    if not any(motores.values()):
+        return []
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    nombre = f"{eq[:3]}-CV-{eq[3:].replace('CV', '')}"
+    multi = len(nombres) > 1
+    etiqueta = lambda m: f"motor {m} " if multi else ""
+    out = []
+    # 1) Sobreconsumo: el evento más reciente de la correa (el peor motor si coinciden)
+    eventos = []
+    for m, pts in motores.items():
+        for tr in _tramos_sobre_100(pts):
+            if tr["dur"] >= CORREA_SOBRE_SEG or (tr["max"] >= CORREA_FUERTE and tr["n"] >= 2):
+                eventos.append(dict(tr, motor=m))
+    if eventos:
+        ult = max(eventos, key=lambda e: (e["ini"], e["max"]))
+        # Otros motores con sobreconsumo a la vez (±2 min)
+        juntos = sorted({e["motor"] for e in eventos if e is not ult and abs(e["ini"] - ult["ini"]) <= 120})
+        n_ev = len({(e["motor"], e["ini"]) for e in eventos})
+        crit = ult["dur"] >= CORREA_CRIT_SEG or ult["max"] >= CORREA_CRIT_VALOR or n_ev >= CORREA_CRIT_N
+        dur = ult["dur"]
+        dur_txt = f"{fmt(dur / 60)} min" if dur >= 120 else f"{dur:.0f} s"
+        m = ult["motor"]
+        texto = (f"{nombre}: Consumo de corriente {etiqueta(m)}sobre 100 %: máximo {fmt(ult['max'])} [%] a las "
+                 f"{_iso(ult['t_max'])[11:19]}, {dur_txt} sobre 100 %"
+                 + (" (sigue sobre 100 % en el último dato)" if ult.get("activo") else "") + ".")
+        if juntos:
+            texto += f" También sobre 100 % a la vez: {', '.join(juntos)}."
+        if n_ev > 1:
+            texto += f" {n_ev} sobreconsumos en los datos en memoria (~12 h)."
+        cruce, ctx = _cruce_correa(cfg, motores, m, ult["t_max"], por_tag)
+        if cruce:
+            texto += " " + cruce[0].upper() + cruce[1:] + "."
+        a, b = ult["ini"] - CORREA_GRAF_SEG, ult["fin"] + CORREA_GRAF_SEG
+        out.append(dict(texto=texto, tipo="sobreconsumo_correa", titulo="Consumo de corriente sobre 100 %", contexto=ctx,
+                        equipo=eq, nombre=nombre, motor=m, tag=cfg["motores"][nombres.index(m)],
+                        nivel="crit" if crit else "warn", valor=round(ult["max"], 1), unidad="%",
+                        t=_iso(ult["t_max"]), t_seg=ult["t_max"], inicio=_iso(ult["ini"]), duracion_s=round(dur),
+                        activo=bool(ult.get("activo")), n_eventos=n_ev, simultaneos=juntos,
+                        limite_h=100.0, limite_nombre="100 %", marca="máximo", g_desde=a, g_hasta=b,
+                        series=_series_correa(cfg, motores, por_tag, a, b)))
+    # 2) Peaks reiterados sobre 100 %: el motor con más peaks en 60 min
+    mejor = None
+    for m, pts in motores.items():
+        peaks = _peaks_correa(pts)
+        if len(peaks) < CORREA_PEAKS_N:
+            continue
+        tp = [t for t, _ in peaks]
+        episodio = None   # [inicio, fin, máximo conteo]
+        for i, t in enumerate(tp):
+            n = i + 1 - bisect_left(tp, t - PEAKS_VENTANA)
+            if n < CORREA_PEAKS_N:
+                continue
+            if episodio and t - episodio[1] <= PEAKS_UNIR_SEG:
+                episodio[1], episodio[2] = t, max(episodio[2], n)
+            else:
+                episodio = [t, t, n]
+        if episodio and (mejor is None or (episodio[1], episodio[2]) > (mejor[1][1], mejor[1][2])):
+            mejor = (m, episodio, peaks)
+    if mejor:
+        m, (ini, fin, n_max), peaks = mejor
+        pts = motores[m]
+        en_ep = [(t, v) for t, v in peaks if ini - PEAKS_VENTANA <= t <= fin]
+        t_max, v_max = max(en_ep, key=lambda p: p[1])
+        dur = fin - ini
+        med = _mediana([v for _, v in _en(pts, fin - PEAKS_VENTANA, fin)])
+        crit = n_max >= CORREA_PEAKS_CRIT or dur >= PEAKS_CRIT_SEG
+        texto = (f"{nombre}: Peaks reiterados sobre 100 %{' en motor ' + m if multi else ''}: {n_max} peaks en 60 min "
+                 f"(se avisa desde {CORREA_PEAKS_N}), máximo {fmt(v_max)} [%]"
+                 + (f", corriente mediana {fmt(med)} [%]" if med is not None else "")
+                 + f". Desde las {_iso(ini - PEAKS_VENTANA)[11:16]}"
+                 + (f", sostenido por {fmt(dur / 3600)} h." if dur >= 600 else "."))
+        cruce, ctx = _cruce_correa(cfg, motores, m, fin, por_tag)
+        if cruce:
+            texto += " Al último peak: " + cruce + "."
+        a, b = ini - PEAKS_VENTANA - 600, fin + 600
+        a = max(a, b - 6 * 3600)
+        out.append(dict(texto=texto, tipo="peaks_correa", titulo="Peaks reiterados sobre 100 %", contexto=ctx,
+                        equipo=eq, nombre=nombre, motor=m, tag=cfg["motores"][nombres.index(m)],
+                        nivel="crit" if crit else "warn", valor=n_max, unidad="peaks",
+                        t=_iso(fin), t_seg=fin, inicio=_iso(ini - PEAKS_VENTANA), duracion_h=round(dur / 3600, 2),
+                        umbral=CORREA_PEAKS_N, maximo=round(v_max, 1), mediana=round(med, 1) if med is not None else None,
+                        limite_h=100.0, limite_nombre="100 %", marca="último peak", g_desde=a, g_hasta=b,
+                        series=_series_correa(cfg, motores, por_tag, a, b)))
+    return out
+
+
 # ===== Alza del nivel de mineral en harneros secundarios y terciarios =====
 # El sensor de nivel (LIT) sobre la malla mide la cama de mineral. Con el harnero operando, un alza
 # brusca indica sobrecarga o embancamiento (más alimentación de la que el harnero alcanza a clasificar,
@@ -2092,6 +2364,11 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
                 out.append(d)
         except (ValueError, ZeroDivisionError, TypeError) as e:
             print(f"WARN alarma diferencial {eq}: {type(e).__name__}: {e}")
+    for eq, cfg in CORREAS_CORRIENTE.items():
+        try:
+            out.extend(evaluar_corriente_correa(eq, cfg, por_tag))
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma corriente correa {eq}: {type(e).__name__}: {e}")
     niveles = []
     for eq, cfg in HARNEROS.items():
         try:
