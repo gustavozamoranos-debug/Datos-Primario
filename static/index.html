@@ -728,7 +728,9 @@ function textoAlarma(s) {
 }
 // Corriente de correas (sobreconsumo y peaks reiterados): cada evento nuevo vuelve a avisar, no solo el primero del sensor
 const TIPOS_CORREA = ['sobreconsumo_correa', 'peaks_correa'];
-const claveAviso = s => s.tag + '-' + s.st + (s.intel && TIPOS_CORREA.includes(s.intel.tipo) ? '-' + s.intel.tipo + '-' + s.intel.inicio : '');
+// Nivel de tolvas, buzones y silos (casi vacío o lleno): el tag es el sensor de nivel; equipo_tag ubica el equipo afectado
+const TIPOS_NIVEL = ['nivel_vacio', 'nivel_lleno'];
+const claveAviso = s => s.tag + '-' + s.st + (s.intel && (TIPOS_CORREA.includes(s.intel.tipo) || TIPOS_NIVEL.includes(s.intel.tipo)) ? '-' + s.intel.tipo + '-' + s.intel.inicio : '');
 function checkAndNotify(alerts) {
   if (notifPermission !== 'granted') return;
   const nuevas = alerts.filter(s => !lastNotified.has(claveAviso(s)));
@@ -4012,17 +4014,17 @@ async function cargarAlarmasGlobal() {
         // Vibración de tambores: cuenta hasta el fin del evento (si sigue activo, aunque su máximo sea anterior a la ventana)
         const tbr = x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor';
         if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor', 'resonancia_tambor',
-             'sobreconsumo_correa', 'peaks_correa',
+             'sobreconsumo_correa', 'peaks_correa', 'nivel_vacio', 'nivel_lleno',
              'primario_detencion', 'primario_poste', 'primario_atollo_curso', 'primario_altas_corrientes'].includes(x.tipo)
             && (tbr && x.fin ? x.fin : x.t) < desdeEv) return;
         const tag = canonTag(x.tag);
-        const eqId = equipoIdDeTag(tag);
+        const eqId = equipoIdDeTag(x.equipo_tag ? canonTag(x.equipo_tag) : tag);
         if (!eqId) return;
         const info = infoSensorGlobal(tag);
         const eq = EQUIPOS.find(e => e.id === eqId);
         out.push({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Inteligente', valor: x.valor, horaEvento: horaCorta(x.t), limite: x.limite_h },
-          actual: x.valor, actualizado: null, short: x.tipo === 'diferencial_motores' ? x.nombre : TIPOS_CORREA.includes(x.tipo) ? `${x.nombre} ${x.motor}` : info.short,
-          desc: x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo) ? x.titulo : info.desc, eqId, area: eq ? eq.area : 'chancado' });
+          actual: x.valor, actualizado: null, short: x.tipo === 'diferencial_motores' || TIPOS_NIVEL.includes(x.tipo) ? x.nombre : TIPOS_CORREA.includes(x.tipo) ? `${x.nombre} ${x.motor}` : info.short,
+          desc: x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo) || TIPOS_NIVEL.includes(x.tipo) ? x.titulo : info.desc, eqId, area: eq ? eq.area : 'chancado' });
       });
     } catch (e) { console.warn('alarmas inteligentes', e); }
     // Sensores enviados por el usuario desde el panel de problemas de señal
@@ -4274,6 +4276,7 @@ const INF_TIPOS = {
   diferencial_motores: 'Diferencial de corriente entre motores', nivel_harnero: 'Alza de nivel de mineral',
   vib_tambor: 'Vibración del tambor',
   sobreconsumo_correa: 'Consumo de correa sobre 100 %', peaks_correa: 'Peaks reiterados en correa',
+  nivel_vacio: 'Tolva, buzón o silo casi vacío', nivel_lleno: 'Tolva, buzón o silo lleno',
   resonancia_tambor: 'Tambor en zona de resonancia',
   primario_detencion: 'Detención con carga (primario)', primario_poste: 'Trabamiento del poste (primario)',
   primario_atollo_curso: 'Posible atollo en curso (primario)', primario_altas_corrientes: 'Altas corrientes STD-017 (primario)'
@@ -4432,12 +4435,12 @@ async function infDatos(zona, turno) {
       const hastaEv = (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor') && x.fin ? x.fin : x.t;
       if (hastaEv < turno.ini || x.t >= turno.fin) return;
       const tag = canonTag(x.tag);
-      const eqId = equipoIdDeTag(tag);
+      const eqId = equipoIdDeTag(x.equipo_tag ? canonTag(x.equipo_tag) : tag);
       if (!eqId || !enZona(eqId)) return;
       if (alarmaDescartada({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Inteligente', valor: x.valor } })) return;
       // Un evento que empezó antes del turno se cuenta en su primera hora
       const t = x.t < turno.ini ? turno.ini : x.t;
-      inteligentes.push({ x, tag, eqId, area: infAreaDe(eqId), eqNombre: (x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo)) && x.nombre ? infTxt(x.nombre) : infNombreEquipo(eqId, tag),
+      inteligentes.push({ x, tag, eqId, area: infAreaDe(eqId), eqNombre: (x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo) || TIPOS_NIVEL.includes(x.tipo)) && x.nombre ? infTxt(x.nombre) : infNombreEquipo(eqId, tag),
         st: x.nivel === 'crit' ? 'crit' : 'warn', clave: t.slice(0, 10) + '_' + parseInt(t.slice(11, 13), 10), hora: x.t.slice(11, 16) });
     });
   } catch (e) { console.warn('informe: alarmas inteligentes', e); }
@@ -5415,7 +5418,8 @@ function filaCorrienteCorrea(a) {
   const ton = ctx.tonelaje ? `${ctx.tonelaje.evento.toLocaleString('es-CL')} t/h (previo ${ctx.tonelaje.prom_previo.toLocaleString('es-CL')})` : '';
   const sub = (sobre ? `${dur(x.duracion_s)} sobre 100 %${x.activo ? ' (sigue)' : ''}${x.n_eventos > 1 ? ` · ${x.n_eventos} eventos en ~12 h` : ''}`
                      : `${x.valor} peaks en 60 min (se avisa desde ${x.umbral})${x.mediana != null ? ' · mediana ' + fmtValor(x.mediana) + ' %' : ''}`)
-    + (otros ? ` · otros motores ${otros}` : '') + (ton ? ` · ${ton}` : '');
+    + (otros ? ` · otros motores ${otros}` : '') + (ton ? ` · ${ton}` : '')
+    + (ctx.niveles || []).map(n => ` · ${n.recipiente} ${n.punto} ${fmtValor(n.valor)} %${n.estado ? ' (' + n.estado + ')' : ''}`).join('');
   const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
   const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
       <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
@@ -5429,6 +5433,30 @@ function filaCorrienteCorrea(a) {
     <td style="${color}font-weight:600;">${valor}<div class="pa-sub">${horaCorta(x.t)}</div></td>
     <td>${extra}</td>
     <td>${sobre ? '100 %' : `${x.umbral} peaks / 60 min`}</td>
+    <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
+    <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
+}
+// Nivel de tolva, buzón o silo casi vacío (afecta al alimentador, harnero o correa y chancador de abajo) o lleno
+// (riesgo de rebalse o atollo en el chute de la correa que lo llena)
+function filaNivelRecipiente(a) {
+  const x = a.intel;
+  const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
+  const clave = a.tag + '@' + x.tipo;
+  const dur = s => s >= 120 ? fmtValor(s / 60) + ' min' : Math.round(s) + ' s';
+  const sub = `${x.tipo === 'nivel_vacio' ? 'Bajo' : 'Sobre'} ${fmtValor(x.limite_h)} % por ${dur(x.duracion_s)}${x.activo ? ' (sigue)' : ''}`
+    + (x.nivel_previo != null ? ` · hora previa ${fmtValor(x.nivel_previo)} %` : '') + ` · afecta a ${x.equipo_afectado}`
+    + (x.n_eventos > 1 ? ` · ${x.n_eventos} episodios en ~12 h` : '');
+  const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
+  const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(clave)}']=this.open" onclick="event.stopPropagation()">
+      <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
+      <div>${graficoAnilloRebote(x)}</div>
+    </details>`;
+  return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: nivel del recipiente cruzado con el alimentador, el equipo de abajo y la correa que lo llena">${ICO_INTELIGENTE} Inteligente</td>
+    <td style="text-align:left;font-weight:600;">${escHtml(a.short)}</td>
+    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
+    <td style="${color}font-weight:600;">${fmtValor(x.valor)} %<div class="pa-sub">${horaCorta(x.t)}</div></td>
+    <td>Desde ${horaCorta(x.inicio)}<div class="pa-sub">${escHtml(x.motivos && x.motivos.length ? x.motivos.join(', ') : '')}</div></td>
+    <td>${x.tipo === 'nivel_vacio' ? 'bajo' : 'sobre'} ${fmtValor(x.limite_h)} %</td>
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
 }
@@ -5496,6 +5524,7 @@ function filaAlarmaInteligente(a) {
   if (x.tipo === 'nivel_harnero') return filaNivelHarnero(a);
   if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
   if (TIPOS_CORREA.includes(x.tipo)) return filaCorrienteCorrea(a);
+  if (TIPOS_NIVEL.includes(x.tipo)) return filaNivelRecipiente(a);
   if (x.tipo === 'anillo_rebote') return filaAnilloRebote(a);
   if (x.tipo === 'peaks_100' || x.tipo === 'uph_anormal') return filaEventoChancador(a);
   if (x.tipo === 'carro_baja' || x.tipo === 'carro_alta') return filaEventoCarro(a);
