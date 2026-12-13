@@ -4264,8 +4264,8 @@ async function cargarAlarmasGlobal() {
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
         // Vibración de tambores: cuenta hasta el fin del evento (si sigue activo, aunque su máximo sea anterior a la ventana)
-        const tbr = x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor';
-        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor', 'resonancia_tambor',
+        const tbr = x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor' || x.tipo === 'peaks_vib_tambor';
+        if (['anillo_rebote', 'peaks_100', 'uph_anormal', 'carro_baja', 'carro_alta', 'nivel_harnero', 'vib_tambor', 'resonancia_tambor', 'peaks_vib_tambor',
              'sobreconsumo_correa', 'peaks_correa', 'nivel_vacio', 'nivel_lleno',
              'primario_detencion', 'primario_poste', 'primario_atollo_curso', 'primario_altas_corrientes'].includes(x.tipo)
             && (tbr && x.fin ? x.fin : x.t) < desdeEv) return;
@@ -4526,7 +4526,7 @@ const INF_TIPOS = {
   filtro_saturacion: 'Saturación de filtro', anillo_rebote: 'Anillo de rebote', peaks_100: 'Peaks de corriente al 100 %',
   uph_anormal: 'Activación anormal de UPH', carro_baja: 'Carro en posición baja', carro_alta: 'Carro en posición alta',
   diferencial_motores: 'Diferencial de corriente entre motores', nivel_harnero: 'Alza de nivel de mineral',
-  vib_tambor: 'Vibración del tambor',
+  vib_tambor: 'Vibración del tambor', peaks_vib_tambor: 'Peaks reiterados de vibración',
   sobreconsumo_correa: 'Consumo de correa sobre 100 %', peaks_correa: 'Peaks reiterados en correa',
   nivel_vacio: 'Tolva, buzón o silo casi vacío', nivel_lleno: 'Tolva, buzón o silo lleno',
   resonancia_tambor: 'Tambor en zona de resonancia',
@@ -4685,7 +4685,7 @@ async function infDatos(zona, turno) {
     const di = ri.ok ? await ri.json() : { alarmas: [] };
     (di.alarmas || []).forEach(x => {
       if (!x.t) return;
-      const hastaEv = (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor') && x.fin ? x.fin : x.t;
+      const hastaEv = (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor' || x.tipo === 'peaks_vib_tambor') && x.fin ? x.fin : x.t;
       if (hastaEv < turno.ini || x.t >= turno.fin) return;
       const tag = canonTag(x.tag);
       const eqId = equipoIdDeTag(x.equipo_tag ? canonTag(x.equipo_tag) : tag);
@@ -5745,10 +5745,12 @@ function filaVibTambor(a) {
   const dur = x.duracion_s >= 60 ? Math.round(x.duracion_s / 60) + ' min' : x.duracion_s + ' s';
   const sensor = (x.tag || '').split(':').pop();
   const uni = x.unidad || 'mm/s';
-  const ref = x.tipo === 'resonancia_tambor' ? `banda ${(x.banda || []).map(fmtValor).join('-')} RPM`
+  const ref = x.tipo === 'peaks_vib_tambor' ? `base ${x.nivel_habitual != null ? fmtValor(x.nivel_habitual) : '-'} mm/s${x.esperado != null ? ' (esperado ' + fmtValor(x.esperado) + ')' : ''}`
+    : x.tipo === 'resonancia_tambor' ? `banda ${(x.banda || []).map(fmtValor).join('-')} RPM`
     : x.esperado != null ? `esperado ${fmtValor(x.esperado)} mm/s a ${fmtValor(x.rpm_ref)} RPM (índice ${fmtValor(x.indice)})`
     : `habitual ${x.nivel_habitual != null ? fmtValor(x.nivel_habitual) + ' mm/s' : '-'}`;
   const causa = x.tipo === 'resonancia_tambor' ? 'operación sostenida en resonancia'
+    : x.tipo === 'peaks_vib_tambor' ? `${x.n_peaks} peaks sobre HH en 60 min`
     : (x.causas || []).includes('lectura no confirmada') ? 'lectura no confirmada (posible falla del sensor)'
     : x.causas && x.causas.length ? 'causa operacional: ' + x.causas.join(', ') : 'sin causa operacional';
   const sub = `${sensor}${x.sensores && x.sensores.length > 1 ? ` y ${x.sensores.length - 1} sensor${x.sensores.length > 2 ? 'es' : ''} más` : ''}`
@@ -5773,7 +5775,7 @@ function filaVibTambor(a) {
 }
 function filaAlarmaInteligente(a) {
   const x = a.intel;
-  if (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor') return filaVibTambor(a);
+  if (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor' || x.tipo === 'peaks_vib_tambor') return filaVibTambor(a);
   if (x.tipo === 'nivel_harnero') return filaNivelHarnero(a);
   if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
   if (TIPOS_CORREA.includes(x.tipo)) return filaCorrienteCorrea(a);

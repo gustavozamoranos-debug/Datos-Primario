@@ -2633,6 +2633,133 @@ def evaluar_resonancia_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dic
                 marca="fin", g_desde=g_a, g_hasta=g_b, series=series)
 
 
+# Peaks reiterados de vibración: lecturas aisladas sobre HH que se repiten (ej. VIT122H del 150-AD-003 el
+# 13-12-2026: 37,9 / 17,0 / 26,5 / 34,5 mm/s en 40 min con la mediana en 7,7). La alarma por alza no las ve
+# porque usa la mediana móvil; aquí se cuentan con el tambor operando (sin partida) y velocidad estable.
+VIB_PK_N = 3               # lecturas sobre HH en VIB_PK_VENTANA para advertir
+VIB_PK_CRIT = 6            # crítica desde estas
+VIB_PK_VENTANA = 3600      # s
+VIB_PK_REARME = 120        # s: lecturas sobre HH separadas por menos de esto son el mismo peak
+VIB_PK_UNIR_SEG = 1800     # s: ventanas en alarma separadas por menos de esto son un mismo episodio
+VIB_PK_FONDO_SEG = 150     # s: ventana (±) del nivel de fondo alrededor de cada lectura
+
+
+def evaluar_peaks_vib_tambor(eq: str, por_tag: Dict[str, dict], con_aviso: Optional[set] = None) -> Optional[dict]:
+    cfg = TAMBORES_SENALES[eq]
+    corr = _pts_tag(por_tag, cfg["corr"])
+    if not corr:
+        return None
+    operando, _ = _operacion_tambor(corr)
+    corr_f = _valor_fn(corr)
+    rpm_tag = next((t for t in cfg["rpm"] if _pts_tag(por_tag, t)), None)
+    rpm = _pts_tag(por_tag, rpm_tag) if rpm_tag else []
+    rpm_f = _valor_fn(rpm)
+    ton = _pts_tag(por_tag, cfg["ton"])
+    ton_f = _valor_fn(ton)
+    banda = RESONANCIA_RPM.get(eq)
+    mejor = None
+    for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        if tag in VIB_TB_EXCLUIDOS or tag in VIB_TB_DUDOSOS or (con_aviso and tag.upper() in con_aviso):
+            continue
+        pts = _pts_tag(por_tag, tag)
+        if len(pts) < 10:
+            continue
+        # nivel de fondo: mediana de las lecturas de ±VIB_PK_FONDO_SEG; un peak es aislado si el fondo sigue bajo H
+        # (si el fondo también está alto es un alza sostenida, que ve la alarma de vibración del tambor)
+        vals = [v for _, v in pts]
+        tts = [t for t, _ in pts]
+        peaks, ult = [], None
+        for t, v in pts:
+            if v < hh or not operando(t):
+                continue
+            lo_i, hi_i = bisect_left(tts, t - VIB_PK_FONDO_SEG), bisect_right(tts, t + VIB_PK_FONDO_SEG)
+            fondo = _mediana(vals[lo_i:hi_i])
+            if fondo is None or fondo >= 0.7 * hh:
+                continue
+            r = rpm_f(t) if rpm else None
+            if banda and r is not None and banda[0] <= r <= banda[1]:
+                continue   # en la banda de resonancia la vibración alta es esperable (tiene su propia alarma)
+            if ult is not None and t - ult[0] < VIB_PK_REARME:
+                if v > ult[1]:
+                    peaks[-1] = ult = (ult[0], v, t)
+                continue
+            ult = (t, v, t)
+            peaks.append(ult)
+        if len(peaks) < VIB_PK_N:
+            continue
+        tp = [x[0] for x in peaks]
+        episodio = None
+        for i, t in enumerate(tp):
+            n = i + 1 - bisect_left(tp, t - VIB_PK_VENTANA)
+            if n < VIB_PK_N:
+                continue
+            if episodio and t - episodio[1] <= VIB_PK_UNIR_SEG:
+                episodio[1], episodio[2] = t, max(episodio[2], n)
+            else:
+                episodio = [t, t, n]
+        if episodio and (mejor is None or (episodio[1], episodio[2]) > (mejor["fin"], mejor["n"])):
+            mejor = dict(tag=tag, desc=desc, h=h, hh=hh, pts=pts, peaks=peaks, ini=episodio[0], fin=episodio[1], n=episodio[2])
+    if not mejor:
+        return None
+    m = mejor
+    fmt = lambda v, d=1: f"{v:.{d}f}".replace(".", ",")
+    hh_ = lambda t: _iso(t)[11:16]
+    nombre = _nombre_equipo(eq)
+    desde = m["ini"] - VIB_PK_VENTANA
+    en_ep = [x for x in m["peaks"] if desde <= x[0] <= m["fin"]]
+    t_max, v_max = max(((x[2], x[1]) for x in en_ep), key=lambda p: p[1])
+    ultimos = [x for x in en_ep if x[0] >= m["fin"] - VIB_PK_VENTANA]
+    med = _mediana([v for t, v in _en(m["pts"], m["fin"] - VIB_PK_VENTANA, m["fin"]) if operando(t)])
+    fin_datos = max(m["pts"][-1][0], corr[-1][0])
+    activo = m["fin"] >= fin_datos - VIB_PK_VENTANA
+    esp_fn = _esperada_fn(eq, m["tag"])
+    r_fin = rpm_f(m["fin"]) if rpm else None
+    esperado = esp_fn(r_fin) if esp_fn and r_fin is not None else None
+    crit = m["n"] >= VIB_PK_CRIT
+    sensor = m["tag"].split(":")[-1]
+    texto = (f"{nombre}: Peaks reiterados de vibración {sensor} ({m['desc']}): {m['n']} lecturas sobre HH {fmt(m['hh'], 0)} mm/s "
+             f"en 60 min (se avisa desde {VIB_PK_N}), máximo {fmt(v_max)} mm/s a las {hh_(t_max)}. "
+             f"Peaks: " + ", ".join(f"{hh_(x[2])} {fmt(x[1])}" for x in ultimos[-8:]) + " mm/s.")
+    if med is not None:
+        texto += (f" Entre peaks el sensor anda en {fmt(med)} mm/s (mediana)"
+                  + (f", esperado {fmt(esperado)} mm/s a {fmt(r_fin, 1)} RPM" if esperado is not None else "") + ".")
+    c_m = _prom_escalon(corr_f, m["fin"] - VIB_PK_VENTANA, m["fin"], minimo=TAMBOR_ON)
+    t_m = _prom_escalon(ton_f, m["fin"] - VIB_PK_VENTANA, m["fin"]) if ton else None
+    ctx = [f"corriente {fmt(c_m)} %" if c_m is not None else "",
+           f"tonelaje {cfg['correa']} {f'{max(t_m, 0):,.0f}'.replace(',', '.')} t/h" if t_m is not None else "",
+           f"velocidad {fmt(r_fin, 2)} RPM" if r_fin is not None else ""]
+    ctx = [c for c in ctx if c]
+    if ctx:
+        texto += " En la última hora: " + ", ".join(ctx) + "."
+    zona = "piñón" if "piñon" in m["desc"] else ("motor" if "motor" in m["desc"] else (
+        "reductor" if "reductor" in m["desc"] or "eje de alta" in m["desc"] else ("rodillo" if "rodillo" in m["desc"] else "equipo")))
+    diag = (f"Impactos repetidos con el nivel base normal: revisar {zona} (holgura, rodamiento, dientes piñón-corona, material "
+            f"pegado) o conexión del sensor {sensor}; confirmar con medición de ruta.")
+    texto += " " + diag
+    g_b = min(m["fin"] + 1800, fin_datos)
+    g_a = max(desde - 1800, g_b - 6 * 3600)
+    series = [dict(tag=m["tag"], nombre=f"Vibración {sensor} [mm/s]", eje="vib", puntos=[[t, round(v, 2)] for t, v in _en(m["pts"], g_a, g_b)]),
+              dict(tag=cfg["corr"], nombre="Corriente motor [%]", eje="otro", puntos=_escalon(corr, g_a, g_b))]
+    if rpm_tag:
+        series.append(dict(tag=rpm_tag, nombre="Velocidad [RPM]", eje="propia", puntos=_escalon(rpm, g_a, g_b)))
+    op = dict(corriente=dict(tag=cfg["corr"], instantaneo=round(c_m, 1) if c_m is not None else None, prom_previo=None, prom_evento=None))
+    if rpm_tag:
+        op["rpm"] = dict(tag=rpm_tag, instantaneo=round(r_fin, 2) if r_fin is not None else None, prom_previo=None, prom_evento=None)
+    if t_m is not None:
+        op["tonelaje"] = dict(tag=cfg["ton"], instantaneo=round(t_m, 0), prom_previo=None, prom_evento=None)
+    return dict(texto=texto, tipo="peaks_vib_tambor", titulo="Peaks reiterados de vibración", equipo=eq, nombre=nombre,
+                tag=m["tag"], nivel="crit" if crit else "warn", motivos=["peaks"] if crit else [], causas=[],
+                valor=round(v_max, 1), unidad="mm/s", t=_iso(m["fin"]), t_seg=m["fin"], inicio=_iso(desde), fin=_iso(m["fin"]),
+                activo=activo, duracion_s=round(m["fin"] - desde), n_peaks=m["n"], umbral=VIB_PK_N,
+                peaks=[dict(t=_iso(x[2]), valor=round(x[1], 1)) for x in en_ep],
+                nivel_habitual=round(med, 1) if med is not None else None, esperado=round(esperado, 1) if esperado is not None else None,
+                rpm_ref=round(r_fin, 2) if r_fin is not None else None,
+                indice=round(med / esperado, 2) if med is not None and esperado else None,
+                sensores=[dict(tag=m["tag"], desc=m["desc"], maximo=round(v_max, 1), h=m["h"], hh=m["hh"])], operacion=op,
+                diagnostico=diag, limite_h=m["hh"], limite_hh=m["hh"], limite_nombre=f"HH {fmt(m['hh'], 0)} mm/s × {VIB_PK_N}/h",
+                marca="último peak", g_desde=g_a, g_hasta=g_b, series=series)
+
+
 def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None,
                  con_aviso: Optional[set] = None) -> List[dict]:
     """con_aviso: tags con aviso SAP abierto (sensores con falla conocida), que no se evalúan como alarma."""
@@ -2706,6 +2833,9 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
             vt = evaluar_vib_tambor(eq, por_tag, con_aviso)
             if vt:
                 out.append(vt)
+            pk = evaluar_peaks_vib_tambor(eq, por_tag, con_aviso)
+            if pk:
+                out.append(pk)
             rs = evaluar_resonancia_tambor(eq, por_tag)
             if rs:
                 out.append(rs)
