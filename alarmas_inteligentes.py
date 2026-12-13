@@ -35,7 +35,13 @@ señal, y se muestran en el panel de alarmas.
 5. Corriente de motores de correas (chancado, aglomerado, 160 y 220)
    Sobreconsumo: un motor sobre 100 % sostenido (30 s o más) o con un peak fuerte (110 % o más), fuera de
    la partida; se avisa apenas llega el dato. Peaks reiterados: toques breves sobre 100 % que se repiten
-   (3 o más en 60 min). Se cruzan con los demás motores de la correa y con el tonelaje.
+   (3 o más en 60 min). Se cruzan con los demás motores de la correa, el tonelaje y el nivel de las tolvas,
+   buzones o silos que la alimentan o que ella llena (lleno aguas abajo = posible atollo del chute).
+
+6. Nivel de tolvas, buzones y silos (acopio grueso, 145-BN-011/012/013, 147-BL-011)
+   Casi vacío (bajo 10 %) con el alimentador de abajo entregando: el harnero o la correa y el chancador de la
+   línea quedan sin carga. Lleno (sobre 90 %) con la correa que lo llena andando: riesgo de rebalse o atollo
+   del chute. Se cruza con el alimentador, el equipo de abajo, el chancador y la correa de arriba.
 """
 import re
 from bisect import bisect_left, bisect_right
@@ -1173,6 +1179,97 @@ def evaluar_diferencial(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optiona
                 g_desde=g_a, g_hasta=t_fin, series=series)
 
 
+# ===== Niveles de tolvas, buzones y silos (contexto de correas y harneros) =====
+# Acopio grueso (S120:LIT018A-F, sobre los alimentadores 130-FE-002 ... 007), buzones de los harneros
+# terciarios (145-BN-011/012/013) y silos de aglomerado (147-BL-011, sobre 147-FE-018/019/020).
+# Gustavo, 13-12-2026: cada sensor está sobre un alimentador, en el orden de la pantalla General Área Seca II:
+# LIT018 A, F, B, E, C, D sobre 130-FE-002 ... 007 (coincide con los valores del 13-12 a las 09:52: A 34, F 36,
+# B 37, E 48 %); LIT015, 035, 055, 075, 115, 118 sobre 145-FE-010 ... 015; LIT010, 011, 012 sobre 147-FE-018 ... 020.
+# S145BN013:LIT118 viene fijo en 50 %: se descarta por congelado.
+NIVELES = {
+    "S120:LIT018A": ("acopio grueso", "130-FE-002"), "S120:LIT018F": ("acopio grueso", "130-FE-003"),
+    "S120:LIT018B": ("acopio grueso", "130-FE-004"), "S120:LIT018E": ("acopio grueso", "130-FE-005"),
+    "S120:LIT018C": ("acopio grueso", "130-FE-006"), "S120:LIT018D": ("acopio grueso", "130-FE-007"),
+    "S145BN011:LIT015": ("buzón 145-BN-011", "145-FE-010"), "S145BN011:LIT035": ("buzón 145-BN-011", "145-FE-011"),
+    "S145BN012:LIT055": ("buzón 145-BN-012", "145-FE-012"), "S145BN012:LIT075": ("buzón 145-BN-012", "145-FE-013"),
+    "S145BN013:LIT115": ("buzón 145-BN-013", "145-FE-014"), "S145BN013:LIT118": ("buzón 145-BN-013", "145-FE-015"),
+    "S147BL011:LIT010": ("silo 147-BL-011", "147-FE-018"), "S147BL011:LIT011": ("silo 147-BL-011", "147-FE-019"),
+    "S147BL011:LIT012": ("silo 147-BL-011", "147-FE-020"),
+}
+ACOPIO_GRUESO = ["S120:LIT018A", "S120:LIT018F", "S120:LIT018B", "S120:LIT018E", "S120:LIT018C", "S120:LIT018D"]
+BUZON_BN011 = ["S145BN011:LIT015", "S145BN011:LIT035"]
+BUZON_BN012 = ["S145BN012:LIT055", "S145BN012:LIT075"]
+BUZON_BN013 = ["S145BN013:LIT115", "S145BN013:LIT118"]
+SILOS_BL011 = ["S147BL011:LIT010", "S147BL011:LIT011", "S147BL011:LIT012"]
+NIVEL_LLENO = 90.0          # %: recipiente lleno (aguas abajo de una correa: riesgo de atollo o rebalse del chute)
+NIVEL_VACIO = 10.0          # %: recipiente casi vacío (aguas arriba: el alimentador puede quedar sin carga)
+NIVEL_CAMBIO = 10.0         # puntos de %: cambio frente a la hora previa que se informa
+NIVEL_CONG_SEG = 7200       # s: sin variación en este periodo = sensor congelado (se descarta)
+NIVEL_VIGENCIA_SEG = 1800   # s: un valor se usa hasta esto después de la última lectura
+
+
+def _pts_nivel(por_tag: Dict[str, dict], tag: str) -> List[list]:
+    return [p for p in _corr_pts(por_tag, tag) if -5.0 <= p[1] <= 105.0]
+
+
+def _nivel_congelado(pts: List[list], t: float) -> bool:
+    """Sin variación (menos de 0,05 %) en las NIVEL_CONG_SEG previas a t, con lecturas que cubren al menos la mitad."""
+    vs = [p for p in pts if t - NIVEL_CONG_SEG <= p[0] <= t]
+    if len(vs) < 2 or vs[-1][0] - vs[0][0] < NIVEL_CONG_SEG / 2:
+        return False
+    return max(v for _, v in vs) - min(v for _, v in vs) < 0.05
+
+
+def _nivel_en(pts: List[list], t: float) -> Optional[float]:
+    i = bisect_right(pts, t, key=lambda p: p[0]) - 1
+    return pts[i][1] if i >= 0 and t - pts[i][0] <= NIVEL_VIGENCIA_SEG else None
+
+
+def _niveles_en(tags: List[str], t: float, por_tag: Dict[str, dict]) -> List[dict]:
+    """Nivel de cada sensor en t y mediana de la hora previa (sin los congelados ni los sin dato)."""
+    out = []
+    for tag in tags:
+        pts = _pts_nivel(por_tag, tag)
+        v = _nivel_en(pts, t)
+        if v is None or _nivel_congelado(pts, t):
+            continue
+        rec, sub = NIVELES.get(tag, (_nombre_equipo(tag), tag.split(":")[-1]))
+        prev = _mediana([x for _, x in _en(pts, t - 3600, t - 300)])
+        out.append(dict(tag=tag, recipiente=rec, punto=sub, valor=round(v, 1), previo=round(prev, 1) if prev is not None else None))
+    return out
+
+
+def _texto_niveles(tags: List[str], rol: str, t: float, por_tag: Dict[str, dict]):
+    """Texto y contexto de los niveles de los recipientes que alimentan a la correa (rol 'origen') o que ella
+    llena (rol 'destino'), en el instante t. Devuelve (partes, lista de dict)."""
+    fmt = lambda v: f"{v:.0f}"
+    ns = _niveles_en(tags, t, por_tag)
+    if not ns:
+        return [], []
+    partes, grupos = [], {}
+    for n in ns:
+        grupos.setdefault(n["recipiente"], []).append(n)
+    for rec, lista in grupos.items():
+        vals = []
+        for n in lista:
+            s = f"{n['punto']} {fmt(n['valor'])} %"
+            if n["previo"] is not None and abs(n["valor"] - n["previo"]) >= NIVEL_CAMBIO:
+                s += f" ({'subió' if n['valor'] > n['previo'] else 'bajó'} desde {fmt(n['previo'])} %)"
+            vals.append(s)
+        txt = f"nivel {rec}{' (aguas abajo)' if rol == 'destino' else ''}: {', '.join(vals)}"
+        mx, mn = max(n["valor"] for n in lista), min(n["valor"] for n in lista)
+        if rol == "destino" and mx >= NIVEL_LLENO:
+            txt += " → lleno: posible atollo o rebalse en el chute de descarga de la correa"
+            for n in lista:
+                n["estado"] = "lleno" if n["valor"] >= NIVEL_LLENO else None
+        elif rol == "origen" and mn <= NIVEL_VACIO:
+            txt += " → casi vacío: el alimentador puede quedar sin carga"
+            for n in lista:
+                n["estado"] = "vacío" if n["valor"] <= NIVEL_VACIO else None
+        partes.append(txt)
+    return partes, [dict(n, rol=rol) for n in ns]
+
+
 # ===== Corriente de motores de correas: sobreconsumo (> 100 %) y peaks reiterados =====
 # Corriente de cada motor en % de su nominal. Dos alarmas por correa (Gustavo, 13-12-2026):
 #  - Sobreconsumo: el motor sobre 100 % de forma sostenida (CORREA_SOBRE_SEG o más) o con un peak fuerte
@@ -1187,16 +1284,17 @@ def evaluar_diferencial(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optiona
 # las 220 y la 160-CV-020 tienen lecturas sueltas de 400-800 % (peaks de señal, se descartan sobre 200 %).
 _M = lambda pref, n: [f"{pref}_M{i}:II" for i in range(1, n + 1)]
 CORREAS_CORRIENTE = {
-    "120CV001": dict(motores=["S120CV001:II", "S120CV001002:II", "S120CV001003:II"], pesometro="S120CV001:WIT014"),
-    "130CV002": dict(motores=["S130CV002:II"], pesometro="S130CV002:WIT076"),
-    "140CV007": dict(motores=["S140CV007:II"]),
+    "120CV001": dict(motores=["S120CV001:II", "S120CV001002:II", "S120CV001003:II"], pesometro="S120CV001:WIT014", destino=ACOPIO_GRUESO),
+    "130CV002": dict(motores=["S130CV002:II"], pesometro="S130CV002:WIT076", origen=["S120:LIT018A", "S120:LIT018F"]),
+    "140CV007": dict(motores=["S140CV007:II"], destino=BUZON_BN012),
+    "140CV008": dict(motores=["S140:CV008_II"], destino=BUZON_BN013),
     "145CV010": dict(motores=["S145CV010:II"]),
     "145CV011": dict(motores=["S145CV011:II"], pesometro="S145CV011:WIT490"),
-    "145CV012": dict(motores=["S145CV01201:II", "S145CV01202:II", "S145CV01203:II"], pesometro="C150APIL:WIT"),
-    "145CV022": dict(motores=["S145CV022:II"]),
-    "147CV013": dict(motores=["S147CV013:II"]),
-    "147CV014": dict(motores=["S147CV014:II"]),
-    "147CV023": dict(motores=["S147CV023:II"]),
+    "145CV012": dict(motores=["S145CV01201:II", "S145CV01202:II", "S145CV01203:II"], pesometro="C150APIL:WIT", destino=SILOS_BL011),
+    "145CV022": dict(motores=["S145CV022:II"], destino=SILOS_BL011),
+    "147CV013": dict(motores=["S147CV013:II"], origen=["S147BL011:LIT010"]),
+    "147CV014": dict(motores=["S147CV014:II"], origen=["S147BL011:LIT011"]),
+    "147CV023": dict(motores=["S147CV023:II"], destino=SILOS_BL011),
     "150CV017": dict(motores=["S150CV017:II"]),
     "150CV018": dict(motores=["S150CV018:II"]),
     "160CV019": dict(motores=_M("S160CV019", 2)),
@@ -1322,6 +1420,14 @@ def _cruce_correa(cfg: dict, motores: Dict[str, List[list]], m: str, t: float, p
             var = (ev - pv) / pv * 100 if pv > 0 else None
             partes.append(f"tonelaje {miles(ev)} [t/h] (hora previa {miles(pv)} [t/h]"
                           + (f", {'+' if var >= 0 else ''}{fmt(var, 0)} %)" if var is not None else ")"))
+    # Tolvas, buzones y silos que alimentan a la correa (origen) o que ella llena (destino)
+    niveles = []
+    for rol in ("origen", "destino"):
+        p_n, c_n = _texto_niveles(cfg.get(rol) or [], rol, t, por_tag)
+        partes.extend(p_n)
+        niveles.extend(c_n)
+    if niveles:
+        ctx["niveles"] = niveles
     return ("; ".join(partes), ctx)
 
 
@@ -1452,23 +1558,23 @@ def evaluar_corriente_correa(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Li
 _VIT = lambda pref, letras: [f"{pref}{c}" for c in letras]
 HARNEROS = {
     "S140SN001": dict(lit="S140SN001:LIT001", corr="S140SN001:II", vib=_VIT("S140SN001:VIT035", "ABCDEFG"), h=35.0,
-                      alim=["S130FE002:SIT081", "S130FE003:SIT091"], chancador="S140CR002", correa=("S130CV002:II", "130-CV-002"), tolva=[]),
+                      alim=["S130FE002:SIT081", "S130FE003:SIT091"], chancador="S140CR002", correa=("S130CV002:II", "130-CV-002"), tolva=["S120:LIT018A", "S120:LIT018F"]),
     "S140SN002": dict(lit="S140SN002:LIT002", corr="S140SN002:II", vib=_VIT("S140SN002:VIT085", "ABCDEFG"), h=30.0,
-                      alim=["S130FE004:SIT001", "S130FE005:SIT011"], chancador="S140CR003", correa=None, tolva=[]),
+                      alim=["S130FE004:SIT001", "S130FE005:SIT011"], chancador="S140CR003", correa=None, tolva=["S120:LIT018B", "S120:LIT018E"]),
     "S140SN003": dict(lit="S140SN003:LIT003", corr="S140:SN003_AI", vib=_VIT("S140SN003:VIT135", "ABCDEFG"), h=50.0,
-                      alim=["S140FE006:SIT101", "S140FE007:SIT111"], chancador="S140CR004", correa=None, tolva=[]),
+                      alim=["S140FE006:SIT101", "S140FE007:SIT111"], chancador="S140CR004", correa=None, tolva=["S120:LIT018C", "S120:LIT018D"]),
     "S145SN005": dict(lit="S145_SN005:LIT206", corr="S145SN005:II", vib=_VIT("S145SN005:VIT150", "ABCDE"), h=20.0,
-                      alim=["S145FE010:SIT021"], chancador="S145CR006", correa=None, tolva=["S145BN011:LIT015", "S145BN011:LIT035"]),
+                      alim=["S145FE010:SIT021"], chancador="S145CR006", correa=None, tolva=["S145BN011:LIT015"]),
     "S145SN006": dict(lit="S145_SN006:LIT207", corr="S145SN006:II", vib=_VIT("S145SN006:VIT200", "ABCDE"), h=20.0,
-                      alim=["S145FE011:SIT041"], chancador="S145CR007", correa=None, tolva=["S145BN011:LIT015", "S145BN011:LIT035"]),
+                      alim=["S145FE011:SIT041"], chancador="S145CR007", correa=None, tolva=["S145BN011:LIT035"]),
     "S145SN007": dict(lit="S145_SN007:LIT208", corr="S145SN007:II", vib=_VIT("S145SN007:VIT250", "ABCDE"), h=40.0,
-                      alim=["S145FE012:SIT061"], chancador="S145CR008", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT055", "S145BN012:LIT075"]),
+                      alim=["S145FE012:SIT061"], chancador="S145CR008", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT055"]),
     "S145SN008": dict(lit="S145_SN008:LIT209", corr="S145SN008:II", vib=_VIT("S145SN008:VIT300", "ABCDE"), h=20.0,
-                      alim=["S145FE013:SIT081"], chancador="S145CR009", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT055", "S145BN012:LIT075"]),
+                      alim=["S145FE013:SIT081"], chancador="S145CR009", correa=("S140CV007:II", "140-CV-007"), tolva=["S145BN012:LIT075"]),
     "S145SN009": dict(lit="S145_SN009:LIT210", corr="S145:SN009_AI", vib=_VIT("S145SN009:VIT350", "ABCDE"), h=20.0,
-                      alim=["S145FE014:SIT101"], chancador="S145CR010", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT115", "S145BN013:LIT118"]),
+                      alim=["S145FE014:SIT101"], chancador="S145CR010", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT115"]),
     "S145SN010": dict(lit="S145_SN0010:LIT211", corr="S145:SN010_AI", vib=_VIT("S145SN010:VIT400", "ABCDE"), h=20.0,
-                      alim=["S145FE015:SIT121"], chancador="S145CR011", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT115", "S145BN013:LIT118"]),
+                      alim=["S145FE015:SIT121"], chancador="S145CR011", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT118"]),
 }
 HARNERO_ON = 15.0          # A: corriente sobre esto = harnero operando (normal 40-55 A)
 NIVEL_ALZA_MIN = 10.0      # puntos de %: el máximo debe superar al nivel previo (mediana) en al menos esto
@@ -1702,13 +1808,17 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
     # Tolva que alimenta al harnero: cambio de nivel
     for tt in cfg.get("tolva", []):
         tp = _pts_tag(por_tag, tt, NIVEL_MAX_VALIDO)
+        if _nivel_congelado(tp, ini):
+            continue
+        rec, punto = NIVELES.get(tt, (f"tolva {_nombre_equipo(tt)}", tt.split(":")[-1]))
         tb = _mediana([v for _, v in _en(tp, a_ref, b_ref)])
         t_e = [v for _, v in _en(tp, a_ev, b_ev)]
         if tb is not None and t_e:
             if max(t_e) - tb >= NIVEL_TOLVA_VAR:
-                hallazgos.append(f"nivel tolva {_nombre_equipo(tt)} ({tt.split(':')[-1]}) subió de {fmt(tb, 0)} a {fmt(max(t_e), 0)} [%]")
+                hallazgos.append(f"nivel {rec} sobre {punto} subió de {fmt(tb, 0)} a {fmt(max(t_e), 0)} [%]")
             elif tb - min(t_e) >= NIVEL_TOLVA_VAR:
-                hallazgos.append(f"nivel tolva {_nombre_equipo(tt)} ({tt.split(':')[-1]}) bajó de {fmt(tb, 0)} a {fmt(min(t_e), 0)} [%]")
+                hallazgos.append(f"nivel {rec} sobre {punto} bajó de {fmt(tb, 0)} a {fmt(min(t_e), 0)} [%]"
+                                 + (" (casi vacío: el harnero puede quedar sin carga)" if min(t_e) <= NIVEL_VACIO else ""))
     contexto["hallazgos"] = hallazgos
     # Nivel: crítica si la corriente confirma la sobrecarga, si se sostiene, si el harnero se detuvo o si se repite
     n = len(eps)
@@ -1746,6 +1856,202 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
                 corriente_alza=contexto["corriente"]["alza"], detencion=contexto["corriente"]["detencion"],
                 chancador_detencion=_iso(cr_parada) if cr_parada else None, diagnostico=contexto["diagnostico"],
                 limite_h=h, limite_nombre=f"H nivel {fmt(h, 0)} %", marca="máximo", g_desde=g_a, g_hasta=g_b, series=series)
+
+
+# ===== Nivel de tolvas, buzones y silos: efecto en los equipos aguas abajo (y en la correa que los llena) =====
+# Vacío: el nivel sobre un alimentador baja de NIVEL_VACIO con el alimentador entregando: el alimentador, el
+# harnero o la correa y el chancador que siguen quedan sin carga (ej. buzón 145-BN-011 sobre FE-010: 11 h del
+# 07-12 al 13-12 con el mínimo bajo 10 %). Lleno: el nivel sobre NIVEL_LLENO con la correa que lo llena andando:
+# riesgo de rebalse o atollo del chute de descarga de esa correa (en el acopio grueso, el máximo del 12-13/12 fue
+# 99 %; en los buzones, 83 %). Se cruza con la velocidad del alimentador, la corriente del equipo de abajo, el
+# chancador de la línea y la corriente de la correa que llena el recipiente.
+_RECIP_ARRIBA = {"acopio grueso": ("S120CV001:II", "120-CV-001"), "buzón 145-BN-012": ("S140CV007:II", "140-CV-007"),
+                 "buzón 145-BN-013": ("S140:CV008_II", "140-CV-008"), "silo 147-BL-011": ("S147CV023:II", "147-CV-023")}
+
+
+def _niveles_equipos() -> Dict[str, dict]:
+    """Por sensor de nivel: alimentador bajo él, equipo de abajo (harnero o correa), chancador y correa que lo llena."""
+    out = {}
+    for hn, cfg in HARNEROS.items():
+        for lit, fe in zip(cfg.get("tolva", []), cfg.get("alim", [])):
+            out[lit] = dict(alim=fe, abajo=(cfg["corr"], _nombre_equipo(hn)), abajo_on=HARNERO_ON, chancador=cfg.get("chancador"),
+                            eq_tag=cfg["lit"])
+    for lit, fe, cv, n in [("S147BL011:LIT010", "S147FE018:SIT052", "S147CV013:II", "147-CV-013"),
+                           ("S147BL011:LIT011", "S147FE019:SIT062", "S147CV014:II", "147-CV-014"),
+                           ("S147BL011:LIT012", "S147FE020:SIT072", "S147:CV015_AI", "147-CV-015")]:
+        out[lit] = dict(alim=fe, abajo=(cv, n), abajo_on=CORREA_ON, chancador=None, eq_tag=cv)
+    for lit, d in out.items():
+        d["arriba"] = _RECIP_ARRIBA.get(NIVELES.get(lit, ("",))[0])
+    return out
+
+
+NIVEL_EQUIPOS = _niveles_equipos()
+NIVEL_EP_SEG = 120          # s: el nivel debe sostenerse al menos esto (vacío o lleno) para avisar
+NIVEL_EP_UNIR_SEG = 180     # s: lecturas separadas por menos de esto son el mismo episodio
+NIVEL_REC_CRIT_SEG = 600    # s: sostenido por esto o más = crítica
+NIVEL_LLENO_CRIT = 97.0     # %: lleno con máximo sobre esto = crítica
+NIVEL_REC_CRIT_N = 3        # episodios en los datos en memoria para pasar a crítica
+NIVEL_REC_GRAF_SEG = 3600   # s: el gráfico muestra 1 h antes del episodio
+
+
+def _episodios_umbral(pts: List[list], cond) -> List[dict]:
+    eps, cur = [], None
+    for i, (t, v) in enumerate(pts):
+        if cond(v):
+            if cur and t - cur["fin"] <= NIVEL_EP_UNIR_SEG:
+                cur["fin"], cur["n"] = t, cur["n"] + 1
+                cur["ext"] = max(cur["ext"], v) if cur["lleno"] else min(cur["ext"], v)
+            else:
+                cur = dict(ini=t, fin=t, n=1, ext=v, lleno=None)
+                eps.append(cur)
+        elif cur:
+            cur["fin"] = t      # el valor rige hasta la lectura siguiente (PI guarda por excepción)
+            cur = None
+    return eps
+
+
+def evaluar_nivel_recipiente(lit: str, cfg: dict, por_tag: Dict[str, dict]) -> List[dict]:
+    pts = _pts_nivel(por_tag, lit)
+    if len(pts) < 2 or _nivel_congelado(pts, pts[-1][0]):
+        return []
+    rec, sobre = NIVELES.get(lit, (_nombre_equipo(lit), lit.split(":")[-1]))
+    fmt = lambda v, d=0: f"{v:.{d}f}".replace(".", ",")
+    hh = lambda t: _iso(t)[11:16]
+    fe_pts = _pts_tag(por_tag, cfg["alim"])
+    ab_tag, ab_nom = cfg["abajo"]
+    ab_pts = _pts_tag(por_tag, ab_tag)
+    fe_f, ab_f = _valor_fn(fe_pts), _valor_fn(ab_pts)
+    arriba = cfg.get("arriba")
+    ar_pts = _pts_tag(por_tag, arriba[0], CORREA_MAX_VALIDO) if arriba else []
+    ar_f = _valor_fn(ar_pts)
+    out = []
+    for lleno in (False, True):
+        lim = NIVEL_LLENO if lleno else NIVEL_VACIO
+        eps = _episodios_umbral(pts, (lambda v: v >= NIVEL_LLENO) if lleno else (lambda v: v <= NIVEL_VACIO))
+        validos = []
+        for e in eps:
+            e["lleno"] = lleno
+            e["ext"] = max(v for _, v in _en(pts, e["ini"], e["fin"])) if lleno else min(v for _, v in _en(pts, e["ini"], e["fin"]))
+            e["dur"] = e["fin"] - e["ini"]
+            if e["dur"] < NIVEL_EP_SEG:
+                continue
+            if lleno:
+                # la correa que llena el recipiente debe venir andando (sin dato de ella, se avisa igual)
+                if ar_pts and (ar_f(e["ini"]) or 0) <= CORREA_ON:
+                    continue
+            else:
+                # el alimentador debe estar entregando (sin dato de él, el equipo de abajo andando)
+                on = (fe_f(e["ini"]) or 0) > FEEDER_ON if fe_pts else (ab_f(e["ini"]) or 0) > cfg["abajo_on"]
+                if not on:
+                    continue
+            validos.append(e)
+        if not validos:
+            continue
+        e = validos[-1]
+        ini, fin = e["ini"], e["fin"]
+        activo = fin >= pts[-1][0]
+        hallazgos, ctx, motivos = [], {}, []
+        g_a, g_b = ini - NIVEL_REC_GRAF_SEG, max(fin + 900, ini + 1800)
+        series = [dict(tag=lit, nombre=f"Nivel {rec} sobre {sobre} [%]", eje="vib", puntos=_reducir(pts, g_a, g_b))]
+        prev = _mediana([v for _, v in _en(pts, ini - 3600, ini - 300)])
+        # Alimentador bajo el recipiente
+        if fe_pts:
+            fb = _mediana([v for _, v in _en(fe_pts, ini - 1800, ini)])
+            f_ev = _en(fe_pts, ini, fin + 300)
+            n_fe = _nombre_equipo(cfg["alim"])
+            if fb is not None and f_ev:
+                f_min, f_max = min(v for _, v in f_ev), max(v for _, v in f_ev)
+                ctx["alimentador"] = dict(tag=cfg["alim"], antes=round(fb, 1), minimo=round(f_min, 1), maximo=round(f_max, 1))
+                if f_min <= FEEDER_ON < fb:
+                    t_d = next(t for t, v in f_ev if v <= FEEDER_ON)
+                    hallazgos.append(f"alimentador {n_fe} detenido a las {hh(t_d)} (venía a {fmt(fb)} [%])")
+                    if not lleno:
+                        motivos.append("alimentador detenido")
+                elif not lleno and f_max - fb >= NIVEL_ALIM_VAR:
+                    hallazgos.append(f"alimentador {n_fe} aceleró de {fmt(fb)} a {fmt(f_max)} [%] (intenta mantener la carga)")
+                elif fb - f_min >= NIVEL_ALIM_VAR:
+                    hallazgos.append(f"alimentador {n_fe} bajó de {fmt(fb)} a {fmt(f_min)} [%]")
+                elif lleno and fb <= FEEDER_ON:
+                    hallazgos.append(f"alimentador {n_fe} detenido (el recipiente no se descarga)")
+                series.append(dict(tag=cfg["alim"], nombre=f"Velocidad {n_fe} [%]", eje="otro", puntos=_reducir(fe_pts, g_a, g_b)))
+        if not lleno:
+            # Equipo de abajo (harnero o correa): baja su corriente al quedar sin carga
+            cb = _mediana([v for _, v in _en(ab_pts, ini - 1800, ini)])
+            c_ev = _en(ab_pts, ini, fin + 300)
+            if cb is not None and c_ev:
+                c_min = min(v for _, v in c_ev)
+                uni = "A" if ab_nom[4:6] == "SN" else "%"
+                ctx["abajo"] = dict(tag=ab_tag, equipo=ab_nom, antes=round(cb, 1), minimo=round(c_min, 1))
+                if c_min <= cfg["abajo_on"] < cb:
+                    hallazgos.append(f"{ab_nom} detenido")
+                    motivos.append(f"{ab_nom} detenido")
+                elif cb > 0 and (cb - c_min) / cb >= 0.15:
+                    hallazgos.append(f"corriente {ab_nom} bajó de {fmt(cb)} a {fmt(c_min)} [{uni}] (con menos carga)")
+                series.append(dict(tag=ab_tag, nombre=f"Corriente {ab_nom} [{uni}]", eje="otro", puntos=_reducir(ab_pts, g_a, g_b)))
+            # Chancador de la línea: queda en vacío
+            cr = cfg.get("chancador")
+            mt = (CHANCADORES_FILTRO.get(cr) or {}).get("motor")
+            carga = CARGA_CHANCADOR.get(cr)
+            if mt and carga:
+                mp = _pts_tag(por_tag, mt)
+                mb = _mediana([v for _, v in _en(mp, ini - 1800, ini)])
+                m_ev = _en(mp, ini, fin + 300)
+                if mb is not None and mb >= carga and m_ev and min(v for _, v in m_ev) < carga:
+                    m_min = min(v for _, v in m_ev)
+                    hallazgos.append(f"chancador {_nombre_equipo(cr)} bajó a {fmt(m_min)} [%] de corriente (en vacío bajo {fmt(carga)} %)")
+                    motivos.append("chancador en vacío")
+                    ctx["chancador"] = dict(tag=mt, antes=round(mb, 1), minimo=round(m_min, 1))
+                    series.append(dict(tag=mt, nombre=f"Corriente {_nombre_equipo(cr)} [%]", eje="otro", puntos=_reducir(mp, g_a, g_b)))
+        if lleno and arriba and ar_pts:
+            # Correa que llena el recipiente: corriente alta (chute cargado) o detención (enclavamiento por nivel)
+            a_ev = _en(ar_pts, ini - 300, fin + 300)
+            if a_ev:
+                a_max = max(v for _, v in a_ev)
+                parada = next((t for t, v in a_ev if t >= ini and v <= CORREA_ON), None)
+                ctx["correa_arriba"] = dict(tag=arriba[0], equipo=arriba[1], maximo=round(a_max, 1), detencion=_iso(parada) if parada else None)
+                if parada:
+                    hallazgos.append(f"correa {arriba[1]} detenida a las {hh(parada)} (posible enclavamiento por nivel alto)")
+                    motivos.append(f"{arriba[1]} detenida")
+                if a_max >= 100:
+                    hallazgos.append(f"corriente {arriba[1]} llegó a {fmt(a_max, 1)} [%] (chute cargado)")
+                    motivos.append("sobreconsumo correa")
+                series.append(dict(tag=arriba[0], nombre=f"Corriente {arriba[1]} [%]", eje="otro", puntos=_reducir(ar_pts, g_a, g_b)))
+        if e["dur"] >= NIVEL_REC_CRIT_SEG:
+            motivos.append("sostenido")
+        if lleno and e["ext"] >= NIVEL_LLENO_CRIT:
+            motivos.append(f"sobre {fmt(NIVEL_LLENO_CRIT)} %")
+        if len(validos) >= NIVEL_REC_CRIT_N:
+            motivos.append("repetido")
+        dur = e["dur"]
+        dur_txt = f"{fmt(dur / 60, 1)} min" if dur >= 120 else f"{dur:.0f} s"
+        nombre = f"{rec} ({sobre})"
+        if lleno:
+            titulo = "Recipiente lleno"
+            texto = (f"{nombre}: Nivel lleno, máximo {fmt(e['ext'])} [%] desde las {hh(ini)}, "
+                     f"{dur_txt} sobre {fmt(lim)} %" + (" (sigue)" if activo else "") + (f" (hora previa {fmt(prev)} %)" if prev is not None else "")
+                     + (f", con la correa {arriba[1]} alimentando" if arriba else "") + ".")
+            diag = (f" Riesgo de rebalse o atollo en el chute de descarga de la {arriba[1]}: revisar la descarga del recipiente."
+                    if arriba else " Riesgo de rebalse: revisar la descarga del recipiente.")
+        else:
+            titulo = "Recipiente casi vacío"
+            texto = (f"{nombre}: Nivel bajo {fmt(lim)} % ({fmt(e['ext'])} [%] mínimo) desde las {hh(ini)}, {dur_txt}"
+                     + (" (sigue)" if activo else "") + (f" (hora previa {fmt(prev)} %)" if prev is not None else "")
+                     + f", con el alimentador entregando.")
+            diag = f" {ab_nom}{' y ' + _nombre_equipo(cfg['chancador']) if cfg.get('chancador') else ''} pueden quedar sin carga: revisar el abastecimiento de {rec}."
+        texto += _texto_cruce(hallazgos, "") + diag
+        if len(validos) >= 2:
+            texto += f" {len(validos)} episodios en los datos en memoria ({', '.join(hh(x['ini']) for x in validos[-6:])})."
+        ctx.update(hallazgos=hallazgos, diagnostico=diag.strip())
+        # tag: el sensor de nivel; equipo_tag: un tag del equipo afectado, para ubicar la alarma en el panel
+        tag_eq = arriba[0] if lleno and arriba else cfg.get("eq_tag", ab_tag)
+        out.append(dict(texto=texto, tipo="nivel_lleno" if lleno else "nivel_vacio", titulo=titulo, contexto=ctx, equipo=lit,
+                        nombre=nombre, recipiente=rec, sobre=sobre, tag=lit, equipo_tag=tag_eq, equipo_afectado=arriba[1] if lleno and arriba else ab_nom,
+                        nivel="crit" if motivos else "warn", motivos=motivos, valor=round(e["ext"], 1), unidad="%",
+                        t=_iso(ini), t_seg=ini, inicio=_iso(ini), fin=_iso(fin), duracion_s=round(dur), activo=activo,
+                        nivel_previo=round(prev, 1) if prev is not None else None, n_eventos=len(validos),
+                        limite_h=lim, limite_nombre=f"{'lleno' if lleno else 'vacío'} {fmt(lim)} %", marca="inicio",
+                        g_desde=g_a, g_hasta=g_b, series=series))
+    return out
 
 
 
@@ -2386,6 +2692,11 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
             a["texto"] = a["texto"][: len(a["texto"]) - len(diag)] + " Alza de nivel también en " + ", ".join(
                 f"{b['nombre']} ({b['t'][11:16]})" for b in otros) + "." + diag
     out.extend(niveles)
+    for lit, cfg in NIVEL_EQUIPOS.items():
+        try:
+            out.extend(evaluar_nivel_recipiente(lit, cfg, por_tag))
+        except (ValueError, ZeroDivisionError, TypeError) as e:
+            print(f"WARN alarma nivel recipiente {lit}: {type(e).__name__}: {e}")
     for eq in TAMBORES_SENALES:
         try:
             vt = evaluar_vib_tambor(eq, por_tag)
