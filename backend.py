@@ -1045,7 +1045,12 @@ def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
     try:
-        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas, _historial_setting() if supabase else None)
+        try:   # sensores con aviso SAP abierto: falla conocida, no generan alarma
+            con_aviso = {f["tag"] for f in _avisos_estado()["abiertos"]} if supabase else set()
+        except Exception as e:
+            print(f"WARN avisos para alarmas: {type(e).__name__}: {e}")
+            con_aviso = set()
+        data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas, _historial_setting() if supabase else None, con_aviso)
     except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
