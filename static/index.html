@@ -236,7 +236,7 @@ button.con-problemas { background: #4f46e5 !important; }
 .ico-alerta { width: 1.2em; height: 1.15em; vertical-align: -0.2em; }
 .fb-btns button.fb-aviso { background: #fff; border: 1px solid #0a58c2; }
 .fb-btns button.fb-aviso:hover { background: #dbeafe; }
-.fb-copiar { font-size: 0.95rem; line-height: 1; padding: 2px 5px; border-radius: 6px; cursor: pointer; background: #fff; border: 1px solid #64748b; vertical-align: middle; }
+.fb-copiar { margin: 0 4px; font-size: 0.95rem; line-height: 1; padding: 2px 5px; border-radius: 6px; cursor: pointer; background: #fff; border: 1px solid #64748b; vertical-align: middle; }
 .fb-copiar:hover { background: #f1f5f9; }
 .fb-copiar.fb-copiado { background: #dcfce7; border-color: #22c55e; }
 .q-badge.q-aviso { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
@@ -5612,16 +5612,18 @@ let alarmaIntAbierta = {};
 
 // ===== Copiar una alarma inteligente al portapapeles (texto plano, para WhatsApp o un aviso) =====
 const ICO_COPIAR = '<svg viewBox="0 0 24 24" aria-hidden="true" style="width:1.15em;height:1.15em;vertical-align:-0.2em;" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 6.5H5a2 2 0 0 0-2 2V20a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1"/><path d="M10 2h6.5L21 6.5V16a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M16.5 2v4.5H21M11.5 10.5h6M11.5 13.5h6"/></svg>';
-// Agrega el botón copiar en la celda de respuesta de la fila de una alarma inteligente
+// Agrega el botón copiar en la fila de una alarma inteligente
 function conBotonCopiar(html, a) {
   const x = a.intel || {};
   const btn = `<button type="button" class="fb-copiar" title="Copiar el texto de esta alarma" aria-label="Copiar alarma"
-    data-st="${escHtml(a.st || '')}" data-t="${escHtml(x.t || '')}" onclick="event.stopPropagation(); copiarAlarmaInt(this)">${ICO_COPIAR}</button>`;
-  return html.replace('<td class="fb-celda">', '<td class="fb-celda">' + btn);
+    data-st="${escHtml(a.st || '')}" data-t="${escHtml(x.t || '')}" onclick="event.stopPropagation(); event.preventDefault(); copiarAlarmaInt(this)">${ICO_COPIAR}</button>`;
+  // Al final del texto de la alarma (resumen del recuadro amarillo); si no tiene, junto a 👍 👎
+  return html.includes('</summary>') ? html.replace('</summary>', ' ' + btn + '</summary>') : html.replace('<td class="fb-celda">', '<td class="fb-celda">' + btn);
 }
 // Arma el texto desde la fila visible (sirve para todos los tipos de alarma inteligente)
 function textoAlarmaIntCopiar(btn) {
-  const tr = btn.closest('tr');
+  let tr = btn.closest('tr');
+  if (tr && !tr.querySelector('.fb-celda') && tr.previousElementSibling) tr = tr.previousElementSibling;   // botón en el recuadro del detalle
   // Texto de una celda: los <div> y <br> internos (hora, subtítulo) se separan con « · »
   const limpio = el => {
     if (!el) return '';
