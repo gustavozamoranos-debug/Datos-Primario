@@ -181,6 +181,19 @@ button.con-problemas { background: #4f46e5 !important; }
 .pi-btn { background: #e5e7eb; color: #111; border: 1px solid #9ca3af; border-radius: 3px; padding: 3px 9px; font-size: 0.82rem; }
 .pi-btn:hover { background: #d1d5db; opacity: 1; }
 .pi-sep { width: 1px; height: 22px; background: #d1d5db; }
+.pi-cam { display: inline-flex; align-items: center; padding: 2px 7px; }
+.pi-cam.ocupado { opacity: 0.5; cursor: progress; }
+.cap-pop { position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.cap-pop > div { background: #fff; border-radius: 10px; padding: 14px; max-width: min(92vw, 720px); max-height: 92vh; display: flex; flex-direction: column; gap: 10px; }
+.cap-pop img { max-width: 100%; max-height: 60vh; object-fit: contain; border: 1px solid var(--border); }
+.cap-pop .cap-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.cap-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 0.88rem; z-index: 9999; }
+.cap-lienzo { position: fixed; left: -20000px; top: 0; background: #fff; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.cap-lienzo .card, .cap-lienzo .pi-card { margin: 0; }
+.cap-lienzo .cap-bloques { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: flex-start; }
+.cap-lienzo .cap-bloque h3 { margin-top: 10px !important; }
+.cap-lienzo .hours-table.resumen-auto { min-width: 0; }
+.cap-lienzo .excel-filter, .cap-lienzo .pi-x, .cap-lienzo .pi-tip, .cap-lienzo .view-banner { display: none !important; }
 .pi-trend { position: relative; background: #808080; border: 1px solid #4b5563; user-select: none; }
 .pi-trend svg { display: block; width: 100%; height: auto; }
 .pi-tip { position: absolute; pointer-events: none; background: #fffbe6; color: #111; border: 1px solid #333; font: 12px/1.35 Tahoma, Verdana, sans-serif; padding: 4px 8px; display: none; z-index: 10; white-space: nowrap; }
@@ -3219,12 +3232,12 @@ document.addEventListener('click', (e) => {
 
 
 
+// El resumen usa el mismo filtro de variables (▼) que la tabla del equipo: es el mismo conjunto,
+// así que un cambio en cualquiera de las dos vistas se ve en la otra.
 function ensureSummaryVisible(tag) {
-  if (!summaryVisibleVars[tag]) {
-    const fields = getFieldsForTag(tag);
-    summaryVisibleVars[tag] = new Set(fields.map(([, l]) => l));
-  }
-  return summaryVisibleVars[tag];
+  const t = String(tag).toUpperCase();
+  const clave = Object.keys(visibleVarsByTag).find(k => k.toUpperCase() === t);
+  return clave ? visibleVarsByTag[clave] : ensureVisibleVars(tag);
 }
 
 function toggleSummaryVar(tag, label) {
@@ -3360,16 +3373,21 @@ function tablaPeaksTurno(clavesTurno) {
 function renderResumenTurno() {
   if (viewMode !== 'resumen') { setView('resumen'); return; }
   try {
-  const main = document.getElementById('main');
+    setMainHTML(htmlResumenTurno());
+  } catch(e) { console.error(e); document.getElementById('status').textContent = 'Error en resumen: ' + e.message; }
+}
+
+// HTML del resumen del turno. paraImagen: sin botón de volver ni aviso de selección (para la captura).
+function htmlResumenTurno(paraImagen = false) {
   const turno = turnoSelect.value;
   // Clave fecha_hora de cada hora del turno (el TB cruza la medianoche: 19–23 del día y 00–06 del día siguiente)
   const fechaBase = fechaInput.value;
   const clavesTurno = new Set(getHoras(turno).map(h => (h.diaOffset === 0 ? fechaBase : addDays(fechaBase, 1)) + '_' + h.hora));
   const vista = getTagsParaVista();
 
-  let html = '<div class="card"><h2>Resumen del Turno ' + turno +
-    ' <button onclick="setView(\'tabla\')" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button></h2>';
-  html += bannerVista(vista, 'Mostrando');
+  let html = '<div class="card"><h2>Resumen del Turno ' + turno + (paraImagen ? '' :
+    ' <button onclick="setView(\'tabla\')" style="margin-left:16px;background:#64748b;font-size:0.85rem;padding:4px 12px;">← Volver a tabla</button>') + '</h2>';
+  if (!paraImagen) html += bannerVista(vista, 'Mostrando');
 
   let dibujados = 0, peaksHtml = '';
   const inicioSensores = html.length;
@@ -3412,8 +3430,7 @@ function renderResumenTurno() {
   }
 
   html += '</div>';
-  setMainHTML(html);
-  } catch(e) { console.error(e); document.getElementById('status').textContent = 'Error en resumen: ' + e.message; }
+  return html;
 }
 
 /* ===================== TENDENCIA ESTILO PI PROCESSBOOK ===================== */
@@ -3476,6 +3493,9 @@ function initPiTrend() {
       <label>Mín <input type="number" id="piYMin" placeholder="auto" onchange="piYMin=this.value;piGuardar();dibujarPI()"></label>
       <label>Máx <input type="number" id="piYMax" placeholder="auto" onchange="piYMax=this.value;piGuardar();dibujarPI()"></label>
       <button class="pi-btn" id="piLimBtn" onclick="piToggleLimites()" title="Mostrar u ocultar las líneas rojas de alarma y trip"></button>
+      <button class="pi-btn pi-cam" id="piCamBtn" onclick="capturarVistaEquipo()" title="Copiar como imagen el gráfico, las tablas de los sensores seleccionados y el resumen del turno (para pegar en WhatsApp)" aria-label="Copiar imagen">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/><circle cx="12" cy="13" r="1.6" fill="currentColor" stroke="none"/><path d="M18 10.5h1.5"/></svg>
+      </button>
     </div>
     <div class="pi-trend" id="piPlot"></div>
     <div class="pi-legend" id="piLegend"></div>
@@ -3498,6 +3518,145 @@ function piPintarBotonLimites() {
   b.style.background = piLimites ? '#fee2e2' : '#e5e7eb';
 }
 function piToggleLimites() { piLimites = !piLimites; piGuardar(); piPintarBotonLimites(); dibujarPI(); }
+
+/* ===== Captura en una imagen: gráfico + tablas de los sensores seleccionados + resumen del turno ===== */
+function capToast(txt) {
+  const t = document.createElement('div');
+  t.className = 'cap-toast'; t.textContent = txt;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+function capNombreArchivo() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${equipoId}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.png`;
+}
+function capDescargar(blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = capNombreArchivo();
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function capCompartir(blob) {
+  const f = new File([blob], capNombreArchivo(), { type: 'image/png' });
+  await navigator.share({ files: [f] });
+}
+async function capCopiar(blobOPromesa) {
+  if (!navigator.clipboard || !window.ClipboardItem) throw new Error('Portapapeles no disponible');
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': Promise.resolve(blobOPromesa) })]);
+}
+// Ventana con la imagen y botones, si la copia directa no se pudo (cada botón es un nuevo toque del usuario)
+function capVentana(blob, motivo) {
+  const url = URL.createObjectURL(blob);
+  const pop = document.createElement('div');
+  pop.className = 'cap-pop';
+  const puedeCompartir = !!(navigator.canShare && navigator.canShare({ files: [new File([blob], 'x.png', { type: 'image/png' })] }));
+  pop.innerHTML = `<div>
+    <div style="font-size:0.9rem;">${motivo}</div>
+    <img src="${url}" alt="Captura">
+    <div class="cap-btns">
+      ${navigator.clipboard && window.ClipboardItem ? '<button type="button" data-a="copiar">Copiar</button>' : ''}
+      ${puedeCompartir ? '<button type="button" data-a="compartir">Compartir</button>' : ''}
+      <button type="button" data-a="descargar">Descargar</button>
+      <button type="button" data-a="cerrar" style="background:#64748b;">Cerrar</button>
+    </div></div>`;
+  const cerrar = () => { pop.remove(); URL.revokeObjectURL(url); };
+  pop.addEventListener('click', async ev => {
+    if (ev.target === pop) return cerrar();
+    const a = ev.target.dataset && ev.target.dataset.a;
+    if (!a) return;
+    try {
+      if (a === 'copiar') { await capCopiar(blob); capToast('Imagen copiada: pégala en WhatsApp'); cerrar(); }
+      else if (a === 'compartir') { await capCompartir(blob); cerrar(); }
+      else if (a === 'descargar') { capDescargar(blob); cerrar(); }
+      else cerrar();
+    } catch (e) { if (e.name !== 'AbortError') capToast('No se pudo: ' + e.message); }
+  });
+  document.body.appendChild(pop);
+}
+
+// Arma fuera de la pantalla un lienzo con lo que se quiere compartir y lo pasa a PNG
+async function capGenerarImagen() {
+  if (!window.modernScreenshot) await infCargarScript('/static/vendor/modern-screenshot.min.js');
+  const ancho = Math.max(900, Math.min(1400, document.getElementById('piTrend').offsetWidth || 1100));
+  const lienzo = document.createElement('div');
+  lienzo.className = 'cap-lienzo';
+  lienzo.style.width = ancho + 'px';
+  // 1) Gráfico con su leyenda (sin la barra de controles ni las trazas apagadas)
+  const pi = document.createElement('div');
+  pi.className = 'pi-card';
+  const plot = document.getElementById('piPlot');
+  if (plot) pi.appendChild(plot.cloneNode(true));
+  const ley = document.createElement('div');
+  ley.className = 'pi-legend';
+  document.querySelectorAll('#piLegend .pi-tag.on').forEach(t => ley.appendChild(t.cloneNode(true)));
+  if (ley.children.length) pi.appendChild(ley);
+  pi.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+  lienzo.appendChild(pi);
+  // 2) Tablas por hora de los sensores seleccionados (las mismas de la página, con su filtro ▼)
+  if (selectedTags.size && viewMode === 'tabla') {
+    const tablas = document.createElement('div');
+    tablas.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+    document.querySelectorAll('#main > .card').forEach(c => {
+      const k = c.cloneNode(true); k.removeAttribute('id'); k.classList.remove('card-enfocada'); tablas.appendChild(k);
+    });
+    lienzo.appendChild(tablas);
+  }
+  // 3) Resumen del turno con la misma selección y el mismo filtro de variables
+  const res = document.createElement('div');
+  res.className = 'cap-resumen';
+  res.innerHTML = htmlResumenTurno(true);
+  // Cada sensor del resumen (título + tabla) en un bloque, y los bloques lado a lado para que la imagen no sea tan alta
+  res.querySelectorAll('h3').forEach(h => {
+    const t = h.nextElementSibling;
+    if (!t || t.tagName !== 'TABLE') return;
+    const b = document.createElement('div');
+    b.className = 'cap-bloque';
+    h.parentNode.insertBefore(b, h); b.appendChild(h); b.appendChild(t);
+    b.parentNode.classList.add('cap-bloques');
+  });
+  lienzo.appendChild(res);
+  document.body.appendChild(lienzo);
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    // Alta resolución: al menos 2x (3x en pantallas muy densas), sin pasar el límite de tamaño de los navegadores
+    const alto = lienzo.scrollHeight, an = lienzo.scrollWidth;
+    let escala = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+    escala = Math.min(escala, 16000 / alto, 16000 / an, Math.sqrt(120e6 / (alto * an)));
+    return await window.modernScreenshot.domToBlob(lienzo, { scale: escala, backgroundColor: '#ffffff', type: 'image/png' });
+  } finally {
+    lienzo.remove();
+  }
+}
+
+let capOcupado = false;
+async function capturarVistaEquipo() {
+  if (capOcupado) return;
+  const btn = document.getElementById('piCamBtn');
+  capOcupado = true; if (btn) btn.classList.add('ocupado');
+  const promesa = capGenerarImagen();
+  try {
+    const tactil = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (!tactil && navigator.clipboard && window.ClipboardItem) {
+      // Se entrega la promesa al portapapeles en el mismo clic (Safari exige que sea dentro del gesto)
+      try {
+        await capCopiar(promesa);
+        capToast('Imagen copiada: pégala en WhatsApp con Ctrl+V');
+        return;
+      } catch (e) { console.warn('Portapapeles:', e); }
+    }
+    const blob = await promesa;
+    if (tactil && navigator.canShare && navigator.canShare({ files: [new File([blob], 'x.png', { type: 'image/png' })] })) {
+      try { await capCompartir(blob); return; }
+      catch (e) { if (e.name === 'AbortError') return; console.warn('Compartir:', e); }
+    }
+    capVentana(blob, 'Imagen lista. Elige cómo enviarla:');
+  } catch (e) {
+    console.error(e);
+    capToast('No se pudo generar la imagen: ' + e.message);
+  } finally {
+    capOcupado = false; if (btn) btn.classList.remove('ocupado');
+  }
+}
 
 function piSetRango(desde, hasta, live = false) {
   const minimo = Date.now() - PI_MAX_HORAS * PI_HORA - 60000;
