@@ -2309,7 +2309,8 @@ def _eventos_vib(pts: List[list], operando, h: float, rpm_f=None, esp_fn=None):
     return [x for x in tramos if x["fin"] - x["ini"] + 60 >= VIB_TB_MIN_SEG], serie, med
 
 
-def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
+def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict], con_aviso: Optional[set] = None) -> Optional[dict]:
+    """con_aviso: tags (en mayúsculas) con aviso SAP abierto; no se evalúan (falla conocida del sensor)."""
     cfg = TAMBORES_SENALES[eq]
     corr = _pts_tag(por_tag, cfg["corr"])
     if not corr:
@@ -2324,7 +2325,7 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dict]:
     fin_datos = corr[-1][0]
     eventos, cronicos, peaks_solos, series_tag = [], [], [], {}
     for tag, desc, h, hh in VIB_TAMBORES[eq]:
-        if tag in VIB_TB_EXCLUIDOS:
+        if tag in VIB_TB_EXCLUIDOS or (con_aviso and tag.upper() in con_aviso):
             continue
         pts = _pts_tag(por_tag, tag)
         if len(pts) < 10:
@@ -2632,7 +2633,10 @@ def evaluar_resonancia_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dic
                 marca="fin", g_desde=g_a, g_hasta=g_b, series=series)
 
 
-def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None) -> List[dict]:
+def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str, List[dict]]] = None,
+                 con_aviso: Optional[set] = None) -> List[dict]:
+    """con_aviso: tags con aviso SAP abierto (sensores con falla conocida), que no se evalúan como alarma."""
+    con_aviso = {t.upper() for t in (con_aviso or ())}
     por_tag = {(f.get("tag") or "").upper(): f for f in filas_crudos}
     out = []
     for eq, cfg in CHANCADORES_FILTRO.items():
@@ -2699,7 +2703,7 @@ def evaluar_todo(filas_crudos: List[dict], historial_setting: Optional[Dict[str,
             print(f"WARN alarma nivel recipiente {lit}: {type(e).__name__}: {e}")
     for eq in TAMBORES_SENALES:
         try:
-            vt = evaluar_vib_tambor(eq, por_tag)
+            vt = evaluar_vib_tambor(eq, por_tag, con_aviso)
             if vt:
                 out.append(vt)
             rs = evaluar_resonancia_tambor(eq, por_tag)
