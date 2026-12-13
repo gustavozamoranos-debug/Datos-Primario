@@ -1,0 +1,45 @@
+{
+  "fuente": "Power BI «Forzamiento de señales DGM», Detalle Total de Solicitudes (captura 13-12-2026)",
+  "uso": "POST /api/avisos/forzados con {items} (agregar \"cerrar_ausentes\": true para sincronizar)",
+  "items": [
+    {
+      "tag": "S160CV019:NE1122_01",
+      "numero": "30127079",
+      "detalle": "Forzada en DGM (160NE1122_01 = Disable Trip, reg. 1322): trip vibración motor 1 CV019"
+    },
+    {
+      "tag": "S110CR01:TIT015A",
+      "numero": "30024095/30437255",
+      "detalle": "Forzada en DGM (TIT015A/TA015A = 45/False, reg. 1314): falla sensor de temperatura descanso interior eje CR001. Dos avisos: 30024095 (Power BI DGM) y 30437255 (registrado antes en la web)"
+    },
+    {
+      "tag": "S145CR011:TIT407",
+      "numero": "29493271",
+      "detalle": "Forzada en DGM (TIT407 = 20 °C, reg. 1285): temperatura de aceite buje excéntrica CR011"
+    },
+    {
+      "tag": "S140SN001:VIT035E",
+      "numero": "30372343",
+      "detalle": "Forzada en DGM (VAHH035E = 0, reg. 1339, OT 110857116): falla sensor dual T°, vibración E caja A SN01"
+    },
+    {
+      "tag": "S140SN001:TIT035E",
+      "numero": "30372343",
+      "detalle": "Forzada en DGM (TAHH035E = 0, reg. 1339, OT 110857116): falla sensor dual T°, vibración E caja A SN01"
+    },
+    {
+      "tag": "S120:LIT018D",
+      "numero": "",
+      "detalle": "Forzada en DGM (REP_LT18DC, BI02=true, sin aviso, OT 110832670): réplica de nivel FE006 sobre FE007 por mantenimiento"
+    }
+  ],
+  "sin_senal_en_la_web": [
+    "REPLICA_2a1 (aviso 30034177): réplica señal freno tenaza TB02",
+    "SAHH028 (aviso 30173212): trip alto alto velocidad poste",
+    "CR009_T8 (aviso 30024080): RTD N°8 CR009",
+    "LSH201 (aviso 30037510): nivel tolvín colector de polvo túneles secundario",
+    "SSL201A (aviso 30037507): ventilador túneles secundario FN001",
+    "220ZE2333_02 (aviso 30383853): inclinación estructura oruga N°5",
+    "RC07_HAB_POS_CIL_4A3 (aviso 30035715): posición cilindro dirección oruga 3"
+  ]
+}

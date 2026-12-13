@@ -240,6 +240,7 @@ button.con-problemas { background: #4f46e5 !important; }
 .fb-copiar:hover { background: #f1f5f9; }
 .fb-copiar.fb-copiado { background: #dcfce7; border-color: #22c55e; }
 .q-badge.q-aviso { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
+.q-badge.q-forzado { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; font-weight: 700; }
 #avisoForm { position: fixed; z-index: 9999; background: #fff; border: 1px solid #1d4ed8; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); padding: 10px 12px; width: 300px; font-size: 0.85rem; }
 #avisoForm h4 { margin: 0 0 4px; font-size: 0.9rem; color: #1e3a8a; }
 #avisoForm .af-det { color: var(--muted); font-size: 0.78rem; margin-bottom: 6px; max-height: 3.6em; overflow: hidden; }
@@ -807,6 +808,7 @@ function textoProblema(p) {
 const ICO_AVISO = '<svg class="ico-alerta" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="gAvisoS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1ab6f4"/><stop offset="1" stop-color="#0a58c2"/></linearGradient></defs><rect x="1.5" y="2" width="21" height="20" rx="3.5" fill="url(#gAvisoS)"/><text x="12" y="17.6" text-anchor="middle" font-size="16" font-weight="900" font-family="Arial Black,Arial,Helvetica,sans-serif" fill="#fff">S</text></svg>';
 function badgeCalidad(tag) {
   const av = avisoDe(tag);
+  if (esForzado(av)) return `<span class="q-badge q-forzado" title="Señal forzada en DGM${av.numero ? ' · aviso SAP N° ' + escHtml(av.numero) : ''}: ${escHtml(av.detalle || '')}">🔒 Forzada${av.numero ? ' ' + escHtml(av.numero) : ''}</span>`;
   if (av) return av.numero
     ? `<span class="q-badge q-aviso" title="Aviso SAP abierto N° ${escHtml(av.numero)}: ${escHtml(av.detalle || '')}">${ICO_AVISO} ${escHtml(av.numero)}</span>`
     : `<span class="q-badge q-aviso" title="Aviso SAP pendiente de creación: ${escHtml(av.detalle || '')}">${ICO_AVISO} pendiente</span>`;
@@ -4314,7 +4316,7 @@ function renderPanelAlarmas() {
       <td style="${colorActual(a.tag, a.actual)}">${a.actual != null ? fmtValor(a.actual) + t.uni : '-'}<div class="pa-sub">${horaActualizado(a.actualizado)}</div></td><td>${t.limite}</td>
       <td class="fb-celda">${botonesFeedbackAlarma(a)}</td>`;
   }, !!alarmasGlobalEn);
-  setMainHTML(html + htmlListaNoReales(true) + `</div>`);
+  setMainHTML(html + htmlSenalesForzadas() + htmlListaNoReales(true) + `</div>`);
 }
 
 // ===== Informe PDF de traspaso de turno: turno día 07:00–18:59 o turno noche 19:00–06:59 (hora de Chile) =====
@@ -6180,6 +6182,24 @@ function avisoDe(tag) {
 // Alarma de un sensor con aviso abierto: no cuenta (es falla del sensor). Las inteligentes combinan
 // varios sensores y se siguen mostrando.
 function alarmaConAviso(a) { return !a.intel && !!avisoDe(a.tag); }
+// Señales forzadas en el DGM (reporte Power BI «Forzamiento de señales»): se cargan como aviso abierto con
+// nivel «forzado» y su número de aviso SAP. Su valor está fijo, así que no generan alarmas ni problemas de señal.
+function esForzado(av) { return !!av && av.nivel === 'forzado'; }
+function htmlSenalesForzadas() {
+  const items = filasAvisos(avisosAbiertos.filter(esForzado));
+  if (!items.length) return '';
+  let html = `<details class="pa-forzadas" style="margin-top:14px;"><summary style="cursor:pointer;font-weight:600;">🔒 Señales forzadas en DGM (${items.length}): sus alarmas no se muestran</summary>
+    <table class="hours-table av-tabla" style="margin-top:6px;"><thead><tr><th style="text-align:left;">Equipo</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th><th style="text-align:left;">N° aviso</th><th style="text-align:left;">Detalle</th><th>Forzada desde</th></tr></thead><tbody>`;
+  items.forEach(a => {
+    const d = fechaUTC(a.abierto_en || a.creado_en);
+    html += `<tr style="cursor:pointer;" onclick="irASensor('${escHtml(jsStr(a.tagC))}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tagC)}">
+      <td style="text-align:left;">${escHtml(a.eqNombre)}</td><td style="text-align:left;font-weight:600;">${escHtml(a.info.short)}</td>
+      <td style="text-align:left;">${escHtml(a.info.desc || '')}</td><td style="text-align:left;">${a.numero ? escHtml(a.numero) : '-'}</td>
+      <td style="text-align:left;white-space:normal;">${escHtml(a.detalle || '')}</td>
+      <td style="white-space:nowrap;">${d ? `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}` : '-'}</td></tr>`;
+  });
+  return html + `</tbody></table></details>`;
+}
 function botonAviso(tag, detalle, nivel) {
   const t = escHtml(jsStr(tag)), d = escHtml(jsStr(detalle || '')), n = escHtml(jsStr(nivel || ''));
   return `<button type="button" class="fb-aviso" title="Problema del sensor: pasa la señal a «Avisos abiertos» con su número de aviso SAP, o como pendiente de creación si aún no existe" onclick="event.stopPropagation(); abrirFormAviso('${t}', '${d}', '${n}', this)">${ICO_AVISO}</button>`;
@@ -6411,7 +6431,7 @@ function htmlTablaAvisos(items, solucionados) {
     const est = solucionados ? null : estadoSenalAviso(a);
     html += `<tr style="cursor:pointer;" onclick="irASensor('${escHtml(jsStr(a.tagC))}')" title="Ir a la tabla y al gráfico de ${escHtml(a.tagC)}">
       <td style="text-align:left;">${escHtml(a.eqNombre)}</td>
-      <td style="text-align:left;font-weight:600;">${escHtml(a.info.short)}</td>
+      <td style="text-align:left;font-weight:600;">${escHtml(a.info.short)}${!solucionados && esForzado(a) ? ' <span class="q-badge q-forzado" title="Señal forzada en DGM">🔒 Forzada</span>' : ''}</td>
       <td style="text-align:left;">${escHtml(desc || a.info.short)}</td>
       <td class="av-num" style="text-align:left;">${a.numero ? escHtml(a.numero) + (solucionados ? '' : `<button type="button" title="Cambiar el número de aviso" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this, '${escHtml(jsStr(a.numero || ''))}')">✎</button>`)
         : solucionados ? '-' : `<span class="av-pend" title="El aviso todavía no se crea en SAP">Pendiente de creación</span><button type="button" class="av-num-add" title="Ingresar el número cuando el aviso se cree en SAP" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this)">+ N°</button>`}</td>
