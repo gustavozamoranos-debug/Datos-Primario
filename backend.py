@@ -1253,6 +1253,50 @@ def avisos_guardar(datos: dict = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/avisos/forzados")
+def avisos_forzados(datos: dict = Body(...)):
+    """Carga la lista de señales forzadas en el DGM (reporte Power BI «Forzamiento de señales»).
+    {items: [{tag, numero, detalle?, fecha_sap?}], cerrar_ausentes?: bool}
+    Cada señal queda con aviso abierto y nivel «forzado» (sale de los paneles de alarmas y de problemas de
+    señal, y la web la marca como forzada con su número de aviso). Solo inserta las que cambian: una señal
+    que ya está forzada con el mismo número no se repite. Con cerrar_ausentes, las señales forzadas que ya
+    no vienen en la lista se marcan como solucionadas (se quitó el forzamiento)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    items = datos.get("items")
+    if not isinstance(items, list) or not items or len(items) > 500:
+        raise HTTPException(status_code=400, detail="items debe ser una lista de 1 a 500 señales")
+    abiertos = {a["tag"]: a for a in _avisos_estado()["abiertos"]}
+    filas, vistos = [], set()
+    for it in items:
+        tag = str((it or {}).get("tag") or "").strip().upper()
+        numero = re.sub(r"\s+", "", str(it.get("numero") or ""))[:30]
+        if not tag or len(tag) > 100 or tag in vistos:
+            continue
+        vistos.add(tag)
+        prev = abiertos.get(tag)
+        if prev and prev.get("nivel") == "forzado" and (prev.get("numero") or "") == numero:
+            continue
+        fila = dict(tag=tag, accion="abrir", numero=numero or None, nivel="forzado",
+                    detalle=(str(it.get("detalle") or "").strip() or "Señal forzada en DGM")[:500])
+        try:
+            d = date.fromisoformat(str(it.get("fecha_sap") or "").strip()[:10])
+            if 2015 <= d.year and d <= datetime.now(ZoneInfo("America/Santiago")).date():
+                fila["creado_en"] = datetime(d.year, d.month, d.day, 12, tzinfo=ZoneInfo("America/Santiago")).isoformat()
+        except ValueError:
+            pass
+        filas.append(fila)
+    cerrados = []
+    if datos.get("cerrar_ausentes"):
+        cerrados = [t for t, a in abiertos.items() if a.get("nivel") == "forzado" and t not in vistos]
+        filas += [dict(tag=t, accion="solucionar", numero=abiertos[t].get("numero"), nivel="forzado",
+                       detalle="Forzamiento quitado en DGM") for t in cerrados]
+    if filas:
+        _ejecutar(supabase.table("avisos_sap").insert(filas, returning=ReturnMethod.minimal))
+        _avisos_cache.update(t=0.0)
+    return {"ok": True, "nuevos": len(filas) - len(cerrados), "cerrados": len(cerrados), "sin_cambio": len(vistos) - (len(filas) - len(cerrados))}
+
+
 @app.get("/api/calidad")
 def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
