@@ -3847,7 +3847,7 @@ const INF_TIPOS = {
   diferencial_motores: 'Diferencial de corriente entre motores', nivel_harnero: 'Alza de nivel de mineral',
   vib_tambor: 'Vibración del tambor', peaks_vib_tambor: 'Peaks reiterados de vibración',
   sobreconsumo_correa: 'Consumo de correa sobre 100 %', peaks_correa: 'Peaks reiterados en correa',
-  nivel_vacio: 'Tolva, buzón o silo casi vacío', nivel_lleno: 'Tolva, buzón o silo lleno',
+  nivel_vacio: 'Nivel bajo (L) de tolva, buzón o silo', nivel_lleno: 'Nivel alto (H/HH) de tolva, buzón o silo',
   resonancia_tambor: 'Tambor en zona de resonancia',
   primario_detencion: 'Detención con carga (primario)', primario_poste: 'Trabamiento del poste (primario)',
   primario_atollo_curso: 'Posible atollo en curso (primario)', primario_altas_corrientes: 'Altas corrientes STD-017 (primario)'
@@ -5034,7 +5034,7 @@ function filaNivelRecipiente(a) {
   const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
   const clave = a.tag + '@' + x.tipo;
   const dur = s => s >= 120 ? fmtValor(s / 60) + ' min' : Math.round(s) + ' s';
-  const sub = `${x.tipo === 'nivel_vacio' ? 'Bajo' : 'Sobre'} ${fmtValor(x.limite_h)} % por ${dur(x.duracion_s)}${x.activo ? ' (sigue)' : ''}`
+  const sub = `${x.tipo === 'nivel_vacio' ? 'Bajo L' : 'Sobre H'} ${fmtValor(x.limite_h)} % por ${dur(x.duracion_s)}${x.activo ? ' (sigue)' : ''}`
     + (x.nivel_previo != null ? ` · hora previa ${fmtValor(x.nivel_previo)} %` : '') + ` · afecta a ${x.equipo_afectado}`
     + (x.n_eventos > 1 ? ` · ${x.n_eventos} episodios en ~12 h` : '');
   const abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
@@ -5047,7 +5047,7 @@ function filaNivelRecipiente(a) {
     <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo || '')}</b><div class="pa-sub" style="text-align:left;">${escHtml(sub)}</div></td>
     <td style="${color}font-weight:600;">${fmtValor(x.valor)} %<div class="pa-sub">${horaCorta(x.t)}</div></td>
     <td>Desde ${horaCorta(x.inicio)}<div class="pa-sub">${escHtml(x.motivos && x.motivos.length ? x.motivos.join(', ') : '')}</div></td>
-    <td>${x.tipo === 'nivel_vacio' ? 'bajo' : 'sobre'} ${fmtValor(x.limite_h)} %</td>
+    <td>${x.tipo === 'nivel_vacio' ? `L ${fmtValor(x.limite_h)} %` : `H ${fmtValor(x.limite_h)} %${x.limite_hh != null ? ` · HH ${fmtValor(x.limite_hh)} %` : ''}`}</td>
     <td class="fb-celda">${botonesFeedbackAlarma(a)}</td></tr>
     <tr><td colspan="7" style="text-align:left;white-space:normal;background:#fffbeb;">${detalle}</td>`;
 }

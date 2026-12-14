@@ -1201,11 +1201,23 @@ BUZON_BN011 = ["S145BN011:LIT015", "S145BN011:LIT035"]
 BUZON_BN012 = ["S145BN012:LIT055", "S145BN012:LIT075"]
 BUZON_BN013 = ["S145BN013:LIT115", "S145BN013:LIT118"]
 SILOS_BL011 = ["S147BL011:LIT010", "S147BL011:LIT011", "S147BL011:LIT012"]
-NIVEL_LLENO = 90.0          # %: recipiente lleno (aguas abajo de una correa: riesgo de atollo o rebalse del chute)
-NIVEL_VACIO = 10.0          # %: recipiente casi vacío (aguas arriba: el alimentador puede quedar sin carga)
+# Límites de alarma por grupo (Gustavo, 14-12-2026): L = casi vacío (el alimentador puede quedar sin carga),
+# H = alto (aguas abajo de una correa: riesgo de atollo o rebalse del chute), HH = muy alto (crítica).
+#  - Tolvines del terciario (buzones 145-BN-011/012/013, ej. LIT055): L 5, H 80, HH 85 %.
+#  - Acidificación (silo 147-BL-011, ej. LIT012): L 15, H 75, HH 90 %.
+#  - Acopio grueso (sin límites indicados): L 10, H 90, HH 97 %.
+NIVEL_LIMITES = {"buzón": dict(l=5.0, h=80.0, hh=85.0), "silo": dict(l=15.0, h=75.0, hh=90.0),
+                 "acopio": dict(l=10.0, h=90.0, hh=97.0)}
+NIVEL_LLENO = 90.0          # %: H por omisión (sensor fuera de NIVELES)
+NIVEL_VACIO = 10.0          # %: L por omisión
 NIVEL_CAMBIO = 10.0         # puntos de %: cambio frente a la hora previa que se informa
 NIVEL_CONG_SEG = 7200       # s: sin variación en este periodo = sensor congelado (se descarta)
 NIVEL_VIGENCIA_SEG = 1800   # s: un valor se usa hasta esto después de la última lectura
+
+
+def _limites_nivel(tag: str) -> dict:
+    rec = NIVELES.get(tag, ("",))[0]
+    return NIVEL_LIMITES.get(rec.split(" ")[0], dict(l=NIVEL_VACIO, h=NIVEL_LLENO, hh=NIVEL_LLENO + 7))
 
 
 def _pts_nivel(por_tag: Dict[str, dict], tag: str) -> List[list]:
@@ -1257,15 +1269,17 @@ def _texto_niveles(tags: List[str], rol: str, t: float, por_tag: Dict[str, dict]
                 s += f" ({'subió' if n['valor'] > n['previo'] else 'bajó'} desde {fmt(n['previo'])} %)"
             vals.append(s)
         txt = f"nivel {rec}{' (aguas abajo)' if rol == 'destino' else ''}: {', '.join(vals)}"
-        mx, mn = max(n["valor"] for n in lista), min(n["valor"] for n in lista)
-        if rol == "destino" and mx >= NIVEL_LLENO:
-            txt += " → lleno: posible atollo o rebalse en el chute de descarga de la correa"
-            for n in lista:
-                n["estado"] = "lleno" if n["valor"] >= NIVEL_LLENO else None
-        elif rol == "origen" and mn <= NIVEL_VACIO:
-            txt += " → casi vacío: el alimentador puede quedar sin carga"
-            for n in lista:
-                n["estado"] = "vacío" if n["valor"] <= NIVEL_VACIO else None
+        altos = [n for n in lista if n["valor"] >= _limites_nivel(n["tag"])["h"]]
+        bajos = [n for n in lista if n["valor"] <= _limites_nivel(n["tag"])["l"]]
+        if rol == "destino" and altos:
+            muy = any(n["valor"] >= _limites_nivel(n["tag"])["hh"] for n in altos)
+            txt += f" → {'HH' if muy else 'H'}: posible atollo o rebalse en el chute de descarga de la correa"
+            for n in altos:
+                n["estado"] = "HH" if n["valor"] >= _limites_nivel(n["tag"])["hh"] else "H"
+        elif rol == "origen" and bajos:
+            txt += " → L (casi vacío): el alimentador puede quedar sin carga"
+            for n in bajos:
+                n["estado"] = "L"
         partes.append(txt)
     return partes, [dict(n, rol=rol) for n in ns]
 
@@ -1818,7 +1832,7 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
                 hallazgos.append(f"nivel {rec} sobre {punto} subió de {fmt(tb, 0)} a {fmt(max(t_e), 0)} [%]")
             elif tb - min(t_e) >= NIVEL_TOLVA_VAR:
                 hallazgos.append(f"nivel {rec} sobre {punto} bajó de {fmt(tb, 0)} a {fmt(min(t_e), 0)} [%]"
-                                 + (" (casi vacío: el harnero puede quedar sin carga)" if min(t_e) <= NIVEL_VACIO else ""))
+                                 + (" (bajo L, casi vacío: el harnero puede quedar sin carga)" if min(t_e) <= _limites_nivel(tt)["l"] else ""))
     contexto["hallazgos"] = hallazgos
     # Nivel: crítica si la corriente confirma la sobrecarga, si se sostiene, si el harnero se detuvo o si se repite
     n = len(eps)
@@ -1889,7 +1903,6 @@ NIVEL_EQUIPOS = _niveles_equipos()
 NIVEL_EP_SEG = 120          # s: el nivel debe sostenerse al menos esto (vacío o lleno) para avisar
 NIVEL_EP_UNIR_SEG = 180     # s: lecturas separadas por menos de esto son el mismo episodio
 NIVEL_REC_CRIT_SEG = 600    # s: sostenido por esto o más = crítica
-NIVEL_LLENO_CRIT = 97.0     # %: lleno con máximo sobre esto = crítica
 NIVEL_REC_CRIT_N = 3        # episodios en los datos en memoria para pasar a crítica
 NIVEL_REC_GRAF_SEG = 3600   # s: el gráfico muestra 1 h antes del episodio
 
@@ -1912,7 +1925,8 @@ def _episodios_umbral(pts: List[list], cond) -> List[dict]:
 
 def evaluar_nivel_recipiente(lit: str, cfg: dict, por_tag: Dict[str, dict]) -> List[dict]:
     pts = _pts_nivel(por_tag, lit)
-    if len(pts) < 2 or _nivel_congelado(pts, pts[-1][0]):
+    # Congelado: se descarta, salvo que quede fijo sobre H (el silo topa en 75,0 % lleno: es nivel alto, no falla)
+    if len(pts) < 2 or (_nivel_congelado(pts, pts[-1][0]) and pts[-1][1] < _limites_nivel(lit)["h"]):
         return []
     rec, sobre = NIVELES.get(lit, (_nombre_equipo(lit), lit.split(":")[-1]))
     fmt = lambda v, d=0: f"{v:.{d}f}".replace(".", ",")
@@ -1925,9 +1939,10 @@ def evaluar_nivel_recipiente(lit: str, cfg: dict, por_tag: Dict[str, dict]) -> L
     ar_pts = _pts_tag(por_tag, arriba[0], CORREA_MAX_VALIDO) if arriba else []
     ar_f = _valor_fn(ar_pts)
     out = []
+    lims = _limites_nivel(lit)
     for lleno in (False, True):
-        lim = NIVEL_LLENO if lleno else NIVEL_VACIO
-        eps = _episodios_umbral(pts, (lambda v: v >= NIVEL_LLENO) if lleno else (lambda v: v <= NIVEL_VACIO))
+        lim = lims["h"] if lleno else lims["l"]
+        eps = _episodios_umbral(pts, (lambda v: v >= lim) if lleno else (lambda v: v <= lim))
         validos = []
         for e in eps:
             e["lleno"] = lleno
@@ -2018,26 +2033,26 @@ def evaluar_nivel_recipiente(lit: str, cfg: dict, por_tag: Dict[str, dict]) -> L
                 series.append(dict(tag=arriba[0], nombre=f"Corriente {arriba[1]} [%]", eje="otro", puntos=_reducir(ar_pts, g_a, g_b)))
         if e["dur"] >= NIVEL_REC_CRIT_SEG:
             motivos.append("sostenido")
-        if lleno and e["ext"] >= NIVEL_LLENO_CRIT:
-            motivos.append(f"sobre {fmt(NIVEL_LLENO_CRIT)} %")
+        if lleno and e["ext"] >= lims["hh"]:
+            motivos.append(f"sobre HH {fmt(lims['hh'])} %")
         if len(validos) >= NIVEL_REC_CRIT_N:
             motivos.append("repetido")
         dur = e["dur"]
         dur_txt = f"{fmt(dur / 60, 1)} min" if dur >= 120 else f"{dur:.0f} s"
         nombre = f"{rec} ({sobre})"
         if lleno:
-            titulo = "Recipiente lleno"
-            texto = (f"{nombre}: Nivel lleno, máximo {fmt(e['ext'])} [%] desde las {hh(ini)}, "
-                     f"{dur_txt} sobre {fmt(lim)} %" + (" (sigue)" if activo else "") + (f" (hora previa {fmt(prev)} %)" if prev is not None else "")
+            titulo = "Nivel alto (HH)" if e["ext"] >= lims["hh"] else "Nivel alto (H)"
+            texto = (f"{nombre}: Nivel alto, máximo {fmt(e['ext'])} [%] desde las {hh(ini)}, "
+                     f"{dur_txt} sobre H {fmt(lim)} % (HH {fmt(lims['hh'])} %)" + (" (sigue)" if activo else "") + (f" (hora previa {fmt(prev)} %)" if prev is not None else "")
                      + (f", con la correa {arriba[1]} alimentando" if arriba else "") + ".")
             diag = (f" Riesgo de rebalse o atollo en el chute de descarga de la {arriba[1]}: revisar la descarga del recipiente."
                     if arriba else " Riesgo de rebalse: revisar la descarga del recipiente.")
         else:
-            titulo = "Recipiente casi vacío"
-            texto = (f"{nombre}: Nivel bajo {fmt(lim)} % ({fmt(e['ext'])} [%] mínimo) desde las {hh(ini)}, {dur_txt}"
+            titulo = "Nivel bajo (L)"
+            texto = (f"{nombre}: Nivel bajo L {fmt(lim)} % ({fmt(e['ext'])} [%] mínimo) desde las {hh(ini)}, {dur_txt}"
                      + (" (sigue)" if activo else "") + (f" (hora previa {fmt(prev)} %)" if prev is not None else "")
                      + f", con el alimentador entregando.")
-            diag = f" {ab_nom}{' y ' + _nombre_equipo(cfg['chancador']) if cfg.get('chancador') else ''} pueden quedar sin carga: revisar el abastecimiento de {rec}."
+            diag = f" {ab_nom}{' y ' + _nombre_equipo(cfg['chancador']) + ' pueden' if cfg.get('chancador') else ' puede'} quedar sin carga: revisar el abastecimiento de {rec}."
         texto += _texto_cruce(hallazgos, "") + diag
         if len(validos) >= 2:
             texto += f" {len(validos)} episodios en los datos en memoria ({', '.join(hh(x['ini']) for x in validos[-6:])})."
@@ -2049,7 +2064,8 @@ def evaluar_nivel_recipiente(lit: str, cfg: dict, por_tag: Dict[str, dict]) -> L
                         nivel="crit" if motivos else "warn", motivos=motivos, valor=round(e["ext"], 1), unidad="%",
                         t=_iso(ini), t_seg=ini, inicio=_iso(ini), fin=_iso(fin), duracion_s=round(dur), activo=activo,
                         nivel_previo=round(prev, 1) if prev is not None else None, n_eventos=len(validos),
-                        limite_h=lim, limite_nombre=f"{'lleno' if lleno else 'vacío'} {fmt(lim)} %", marca="inicio",
+                        limite_h=lim, limite_hh=lims["hh"] if lleno else None, limite_l=lims["l"],
+                        limite_nombre=f"{'H' if lleno else 'L'} {fmt(lim)} %", marca="inicio",
                         g_desde=g_a, g_hasta=g_b, series=series))
     return out
 
