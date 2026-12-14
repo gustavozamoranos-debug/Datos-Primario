@@ -434,6 +434,33 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
 #mvResumen .hours-table.resumen-auto td:nth-child(2), #mvResumen .hours-table.resumen-auto td:nth-child(3) { white-space: nowrap; }
 #mvResumen .resumen-con-peaks { display: block; }
 #mvResumen .resumen-con-peaks > div { min-width: 0; }
+/* Encabezado: una sola acción destacada (Panel de alarmas); las demás vistas como botones secundarios.
+   La vista abierta se marca con el color principal. */
+header .controls button { background: #fff; color: var(--text, #1e293b); border: 1px solid var(--border); }
+header .controls button:hover { background: #fff7ed; opacity: 1; }
+header .controls button.view-active { background: var(--primary); color: #fff; border-color: var(--primary); outline: none; }
+header .controls #btnAlarmas { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+header .controls #btnAlarmas.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+/* Frescura del último dato */
+.frescura { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; }
+.frescura::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
+.frescura-verde { background: #dcfce7; color: #166534; } .frescura-verde::before { background: #16a34a; }
+.frescura-naranja { background: #ffedd5; color: #9a3412; } .frescura-naranja::before { background: #f97316; }
+.frescura-rojo { background: #fee2e2; color: #991b1b; font-weight: 600; } .frescura-rojo::before { background: #dc2626; }
+/* Resumen de turno compacto */
+.sin-datos-turno { margin: 16px 0 4px; color: var(--muted); font-size: 0.85rem; line-height: 1.5; }
+.sin-datos-turno span { white-space: nowrap; }
+.hours-table tr.fila-en-cero td { text-align: left; color: var(--muted); font-size: 0.75rem; background: #f8fafc; }
+/* Celular: el resumen de turno en tarjetas compactas (variable a la izquierda, valor grande y hora a la derecha) */
+body.modo-movil .hours-table.resumen-auto { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; table-layout: auto; }
+body.modo-movil .hours-table.resumen-auto thead, body.modo-movil .hours-table.resumen-auto tbody { display: block; }
+body.modo-movil .hours-table.resumen-auto tr { display: grid; grid-template-columns: 1fr auto 4.2em; align-items: baseline; border-bottom: 1px solid var(--border); }
+body.modo-movil .hours-table.resumen-auto tr:last-child { border-bottom: none; }
+body.modo-movil .hours-table.resumen-auto th, body.modo-movil .hours-table.resumen-auto td { border: none; padding: 7px 10px; }
+body.modo-movil .hours-table.resumen-auto thead th { font-size: 0.7rem; color: var(--muted); background: #f8fafc; padding: 4px 10px; }
+body.modo-movil .hours-table.resumen-auto td:nth-child(2) { font-size: 1.05rem; font-weight: 600; text-align: right; }
+body.modo-movil .hours-table.resumen-auto td:nth-child(3) { font-size: 0.75rem; color: var(--muted); text-align: right; }
+body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -458,7 +485,7 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
-    <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
+    <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
@@ -487,6 +514,7 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
   </div>
 </div>
 
+<script src="/static/sensores.js?v=__VERSION_SENSORES__"></script>
 <script>
 
 window.mostrarTimestamp = function(ts, label) {
@@ -531,6 +559,22 @@ function turnoActual() {
 }
 // Mientras el usuario no elija otra fecha/turno, la página sigue al turno en curso (también al cambiar de turno)
 let seguirTurno = true;
+// Frescura del último dato del turno en curso: verde < 15 min, naranja < 60 min, rojo si es más antiguo.
+// En un turno pasado no aplica (gris): ahí lo normal es que el último dato sea viejo.
+let ultimoDatoMs = null;
+function pintarFrescura() {
+  const el = document.getElementById('frescura');
+  if (!el) return;
+  const { fecha, turno } = turnoActual();
+  const enCurso = fechaInput.value === fecha && turnoSelect.value === turno;
+  const min = ultimoDatoMs ? (Date.now() - ultimoDatoMs) / 60000 : null;
+  const nivel = !enCurso ? '' : min == null ? 'rojo' : min < 15 ? 'verde' : min < 60 ? 'naranja' : 'rojo';
+  el.className = 'info frescura' + (nivel ? ' frescura-' + nivel : '');
+  el.title = !enCurso ? 'Hora del último dato del turno elegido'
+    : min == null ? 'Sin datos del turno en curso'
+    : `Último dato hace ${Math.round(min)} min` + (nivel === 'verde' ? '' : ': revisa que la macro de PI siga enviando');
+}
+setInterval(pintarFrescura, 60000);
 function irATurnoActual() {
   const { fecha, turno } = turnoActual();
   if (![...fechaInput.options].some(o => o.value === fecha)) return false;
@@ -840,6 +884,9 @@ let expandedCats = {};   // todas las categorías parten cerradas
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
+// En el resumen de turno estas filas se muestran aunque el turno no tenga valores (un promedio en cero dice
+// que el equipo estuvo detenido); las demás variables sin valores se juntan en la línea «En cero».
+const CAMPOS_SIEMPRE_VISIBLES = new Set(['promedio', 'maximo', 'minimo', 'final', 'n']);
 function esConteo(campo) {
   return campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_') || campo.startsWith('detenciones_');
 }
@@ -1008,91 +1055,7 @@ function getHourDisplay(h, now) {
 }
 
 
-const UMBRALES = {
-  "S110CR001:II": { 
-    alarma_alta: 115, 
-    alarma_alta_alta: 125 
-  },
-  "S110CR01:TIT028A": { 
-    alarma_alta: 49, 
-    trip: 52, 
-    alarma_baja: 21, 
-    alarma_bajo_bajo: 18 
-  },
-  "S110CR01:TIT028B": { 
-    alarma_alta: 38, 
-    alarma_bajo_bajo: 15 
-  },
-  "S110CR01:TIT015A": { 
-    alarma_alta: 82, 
-    trip: 93 
-  },
-  "S110CR01:TIT015B": { 
-    alarma_alta: 82, 
-    trip: 93 
-  },
-  "S110CR01:PIT017": { 
-    alarma_alta: 350, 
-    alarma_baja: 70 
-  },
-  "S110CR01:PIT019": { 
-    alarma_alta: 100, 
-    alarma_baja: 2, 
-    alarma_bajo_bajo: 0 
-  },
-  "S110CR01:PIT020": { 
-    alarma_alta: 100, 
-    alarma_baja: 2, 
-    alarma_bajo_bajo: 0 
-  },
-  "S110CR001:DPI023": { 
-    alarma_alta: 138, 
-    alarma_alta_alta: 169 
-  },
-  "S110CR001:DPI024": { 
-    alarma_alta: 138, 
-    alarma_alta_alta: 169 
-  },
-  "S110CR001:DPI025": { 
-    alarma_alta: 138, 
-    alarma_alta_alta: 169 
-  },
-  "S110CR001:DPI026": { 
-    alarma_alta: 138, 
-    alarma_alta_alta: 169 
-  },
-  "S110CR01:FIT020": { 
-    alarma_baja: 121, 
-    alarma_bajo_bajo: 76 
-  },
-  "S110CR01:FIT019": { 
-    alarma_baja: 151, 
-    alarma_bajo_bajo: 95 
-  },
-  "S110CR01:VIT014A": { 
-    alarma_alta: 12, 
-    alarma_alta_alta: 15 
-  },
-  "S110CR01:VIT014B": { 
-    alarma_alta: 12, 
-    alarma_alta_alta: 15 
-  },
-  "S110CR01:ZIT011": { 
-    alarma_alta: 95, 
-    alarma_alta_alta: 100, 
-    alarma_baja: 5, 
-    alarma_bajo_bajo: 3 
-  },
-  "S110CR01:LIT029": { 
-    alarma_alta: 88, 
-    alarma_baja: 40, 
-    alarma_bajo_bajo: 25 
-  },
-  // Digitales de falla: normalmente DETENIDO (0); cualquier activación (≥ 1) es alarma crítica
-  "S110CR001041:RUN": { activacion: 1 },
-  "S110CR001041:RUN_BBA": { activacion: 1 },
-  "S110CR001:LAL016": { activacion: 1 }
-};
+/* UMBRALES: en static/sensores.js */
 
 // Nivel y límite de alarma que cumple un valor (para describir la alarma en el aviso)
 function detalleAlarma(tag, valor) {
@@ -1158,79 +1121,12 @@ function getStatus(tag, valor, tipo = "promedio") {
 }
 
 // Estructura exacta según las imágenes
-const STRUCTURE_PRIMARIO = {
-  corriente: {
-    label: 'Corriente',
-    color: '#f97316',
-    sensors: [
-      { tag: 'S110CR001:II', short: 'S110CR001', desc: 'Corriente', params: 5, vars: 17 }
-    ]
-  },
-  temperaturas: {
-    label: 'Temperaturas',
-    color: '#ef4444',
-    sensors: [
-      { tag: 'S110CR01:TIT028A', short: 'TIT028A', desc: 'Temperatura aceite retorno [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT019', short: 'TIT019', desc: 'Temperatura aceite baja presion [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT020', short: 'TIT020', desc: 'Temperatura aceite alta presion [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT028B', short: 'TIT028B', desc: 'Temperatura aceite TK [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT015A', short: 'TIT015A', desc: 'Temperatura descanso interior eje [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:TIT015B', short: 'TIT015B', desc: 'Temperatura descanso interior eje [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T1', short: 'CR001_T1', desc: 'Temperatura RTD motor T1 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T2', short: 'CR001_T2', desc: 'Temperatura RTD motor T2 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T3', short: 'CR001_T3', desc: 'Temperatura RTD motor T3 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T4', short: 'CR001_T4', desc: 'Temperatura RTD motor T4 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T5', short: 'CR001_T5', desc: 'Temperatura RTD motor T5 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T6', short: 'CR001_T6', desc: 'Temperatura RTD motor T6 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T7', short: 'CR001_T7', desc: 'Temperatura RTD motor T7 [°C]', params: 1, vars: 3 },
-      { tag: 'S110CR01:CR001_T8', short: 'CR001_T8', desc: 'Temperatura RTD motor T8 [°C]', params: 1, vars: 3 }
-    ]
-  },
-  presiones: {
-    label: 'Presiones',
-    color: '#3b82f6',
-    sensors: [
-      { tag: 'S110CR01:PIT017', short: 'PIT017', desc: 'Presión cilindros balance', params: 1, vars: 3 },
-      { tag: 'S110CR01:PIT019', short: 'PIT019', desc: 'Presion aceite de baja presion', params: 1, vars: 3 },
-      { tag: 'S110CR01:PIT020', short: 'PIT020', desc: 'Presion aceite de alta presion', params: 1, vars: 3 },
-      { tag: 'S110CR001:DPI025', short: 'DPI025', desc: 'Diferencial de presion BBA 21', params: 1, vars: 3 },
-      { tag: 'S110CR001:DPI026', short: 'DPI026', desc: 'Diferencial de presion BBA 22', params: 1, vars: 3 },
-      { tag: 'S110CR001:DPI023', short: 'DPI023', desc: 'Diferencial de presion BBA 23', params: 1, vars: 3 },
-      { tag: 'S110CR001:DPI024', short: 'DPI024', desc: 'Diferencial de presion BBA 24', params: 1, vars: 3 }
-    ]
-  },
-  otros: {
-    label: 'Otros',
-    color: '#8b5cf6',
-    sensors: [
-      { tag: 'S110CR01:FIT020', short: 'FIT020', desc: 'Flujo aceite de alta presion', params: 1, vars: 3 },
-      { tag: 'S110CR01:FIT019', short: 'FIT019', desc: 'Flujo aceite de baja presion', params: 1, vars: 3 },
-      { tag: 'S110CR01:VIT014A', short: 'VIT014A', desc: 'Vibracion A Descanso Interior Eje [mA]', params: 1, vars: 2 },
-      { tag: 'S110CR01:VIT014B', short: 'VIT014B', desc: 'Vibracion B Descanso Interior Eje [mA]', params: 1, vars: 2 },
-      { tag: 'S110CR01:ZIT011', short: 'ZIT011', desc: 'Posición del poste[%]', params: 1, vars: 4 },
-      { tag: 'S110CR01:LIT029', short: 'LIT029', desc: 'Nivel del TK[%]', params: 1, vars: 3 },
-      { tag: 'C120STOCKPILE:LIT', short: 'STOCKPILE', desc: 'Stockpile[%]', params: 1, vars: 1 },
-      { tag: 'S110CR001041:RUN', short: 'RUN', desc: 'Status BBA lubricacion araña', params: 1, vars: 1 },
-      { tag: 'S110CR001041:RUN_BBA', short: 'RUN_BBA', desc: 'Status BBA lubricacion araña', params: 1, vars: 1 },
-      { tag: 'S110CR001:LAL016', short: 'LAL016', desc: 'Bajo nivel TK lubricacion araña', params: 1, vars: 1 }
-    ]
-  }
-};
+/* STRUCTURE_PRIMARIO: en static/sensores.js */
 
 // ============================================================
 // Equipos: chancador primario y 9 harneros (secundarios 140SN001-003, terciarios 145SN005-010)
 // ============================================================
-const HARNEROS = {
-  'S140SN001': [["II", "Corriente motor"], ["TIT035A", "Temperatura caja C lado izquierdo"], ["TIT035B", "Temperatura caja C lado derecho"], ["TIT035C", "Temperatura caja B lado izquierdo"], ["TIT035D", "Temperatura caja B lado derecho"], ["TIT035E", "Temperatura caja A lado izquierdo"], ["TIT035F", "Temperatura caja A lado derecho"], ["TIT035G", "Temperatura motor"], ["VIT035A", "Vibracion caja C lado izquierdo"], ["VIT035B", "Vibracion caja C lado derecho"], ["VIT035C", "Vibracion caja B lado izquierdo"], ["VIT035D", "Vibracion caja B lado derecho"], ["VIT035E", "Vibracion caja A lado izquierdo"], ["VIT035F", "Vibracion caja A lado derecho"], ["VIT035G", "Vibracion motor"], ["LIT001", "Nivel mineral"]],
-  'S140SN002': [["II", "Corriente motor"], ["TIT085A", "Temperatura caja C lado izquierdo"], ["TIT085B", "Temperatura caja C lado derecho"], ["TIT085C", "Temperatura caja B lado izquierdo"], ["TIT085D", "Temperatura caja B lado derecho"], ["TIT085E", "Temperatura caja A lado izquierdo"], ["TIT085F", "Temperatura caja A lado derecho"], ["TIT085G", "Temperatura motor"], ["VIT085A", "Vibracion caja C lado izquierdo"], ["VIT085B", "Vibracion caja C lado derecho"], ["VIT085C", "Vibracion caja B lado izquierdo"], ["VIT085D", "Vibracion caja B lado derecho"], ["VIT085E", "Vibracion caja A lado izquierdo"], ["VIT085F", "Vibracion caja A lado derecho"], ["VIT085G", "Vibracion motor"], ["LIT002", "Nivel mineral"]],
-  'S140SN003': [["AI", "Corriente motor"], ["TIT135A", "Temperatura caja C lado izquierdo"], ["TIT135B", "Temperatura caja C lado derecho"], ["TIT135C", "Temperatura caja B lado izquierdo"], ["TIT135D", "Temperatura caja B lado derecho"], ["TIT135E", "Temperatura caja A lado izquierdo"], ["TIT135F", "Temperatura caja A lado derecho"], ["TIT135G", "Temperatura motor"], ["VIT135A", "Vibracion caja C lado izquierdo"], ["VIT135B", "Vibracion caja C lado derecho"], ["VIT135C", "Vibracion caja B lado izquierdo"], ["VIT135D", "Vibracion caja B lado derecho"], ["VIT135E", "Vibracion caja A lado izquierdo"], ["VIT135F", "Vibracion caja A lado derecho"], ["VIT135G", "Vibracion motor"], ["LIT003", "Nivel mineral"]],
-  'S145SN005': [["II", "Corriente motor"], ["TIT150A", "Temperatura caja B lado izquierdo"], ["TIT150B", "Temperatura caja B lado derecho"], ["TIT150C", "Temperatura caja A lado izquierdo"], ["TIT150D", "Temperatura caja A lado derecho"], ["TIT150E", "Temperatura motor"], ["VIT150A", "Vibracion caja B lado izquierdo"], ["VIT150B", "Vibracion caja B lado derecho"], ["VIT150C", "Vibracion caja A lado izquierdo"], ["VIT150D", "Vibracion caja A lado derecho"], ["VIT150E", "Vibracion motor"], ["LIT206", "Nivel mineral"]],
-  'S145SN006': [["II", "Corriente motor"], ["TIT200A", "Temperatura caja B lado izquierdo"], ["TIT200B", "Temperatura caja B lado derecho"], ["TIT200C", "Temperatura caja A lado izquierdo"], ["TIT200D", "Temperatura caja A lado derecho"], ["TIT200E", "Temperatura motor"], ["VIT200A", "Vibracion caja B lado izquierdo"], ["VIT200B", "Vibracion caja B lado derecho"], ["VIT200C", "Vibracion caja A lado izquierdo"], ["VIT200D", "Vibracion caja A lado derecho"], ["VIT200E", "Vibracion motor"], ["LIT207", "Nivel mineral"]],
-  'S145SN007': [["II", "Corriente motor"], ["TIT250A", "Temperatura caja B lado izquierdo"], ["TIT250B", "Temperatura caja B lado derecho"], ["TIT250C", "Temperatura caja A lado izquierdo"], ["TIT250D", "Temperatura caja A lado derecho"], ["TIT250E", "Temperatura motor"], ["VIT250A", "Vibracion caja B lado izquierdo"], ["VIT250B", "Vibracion caja B lado derecho"], ["VIT250C", "Vibracion caja A lado izquierdo"], ["VIT250D", "Vibracion caja A lado derecho"], ["VIT250E", "Vibracion motor"], ["LIT208", "Nivel mineral"]],
-  'S145SN008': [["II", "Corriente motor"], ["TIT300A", "Temperatura caja B lado izquierdo"], ["TIT300B", "Temperatura caja B lado derecho"], ["TIT300C", "Temperatura caja A lado izquierdo"], ["TIT300D", "Temperatura caja A lado derecho"], ["TIT300E", "Temperatura motor"], ["VIT300A", "Vibracion caja B lado izquierdo"], ["VIT300B", "Vibracion caja B lado derecho"], ["VIT300C", "Vibracion caja A lado izquierdo"], ["VIT300D", "Vibracion caja A lado derecho"], ["VIT300E", "Vibracion motor"], ["LIT209", "Nivel mineral"]],
-  'S145SN009': [["AI", "Corriente motor"], ["TIT350A", "Temperatura caja B lado izquierdo"], ["TIT350B", "Temperatura caja B lado derecho"], ["TIT350C", "Temperatura caja A lado izquierdo"], ["TIT350D", "Temperatura caja A lado derecho"], ["TIT350E", "Temperatura motor"], ["VIT350A", "Vibracion caja B lado izquierdo"], ["VIT350B", "Vibracion caja B lado derecho"], ["VIT350C", "Vibracion caja A lado izquierdo"], ["VIT350D", "Vibracion caja A lado derecho"], ["VIT350E", "Vibracion motor"], ["LIT210", "Nivel mineral"]],
-  'S145SN010': [["AI", "Corriente motor"], ["TIT400A", "Temperatura caja B lado izquierdo"], ["TIT400B", "Temperatura caja B lado derecho"], ["TIT400C", "Temperatura caja A lado izquierdo"], ["TIT400D", "Temperatura caja A lado derecho"], ["TIT400E", "Temperatura motor"], ["VIT400A", "Vibracion caja B lado izquierdo"], ["VIT400B", "Vibracion caja B lado derecho"], ["VIT400C", "Vibracion caja A lado izquierdo"], ["VIT400D", "Vibracion caja A lado derecho"], ["VIT400E", "Vibracion motor"], ["LIT211", "Nivel mineral"]]
-};
+/* HARNEROS: en static/sensores.js */
 
 // Alarmas de harneros (valores entregados por Gustavo, 01-12-2026)
 //  - Temperaturas (cajas y motor): H 70 °C, HH 90 °C
@@ -1307,193 +1203,7 @@ function paradasHarnero(tag, rowsDe) {
 // Ripios (área 220): rotopala, correas y equipos móviles. Lista sacada de los gráficos de PI
 // con la macro ListarSensores (01-12-2026): [tag, descripción, unidad, equipo, categoría]
 // ============================================================
-const RIPIOS_SENSORES = [
-  ["S220CV001_M1:II", "220: % de carga motor 1 correa 220-CV-001", "%", "220CV001", "corriente"],
-  ["S220CV001_M1:RUN", "220: Funcionando motor 1 correa 220-CV-001", "", "220CV001", "estado"],
-  ["S220CV001_M2:II", "220: % de carga motor 2 correa 220-CV-001", "%", "220CV001", "corriente"],
-  ["S220CV001_M2:RUN", "220: Funcionando motor 2 correa 220-CV-001", "", "220CV001", "estado"],
-  ["S220TE2505_02", "220 - Monitoreo Temp Reductor 1 - CV001", "°C", "220CV001", "temperaturas"],
-  ["S220TE2505_03", "220 - Monitoreo Temp Reductor 2 - CV001", "°C", "220CV001", "temperaturas"],
-  ["S220CV001_M1:II_PROMM", "220: Promedio movil carga motor 1 correa 220-CV-001", "", "220CV001", "corriente"],
-  ["S220CV002_M1:II", "220: % de carga motor 1 correa 220-CV-002", "%", "220CV002", "corriente"],
-  ["S220CV002_M2:II", "220: % de carga motor 2 correa 220-CV-002", "%", "220CV002", "corriente"],
-  ["S220CV002_M1:RUN", "220: Funcionando motor 1 correa 220-CV-002", "", "220CV002", "estado"],
-  ["S220CV002_M2:RUN", "220: Funcionando motor 2 correa 220-CV-002", "", "220CV002", "estado"],
-  ["S220CV002:VIT_M1", "220: CV002 Vibracion motor1", "mm/s", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_M2", "220: CV002 Vibracion motor2", "mm/s", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R1", "220: CV002 Vibracion reductor1", "mm/s", "220CV002", "vibraciones"],
-  ["S220CV002:VIT_R2", "220: CV002 Vibracion reductor2", "mm/s", "220CV002", "vibraciones"],
-  ["S220CV002_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
-  ["S220CV002_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-002", "ºC", "220CV002", "temperaturas"],
-  ["S220CV003_M1:II", "220: % de carga motor 1 correa 220-CV-003", "%", "220CV003", "corriente"],
-  ["S220CV003_M1:RUN", "220: Funcionando motor 1 correa 220-CV-003", "", "220CV003", "estado"],
-  ["S220CV003_M2:II", "220: % de carga motor 2 correa 220-CV-003", "%", "220CV003", "corriente"],
-  ["S220CV003_M2:RUN", "220: Funcionando motor 2 correa 220-CV-003", "", "220CV003", "estado"],
-  ["S220CV003_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-003", "ºC", "220CV003", "temperaturas"],
-  ["S220CV003_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-003", "ºC", "220CV003", "temperaturas"],
-  ["S220CV003_NE2122_01:M1", "200: Vibracion Motor 1 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
-  ["S220CV003_NE2122_02:M2", "200: Vibracion Motor 2 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
-  ["S220CV003_NE2122_03:M1", "200: Vibracion Reductor M1 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
-  ["S220CV003_NE2122_04:M2", "200: Vibracion Reductor M2 correa 220CV003", "mm/s", "220CV003", "vibraciones"],
-  ["S220CV003:TENSION", "220: Valor tensión de correa 220-CV-003", "", "220CV003", "otros"],
-  ["S220ME002:TORQ_ORUGA1", "TORQUE ME002, VDF ORUGA 1", "%", "ME002", "otros"],
-  ["S220ME002:TORQ_ORUGA2", "TORQUE ME002, VDF ORUGA 2", "%", "ME002", "otros"],
-  ["S220ME002:TORQ_ORUGA3", "TORQUE ME002, VDF ORUGA 3", "%", "ME002", "otros"],
-  ["S220ME002:TORQ_GIROPLUMA", "TORQUE ME002, VDF GIRO PLUMA", "%", "ME002", "otros"],
-  ["S220CV005_M1:II", "220: % de carga motor 1 correa 220-CV-005", "%", "220CV005", "corriente"],
-  ["S220CV005_M1:RUN", "220: Funcionando motor 1 correa 220-CV-005", "", "220CV005", "estado"],
-  ["S220CV005_M2:II", "220: % de carga motor 2 correa 220-CV-005", "%", "220CV005", "corriente"],
-  ["S220CV005_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-005", "ºC", "220CV005", "temperaturas"],
-  ["S220CV005_NE2622_01:M1", "220:Vibracion Motor correa 220-CV-005", "mm/s", "220CV005", "vibraciones"],
-  ["S220CV005_NE2622_01:R1", "220:Vibracion Reductor - correa 220-CV-005", "mm/s", "220CV005", "vibraciones"],
-  ["S220CV005_TE2601_01:M1", "220:Temperatura 1 Fase A - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005_TE2601_02:M1", "220:Temperatura 2 Fase A - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005_TE2601_03:M1", "220:Temperatura 1 Fase B - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005_TE2601_04:M1", "220:Temperatura 2 Fase B - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005_TE2601_05:M1", "220:Temperatura 1 Fase C - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005_TE2601_06:M1", "220:Temperatura 2 Fase C - correa 220-CV-005", "°C", "220CV005", "temperaturas"],
-  ["S220CV005:TENSION", "220: Valor tensión de correa 220-CV-005", "", "220CV005", "otros"],
-  ["S220CV005:WIT", "220: Tonelaje instantaneo correa 220-CV-005", "t/h", "220CV005", "otros"],
-  ["S220CV006_M1:II", "220: % de carga motor 1 correa 220-CV-006", "%", "220CV006", "corriente"],
-  ["S220CV006_M2:II", "220: % de carga motor 2 correa 220-CV-006", "%", "220CV006", "corriente"],
-  ["S220CV006_M3:II", "220: % de carga motor 3 correa 220-CV-006", "%", "220CV006", "corriente"],
-  ["S220CV006_M4:II", "220: % de carga motor 4 correa 220-CV-006", "%", "220CV006", "corriente"],
-  ["S220CV006_M1:RUN", "220: Funcionando motor 1 correa 220-CV-006", "", "220CV006", "estado"],
-  ["S220CV006_M2:RUN", "220: Funcionando motor 2 correa 220-CV-006", "", "220CV006", "estado"],
-  ["S220CV006_M3:RUN", "220: Funcionando motor 3 correa 220-CV-006", "", "220CV006", "estado"],
-  ["S220CV006_M4:RUN", "220: Funcionando motor 4 correa 220-CV-006", "", "220CV006", "estado"],
-  ["S220CV006:TE2702_01", "Temperatura Descanso 1 Motor 1 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2702_03", "220-TE-2702-03 Temperatura Descanso  Motor 2", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2811_01", "220-TE-2811-01 Temperatura Polea Descarga 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2811_02", "220-TE-2811-02 Temperatura Polea Descarga 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2811_03", "220-TE-2811-03 Temperatura Polea Tensión 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2811_04", "220-TE-2811-04 Temperatura Polea Tensión 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2705_01", "Temperatura Reductor M1 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2705_02", "Temperatura Reductor M2 220-CV-006", "°C", "220CV006", "temperaturas"],
-  ["S220CV006:TE2805_01", "220-TE-2805-01 Temperatura Reductor 220CV006-M3", "°C", "220CV006", "temperaturas"],
-  ["S220CV006:TE2805_02", "220-TE-2805-02 Temperatura Reductor 220CV006-M4", "°C", "220CV006", "temperaturas"],
-  ["S220CV006:TE2702_02", "Temperatura Descanso 2 Motor 1 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2702_04", "220-TE-2702-04 Temperatura Descanso  Motor 2", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2802_01", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2802_02", "Temperatura Descanso Motor 3 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2802_03", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:TE2802_04", "Temperatura Descanso Motor 4 220-CV-006", "ºC", "220CV006", "temperaturas"],
-  ["S220CV006:NE2819_01", "Vibración Motor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_02", "Vibración Motor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_03", "Vibración Reductor 3 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2819_04", "Vibración Reductor 4 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2723_01", "Alarma Vibración Motor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2723_02", "Alarma Vibración Motor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2723_03", "Alarma Vibración Reductor 1 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:NE2723_04", "Alarma Vibración Reductor 2 correa CV-006", "mm/s", "220CV006", "vibraciones"],
-  ["S220CV006:TENSION", "220: Valor tensión de correa 220-CV-006", "", "220CV006", "otros"],
-  ["S220CV007_M1:II", "220: % de carga motor 1 correa 220-CV-007", "%", "220CV007", "corriente"],
-  ["S220CV007_M1:RUN", "220: Funcionando motor 1 correa 220-CV-007", "", "220CV007", "estado"],
-  ["S220CV007_M2:II", "220: % de carga motor 2 correa 220-CV-007", "%", "220CV007", "corriente"],
-  ["S220CV007_M2:RUN", "220: Funcionando motor 2 correa 220-CV-007", "", "220CV007", "estado"],
-  ["S220CV007_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-007", "ºC", "220CV007", "temperaturas"],
-  ["S220CV007_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-007", "ºC", "220CV007", "temperaturas"],
-  ["S220CV002:TORQ_ORUGA1", "TORQUE ME001, VDF ORUGA 1", "%", "ME001", "otros"],
-  ["S220CV002:TORQ_ORUGA2", "TORQUE ME001, VDF ORUGA 2", "%", "ME001", "otros"],
-  ["S220CV002:TORQ_ORUGA3", "TORQUE ME001, VDF ORUGA 3", "%", "ME001", "otros"],
-  ["S220CV002:TORQ_ORUGA4", "TORQUE ME001, VDF ORUGA 4", "%", "ME001", "otros"],
-  ["S220CV002:TORQ_ORUGA5", "TORQUE ME001, VDF ORUGA 5", "%", "ME001", "otros"],
-  ["S220CV002:TORQ_ORUGA6", "TORQUE ME001, VDF ORUGA 6", "%", "ME001", "otros"],
-  ["S220TB001:TORQ_ORUGA1", "TORQUE TB001, VDF ORUGA 1", "%", "TB001", "otros"],
-  ["S220TB001:TORQ_ORUGA2", "TORQUE TB001, VDF ORUGA 2", "%", "TB001", "otros"],
-  ["S220TB001:TORQ_ORUGA3", "TORQUE TB001, VDF ORUGA 3", "%", "TB001", "otros"],
-  ["S220TB001:TORQ_ORUGA4", "TORQUE TB001, VDF ORUGA 4", "%", "TB001", "otros"],
-  ["RC05_220WE2510_01_03", "Sensor torque Cadetech", "kNm", "RC001", "otros"],
-  ["220RC01_220WE2510_01_01", "220:Fuerza Lateral Rotopala lado cola", "kN", "RC001", "otros"],
-  ["220RC01_220WE2510_01_02", "220:Fuerza Lateral Rotopala lado cabeza", "kN", "RC001", "otros"],
-  ["RC05_220ZE2527_01", "INCLINACION VERTICAL DE LA PLUMA", "Grados", "RC001", "otros"],
-  ["RC05_220ZE2527_02", "INCLINACION HORIZONTAL DE LA PLUMA", "Grados", "RC001", "otros"],
-  ["RC05_220ZE2528_01", "INCLINACION VERTICAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
-  ["RC05_220ZE2528_02", "INCLINACION HORIZONTAL DE LA ROTOPALA SUB ESTRUCTURA", "Grados", "RC001", "otros"],
-  ["RC05_220NE2511_01", "Vibracion #1 Rodamiento Motor Disco", "mm/s", "RC001", "vibraciones"],
-  ["RC05_220NE2511_02", "Vibracion # 2 Rodamiento Motor Disco", "mm/s", "RC001", "vibraciones"],
-  ["RC05_220NE2511_03", "VIBRACION RADIAL REDUCTOR", "mm/s", "RC001", "vibraciones"],
-  ["RC05_220NE2511_04", "VIBRACION RADIAL LADO DISCO", "mm/s", "RC001", "vibraciones"],
-  ["RC05_220NE2511_05", "VIBRACION LADO DISCO AXIAL", "mm/s", "RC001", "vibraciones"],
-  ["RC05_220NE2511_06", "VIBRACION REDUCTOR AXIAL", "mm/s", "RC001", "vibraciones"],
-  ["S220RC001:II", "220: % de carga motor rueda de capachos", "%", "RC001", "corriente"],
-  ["S220ROT:GPSY", "220: GPS Cabina Rotopala coordenada Y", "", "RC001", "otros"],
-  ["S220RC001:SE2524_V_GPS", "220: Velocidad Orugas Rotopala", "%", "RC001", "otros"],
-  ["RC05_220NE2508_01", "Vibracion Rodamiento Motor M1 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_02", "Vibracion Rodamiento Motor M1 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_03", "Vibracion Rodamiento Motor M2 CV001 (Cabeza Motor)", "mm/s", "220CV001", "vibraciones"],
-  ["RC05_220NE2508_04", "Vibracion Rodamiento Motor M2 CV001 (Cola Motor)", "mm/s", "220CV001", "vibraciones"],
-  ["RC05_220TE2511_03", "TEMPERATURA RADIAL REDUCTOR", "", "RC001", "temperaturas"],
-  ["RC05_220TE2511_04", "TEMPERATURA LADO DISCO RADIAL", "", "RC001", "temperaturas"],
-  ["RC05_220TE2511_05", "TEMPERATURA LADO DISCO AXIAL", "", "RC001", "temperaturas"],
-  ["RC05_220TE2511_06", "TEMPERATURA LADO REDUCTOR AXIAL", "", "RC001", "temperaturas"],
-  ["S220ROT:RED_TDA", "S220 : Reductor Temperatura Descanso A", "", "RC001", "temperaturas"],
-  ["S220ROT:RED_TDB", "S220 : Reductor Temperatura Descanso B", "", "RC001", "temperaturas"],
-  ["S220ROT:RED_TDC", "S220 : Reductor Temperatura Descanso C", "", "RC001", "temperaturas"],
-  ["S220ROT:RED_TA", "S220 : Reductor Temperatura de aceite", "", "RC001", "temperaturas"],
-  ["S220RC001:220TE2519_01_V", "Sist. Hidráulico - Bombas UPH 220RC001 Cilindro Direccional - Temperatura TK UPH 220RC001, trip en 60 °C", "°C", "RC001", "temperaturas"],
-  ["RC05_220TE2561_01", "Temperatura Sala Electrica", "", "RC001", "temperaturas"],
-  ["RC05_220TE2519_02", "Temperatura Estanque Aceite Auxiliares", "", "RC001", "temperaturas"],
-  ["RC05_220TE2501_07", "Temperatura descanso motor disco #1 RC001", "°C", "RC001", "temperaturas"],
-  ["RC05_220TE2501_08", "Temperatura descanso motor disco #2 RC001", "°C", "RC001", "temperaturas"],
-  // S220:RC05_220TE2502_01/02_V se quitaron: son réplicas de RC05_220TE2502_01/02 (bobinado motor 1 CV001)
-  ["S220CV008_M1:II", "220: % de carga motor 1 correa 220-CV-008", "%", "220CV008", "corriente"],
-  ["S220CV008_M1:RUN", "220: Funcionando motor 1 correa 220-CV-008", "", "220CV008", "estado"],
-  ["S220CV008_M2:II", "220: % de carga motor 2 correa 220-CV-008", "%", "220CV008", "corriente"],
-  ["S220CV008_M2:RUN", "220: Funcionando motor 2 correa 220-CV-008", "", "220CV008", "estado"],
-  ["S220CV008_RED1:TE", "220: Temperatura reductor 1 correa 220-CV-008", "ºC", "220CV008", "temperaturas"],
-  ["S220CV008_RED2:TE", "220: Temperatura reductor 2 correa 220-CV-008", "ºC", "220CV008", "temperaturas"],
-  ["S220ME002:220LAL2931_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 - Alarma bajo nivel de aceite UPH 220ME002", "", "ME002", "estado"],
-  ["S220ME002:220LALL2931_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 -Trip bajo nivel de aceite UPH 220ME002", "", "ME002", "estado"],
-  ["S220ME002:220PSH2932_00_V", "Sist. Hidráulico - Bombas UPH 220ME002- Alarma Filtro Saturado Bomba", "", "ME002", "estado"],
-  ["S220ME002:220TSH2930_00_V", "Sist. Hidráulico - Bombas UPH 220ME002 - Trip  Temperatura de Aceite TK Alta Unidad Hidráulica 220ME002", "", "ME002", "estado"],
-  ["S220ME002:M1_UMC_CURR_AMP", "Sist. Hidráulico - Bombas UPH 220ME002 - Corriente  Bomba", "AMP", "ME002", "corriente"],
-  ["S220ME002:M1_UMC_CURR_%", "% Corriente Bomba UPH 220ME002 Cilindro Levante Bomba 1", "%", "ME002", "corriente"],
-  ["S220CV003_TE2101_01:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_02:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_03:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_04:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_05:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_06:M1", "200: Temperatura fase_M1 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_07:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_08:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_09:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_10:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_11:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220CV003_TE2101_12:M2", "200: Temperatura fase_M2 220CV003", "°C", "220CV003", "temperaturas"],
-  ["S220:RC05_220TE2501_01_V", "220: Motor 1 Temperatura Bobina_01", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2501_02_V", "220: Motor 1 Temperatura Bobina_02", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2501_03_V", "220: Motor 1 Temperatura Bobina_03", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2501_04_V", "S220:Motor 1 Temperatura Bobina_04", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2501_05_V", "S220:Motor 1 Temperatura Bobina_05", "", "RC001", "temperaturas"],
-  ["S220:RC05_220TE2501_06_V", "S220:Motor 1 Temperatura Bobina_06", "", "RC001", "temperaturas"],
-  ["RC05_220TE2502_01", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_02", "Temperatura Bobinado A Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_03", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_04", "Temperatura Bobinado B Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_05", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_06", "Temperatura Bobinado C Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_07", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_08", "Temperatura Descanso Motor 1 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_09", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_10", "Temperatura Bobinado A Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_11", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_12", "Temperatura Bobinado B Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_13", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_14", "Temperatura Bobinado C Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_15", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["RC05_220TE2502_16", "Temperatura Descanso Motor 2 CV001", "°C", "220CV001", "temperaturas"],
-  ["S220CV005A:RUN", "Funcionando correa 220-CV-005A", "", "220CV005A", "estado"],
-  ["S220CV005A:TE2655_01", "Temperatura Reductor M1 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
-  ["S220CV005A:TE2655_02", "Temperatura Reductor M2 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
-  ["S220CV005A:TE2655_03", "Temperatura Reductor M3 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
-  ["S220CV005A:TE2655_04", "Temperatura Reductor M4 220-CV-005A", "ºC", "220CV005A", "temperaturas"],
-  ["S220CV005A:TENSION", "220: Valor tensión de correa 220-CV-005A", "kN", "220CV005A", "otros"],
-  ["S220CV005A_M1:II", "220: % de carga motor 1 correa 220-CV-005A", "%", "220CV005A", "corriente"],
-  ["S220CV005A_M2:II", "220: % de carga motor 2 correa 220-CV-005A", "%", "220CV005A", "corriente"],
-  ["S220CV005A_M3:II", "220: % de carga motor 3 correa 220-CV-005A", "%", "220CV005A", "corriente"],
-  ["S220CV005A_M4:II", "220: % de carga motor 4 correa 220-CV-005A", "%", "220CV005A", "corriente"]
-];
+/* RIPIOS_SENSORES: en static/sensores.js */
 // Diferencial de corriente entre los motores 1 y 2 (calculado en la página) en las correas 1, 2, 7 y 8
 const DIF_RIPIOS = {};
 ['220CV001', '220CV002', '220CV007', '220CV008'].forEach(eq => {
@@ -1633,313 +1343,7 @@ const CHANCADORES_TER = {
 };
 // Chancadores: lista de ListarSensores (sensores_20261202_011208.txt). El nivel (LIT) solo viene en el
 // gráfico del CR003: el de los demás se agrega desde la tabla de arriba.
-const PLANTA_SENSORES = [
-  ["S140CR002:AI", "Corriente motor chancador", "%", "S140CR002", "corriente"],
-  ["S140CR002:PIT010", "Presion Entrada Aceite Lubricacion CR002", "kPa", "S140CR002", "presiones"],
-  ["S140CR002:TT007", "Temperatura Aceite Buje Excentrica", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:TIT011", "Temperatura Aceite Retorno sist. lubricación", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:TT008", "Temperatura Socket Liner", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:TIT009", "Temperatura Descanso Contraeje", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:TIT012", "Temperatura Aceite Entrada Chancador", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:VIT005A", "Vibracion A Anillo de Rebote", "%", "S140CR002", "vibraciones"],
-  ["S140CR002:VIT005B", "Vibracion B Anillo de Rebote", "%", "S140CR002", "vibraciones"],
-  ["S140CR002:VIT005C", "Vibracion C Anillo de Rebote", "%", "S140CR002", "vibraciones"],
-  ["S140CR002:VIT005D", "Vibracion D Anillo de Rebote", "%", "S140CR002", "vibraciones"],
-  ["S140CR002:ZI016", "Setting Chancador", "mm", "S140CR002", "setting"],
-  ["S140CR002:PDIT013", "Presion Diferencial Filtro sist. lubricación", "kPa", "S140CR002", "presiones"],
-  ["140_CH2_L1:CR00201_AI", "Corriente UPH Chancador CR002", "%", "S140CR002", "corriente"],
-  ["S140GB002:RUN", "Estado de Funcionamiento Blower CR002", "", "S140CR002", "estado"],
-  ["S130FE002:SIT081", "Velocidad de Alimentador 130-FE-002", "%", "S140CR002", "velocidad"],
-  ["S130FE003:SIT091", "Velocidad de Alimentador 130-FE-003", "%", "S140CR002", "velocidad"],
-  ["S140CR002:TIT015", "Temperatura Aceite Tanque sist. lubricación", "°C", "S140CR002", "temperaturas"],
-  ["140CR002:PSL017A", "Presion Release", "%", "S140CR002", "presiones"],
-  ["A140CR002:EMPTY", "Chancador Funcionando en vacío", "", "S140CR002", "estado"],
-  ["S140CR002021:II", "Corriente bomba lubricación 1", "A", "S140CR002", "corriente"],
-  ["S140CR002022:II", "Corriente bomba lubricación 2", "A", "S140CR002", "corriente"],
-  ["S140CR002021:RUN", "Estado bomba lubricación 1", "", "S140CR002", "estado"],
-  ["S120CR002:VENT1", "Funcionando, Detenido Ventilador 1", "", "S140CR002", "estado"],
-  ["S140CR002022:RUN", "Estado bomba lubricación 2", "", "S140CR002", "estado"],
-  ["S120CR002:VENT2", "Funcionando, Detenido Ventilador 2", "", "S140CR002", "estado"],
-  ["S140CR003:AI", "Corriente motor chancador", "%", "S140CR003", "corriente"],
-  ["S140CR003:TIT057", "Temperatura Aceite Buje Excentrica", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:TIT058", "Temperatura Socket Liner", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:TIT059", "Temperatura Descanso Contraeje", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:TIT061", "Temperatura Aceite Retorno sist. lubricación", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:TIT062", "Temperatura Aceite Entrada Chancador", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:TIT065", "Temperatura Aceite Tanque sist. lubricación", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:PIT060", "Presion Entrada Aceite Lubricacion CR003", "kPa", "S140CR003", "presiones"],
-  ["S140CR003:VIT055A", "Vibracion A Anillo de Rebote", "%", "S140CR003", "vibraciones"],
-  ["S140CR003:VIT055B", "Vibracion B Anillo de Rebote", "%", "S140CR003", "vibraciones"],
-  ["S140CR003:VIT055C", "Vibracion C Anillo de Rebote", "%", "S140CR003", "vibraciones"],
-  ["S140CR003:VIT055D", "Vibracion D Anillo de Rebote", "%", "S140CR003", "vibraciones"],
-  ["S140CR003:ZI066", "Setting Chancador", "mm", "S140CR003", "setting"],
-  ["S140CR003:LIT052", "Nivel Mineral Chancado Secundario", "%", "S140CR003", "nivel"],
-  ["140_CH2_L2:CR00301_AI", "Corriente UPH Chancador CR003", "%", "S140CR003", "corriente"],
-  ["S130FE004011:FE004011_AI", "Corriente Motor Alimentador 130-FE-004", "%", "S140CR003", "corriente"],
-  ["S130FE005011:FE005011_AI", "Corriente Motor Alimentador 130-FE-005", "%", "S140CR003", "corriente"],
-  ["S140CR003:PDIT063", "Presion Diferencial Filtro sist. lubricación Chancador", "kPa", "S140CR003", "presiones"],
-  ["S140GB003:RUN", "Estado de Funcionamiento Blower CR003", "", "S140CR003", "estado"],
-  ["S130FE004:SIT001", "Velocidad de Alimentador 130-FE-004", "%", "S140CR003", "velocidad"],
-  ["S130FE005:SIT011", "130-FE-005:Velocidad de Alimentador", "%", "S140CR003", "velocidad"],
-  ["C145FINO_TER:%", "Porcentaje mineral fino terciario", "", "S140CR003", "otros"],
-  ["S140CR003:SIT003", "Velocidad cero CR003", "%", "S140CR003", "velocidad"],
-  ["140CR003:PSL067A", "Presion Release", "%", "S140CR003", "presiones"],
-  ["A140CR003:EMPTY", "Chancador Funcionando en vacío", "", "S140CR003", "estado"],
-  ["S140CR003021:II", "Corriente bomba lubricación 1", "A", "S140CR003", "corriente"],
-  ["S140CR003022:II", "Corriente bomba lubricación 2", "A", "S140CR003", "corriente"],
-  ["S140CR003021:RUN", "Estado bomba lubricación 1", "", "S140CR003", "estado"],
-  ["S120CR003:VENT1", "Funcionando, Detenido Ventilador 1", "", "S140CR003", "estado"],
-  ["S140CR003022:RUN", "Estado bomba lubricación 2", "", "S140CR003", "estado"],
-  ["S120CR003:VENT2", "Funcionando, Detenido Ventilador 2", "", "S140CR003", "estado"],
-  ["S140:CR004_AI", "Corriente motor chancador", "%", "S140CR004", "corriente"],
-  ["S140:TIT107", "Temperatura aceite buje excentr", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:TIT111", "Temperatura Aceite Retorno sist. lubricación", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:TIT112", "Temperatura Aceite Entrada Chancador", "°C", "S140CR004", "temperaturas"],
-  ["S140:TIT108", "Temperatura socket liner", "°C", "S140CR004", "temperaturas"],
-  ["S140:TIT109", "Temp descanso contraeje", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:PIT110", "Presion Entrada Aceite Lubricacion CR004", "kPa", "S140CR004", "presiones"],
-  ["S140CR004:VIT105A", "Vibracion A Anillo de Rebote", "%", "S140CR004", "vibraciones"],
-  ["S140CR004:VIT105B", "Vibracion B Anillo de Rebote", "%", "S140CR004", "vibraciones"],
-  ["S140CR004:VIT105C", "Vibracion C Anillo de Rebote", "%", "S140CR004", "vibraciones"],
-  ["S140CR004:VIT105D", "Vibracion D Anillo de Rebote", "%", "S140CR004", "vibraciones"],
-  ["140_CH2_L3:CR00401_AI", "Corriente UPH Chancador CR004", "%", "S140CR004", "corriente"],
-  ["S140CR004:ZI116", "Setting", "mm", "S140CR004", "setting"],
-  ["S140:PDIT113", "Presion dif filtro sist. lubric", "kPa", "S140CR004", "presiones"],
-  ["S140GB004:RUN", "Estado de Funcionamiento Blower CR004", "", "S140CR004", "estado"],
-  ["S130:FE007011_ST", "Velocidad fe007011 130-FE-007", "%", "S140CR004", "velocidad"],
-  ["S140FE007:SIT111", "Velocidad cero de Alimentador 140-FE-007", "%", "S140CR004", "velocidad"],
-  ["S140FE006:SIT101", "Velocidad cero de Alimentador 140-FE-006", "%", "S140CR004", "velocidad"],
-  ["C145FINO:%", "Porcentaje mineral fino cv010/cv011", "", "S140CR004", "otros"],
-  ["A140CR004:EMPTY", "Chancador Funcionando en vacío", "", "S140CR004", "estado"],
-  ["S140CR004021:II", "Corriente bomba lubricación 1", "A", "S140CR004", "corriente"],
-  ["S140CR004022:II", "Corriente bomba lubricación 2", "A", "S140CR004", "corriente"],
-  ["S140CR004021:RUN", "Estado bomba lubricación 1", "", "S140CR004", "estado"],
-  ["S140:CR00403_RUN", "Estado funcionando Vent1 CR004", "", "S140CR004", "estado"],
-  ["S140CR004022:RUN", "Estado bomba lubricación 2", "", "S140CR004", "estado"],
-  ["S145CR006:AI", "Corriente motor chancador", "%", "S145CR006", "corriente"],
-  ["S145CR006:TIT157", "Temperatura Aceite Buje Excentrica", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:TIT161", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:TIT158", "Temperatura Socket Liner", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:TIT159", "Temperatura Descanso Contraeje", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:TIT162", "Temperatura Aceite Entrada Chancador", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:TIT165", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR006", "temperaturas"],
-  ["S145CR006:PIT160", "Presion Entrada Aceite Lubricacion Chancador", "kPa", "S145CR006", "presiones"],
-  ["S145CR006:VIT155A", "Vibracion Anillo de Rebote", "%", "S145CR006", "vibraciones"],
-  ["S145CR006:VIT155B", "Vibracion Anillo de Rebote", "%", "S145CR006", "vibraciones"],
-  ["S145CR006:VIT155C", "Vibracion Anillo de Rebote", "%", "S145CR006", "vibraciones"],
-  ["S145CR006:VIT155D", "Vibracion Anillo de Rebote", "%", "S145CR006", "vibraciones"],
-  ["S145CR006:ZI166", "Setting Chancador", "mm", "S145CR006", "setting"],
-  ["S145FE010:SIT021", "Velocidad cero alimentador 145-FE-010", "%", "S145CR006", "velocidad"],
-  ["145_CH3_L1:CR00601_AI", "Corriente UPH Chancador CR006", "%", "S145CR006", "corriente"],
-  ["S145CR006:SIT006", "Velocidad cero CR006", "%", "S145CR006", "velocidad"],
-  ["S145GB005:RUN", "Estado de Funcionamiento Blower CR006", "", "S145CR006", "estado"],
-  ["S145CR006:PDIT163", "Presion Diferencial Filtro sist. lubricación", "kPa", "S145CR006", "presiones"],
-  ["145CR006:PSL167A", "Presion Release", "%", "S145CR006", "presiones"],
-  ["A145CR006:EMPTY", "Chancador Funcionando en vacío", "", "S145CR006", "estado"],
-  ["S145CR006021:II", "Corriente bomba lubricación 1", "A", "S145CR006", "corriente"],
-  ["S145CR006022:II", "Corriente bomba lubricación 2", "A", "S145CR006", "corriente"],
-  ["S145CR006021:RUN", "Estado bomba lubricación 1", "", "S145CR006", "estado"],
-  ["S145CR006:VENT1", "Funcionando, Detenido Ventilador 1", "", "S145CR006", "estado"],
-  ["S145CR006022:RUN", "Estado bomba lubricación 2", "", "S145CR006", "estado"],
-  ["S145CR006:VENT2", "Funcionando, Detenido Ventilador 2", "", "S145CR006", "estado"],
-  ["S145CR007:AI", "Corriente motor chancador", "%", "S145CR007", "corriente"],
-  ["S145CR007:TIT207", "Temperatura Aceite Buje Excentrica", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:TIT211", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:TIT208", "Temperatura Socket Liner", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:TIT209", "Temperatura Descanso Contraeje", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:TIT212", "Temperatura Aceite Entrada Chancador", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:TIT215", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR007", "temperaturas"],
-  ["S145CR007:PIT210", "Presion Entrada Aceite Lubricacion Chancador", "kPa", "S145CR007", "presiones"],
-  ["S145CR007:VIT205A", "Vibracion Anillo de Rebote", "%", "S145CR007", "vibraciones"],
-  ["S145CR007:VIT205B", "Vibracion Anillo de Rebote", "%", "S145CR007", "vibraciones"],
-  ["S145CR007:VIT205C", "Vibracion Anillo de Rebote", "%", "S145CR007", "vibraciones"],
-  ["S145CR007:VIT205D", "Vibracion Anillo de Rebote", "%", "S145CR007", "vibraciones"],
-  ["S145FE011:SIT041", "Velocidad cero alimentador 145-FE-011", "%", "S145CR007", "velocidad"],
-  ["S145CR007:ZI266", "Setting Chancador", "mm", "S145CR007", "setting"],
-  ["145_CH3_L1:CR00701_AI", "Corriente UPH Chancador CR007", "%", "S145CR007", "corriente"],
-  ["S145CR007:PDIT213", "Presion Diferencial Filtro sist. lubricación", "kPa", "S145CR007", "presiones"],
-  ["S145GB006:RUN", "Estado de Funcionamiento Blower CR007", "", "S145CR007", "estado"],
-  ["145CR007:PSL217A", "Presion Release", "%", "S145CR007", "presiones"],
-  ["A145CR007:EMPTY", "Chancador Funcionando en vacío", "", "S145CR007", "estado"],
-  ["S145CR007021:II", "Corriente bomba lubricación 1", "A", "S145CR007", "corriente"],
-  ["S145CR007022:II", "Corriente bomba lubricación 2", "A", "S145CR007", "corriente"],
-  ["S145CR007021:RUN", "Estado bomba lubricación 1", "", "S145CR007", "estado"],
-  ["S145CR007:VENT1", "Funcionando, Detenido Ventilador 1", "", "S145CR007", "estado"],
-  ["S145CR007022:RUN", "Estado bomba lubricación 2", "", "S145CR007", "estado"],
-  ["S145CR007:VENT2", "Funcionando, Detenido Ventilador 2", "", "S145CR007", "estado"],
-  ["S145CR008:AI", "Corriente motor chancador", "%", "S145CR008", "corriente"],
-  ["S145CR008:TIT257", "Temperatura Aceite Buje Excentrica", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:TIT261", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:TIT258", "Temperatura Socket Liner", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:TIT259", "Temperatura Descanso Contraeje", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:TIT262", "Temperatura Aceite Entrada Chancador", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:TIT265", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR008", "temperaturas"],
-  ["S145CR008:PIT260", "Presion Entrada Aceite Lubricacion Chancador", "kPa", "S145CR008", "presiones"],
-  ["S145CR008:VIT255A", "Vibracion Anillo de Rebote", "%", "S145CR008", "vibraciones"],
-  ["S145CR008:VIT255B", "Vibracion Anillo de Rebote", "%", "S145CR008", "vibraciones"],
-  ["S145CR008:VIT255C", "Vibracion Anillo de Rebote", "%", "S145CR008", "vibraciones"],
-  ["S145CR008:VIT255D", "Vibracion Anillo de Rebote", "%", "S145CR008", "vibraciones"],
-  ["S145CR008:ZI266", "Setting Chancador", "mm", "S145CR008", "setting"],
-  ["S145FE012:SIT061", "Velocidad cero alimentador 145-FE-012", "%", "S145CR008", "velocidad"],
-  ["145_CH3_L2:CR00801_AI", "Corriente UPH Chancador CR008", "%", "S145CR008", "corriente"],
-  ["S145CR008021:RUN", "Estado bomba lubricación 1", "", "S145CR008", "estado"],
-  ["S145GB007:RUN", "Estado de Funcionamiento Blower CR008", "", "S145CR008", "estado"],
-  ["S145CR008:PDIT263", "Presion Diferencial Filtro sist. lubricación", "kPa", "S145CR008", "presiones"],
-  ["145CR008:PSL267A", "Presion Release", "%", "S145CR008", "presiones"],
-  ["A145CR008:EMPTY", "Chancador Funcionando en vacío", "", "S145CR008", "estado"],
-  ["S145CR008021:II", "Corriente bomba lubricación 1", "A", "S145CR008", "corriente"],
-  ["S145CR008022:II", "Corriente bomba lubricación 2", "A", "S145CR008", "corriente"],
-  ["S145CR008:VENT1", "Funcionando, Detenido Ventilador 1", "", "S145CR008", "estado"],
-  ["S145CR008022:RUN", "Estado bomba lubricación 2", "", "S145CR008", "estado"],
-  ["S145CR008:VENT2", "Funcionando, Detenido Ventilador 2", "", "S145CR008", "estado"],
-  ["S145CR009:AI", "Corriente motor chancador", "%", "S145CR009", "corriente"],
-  ["S145CR009:TIT307", "Temperatura Aceite Buje Excentrica", "°C", "S145CR009", "temperaturas"],
-  ["S145CR009:TIT311", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR009", "temperaturas"],
-  ["S145CR009:TIT308", "Temperatura Socket Liner", "°C", "S145CR009", "temperaturas"],
-  ["S145CR009:TIT309", "Temperatura Descanso Contraeje", "°C", "S145CR009", "temperaturas"],
-  ["S145CR009:TIT312", "Temperatura Aceite Entrada Chancador", "°C", "S145CR009", "temperaturas"],
-  ["S145CR009:PIT310_R", "Presion Entrada Aceite Lubricacion chancador", "", "S145CR009", "presiones"],
-  ["S145CR009:VIT305A", "Vibracion Anillo de Rebote", "%", "S145CR009", "vibraciones"],
-  ["S145CR009:VIT305B", "Vibracion Anillo de Rebote", "%", "S145CR009", "vibraciones"],
-  ["S145CR009:VIT305C", "Vibracion Anillo de Rebote", "%", "S145CR009", "vibraciones"],
-  ["S145CR009:VIT305D", "Vibracion Anillo de Rebote", "%", "S145CR009", "vibraciones"],
-  ["S145CR009:ZI316", "Setting Chancador", "mm", "S145CR009", "setting"],
-  ["S145FE013:SIT081", "Velocidad cero alimentador 145-FE-013", "%", "S145CR009", "velocidad"],
-  ["S145CR009:PDIT313", "Presion Diferencial Filtro sist. lubricación", "kPa", "S145CR009", "presiones"],
-  ["145_CH3_L2:CR00901_AI", "Corriente UPH Chancador CR009", "%", "S145CR009", "corriente"],
-  ["s145:WI_FE013", "145_FE013: Pesómetro Virtual", "t/h", "S145CR009", "flujo"],
-  ["S145GB008:RUN", "Estado de Funcionamiento Blower CR009", "", "S145CR009", "estado"],
-  ["S145CR009:TIT315", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR009", "temperaturas"],
-  ["145CR009:PSL317A", "Presion Release", "%", "S145CR009", "presiones"],
-  ["A145CR009:EMPTY", "Chancador Funcionando en vacío", "", "S145CR009", "estado"],
-  ["S145CR009021:II", "Corriente bomba lubricación 1", "A", "S145CR009", "corriente"],
-  ["S145CR009022:II", "Corriente bomba lubricación 2", "A", "S145CR009", "corriente"],
-  ["S145CR009021:RUN", "Estado bomba lubricación 1", "", "S145CR009", "estado"],
-  ["S145CR009:VENT1", "Funcionando, Detenido Ventilador 1", "", "S145CR009", "estado"],
-  ["S145CR009022:RUN", "Estado bomba lubricación 2", "", "S145CR009", "estado"],
-  ["S145CR009:VENT2", "Funcionando, Detenido Ventilador 2", "", "S145CR009", "estado"],
-  ["S145:CR010_AI", "Corriente motor chancador", "%", "S145CR010", "corriente"],
-  ["S145CR010:TIT357", "Temperatura Aceite Buje Excentrica", "°C", "S145CR010", "temperaturas"],
-  ["S145CR010:TIT361", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR010", "temperaturas"],
-  ["S145CR010:TIT358", "Temperatura Socket Liner", "°C", "S145CR010", "temperaturas"],
-  ["S145CR010:TIT359", "Temperatura Descanso Contraeje", "°C", "S145CR010", "temperaturas"],
-  ["S145CR010:TIT365", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR010", "temperaturas"],
-  ["S145CR010:TIT362", "Temperatura Aceite Entrada Chancador", "°C", "S145CR010", "temperaturas"],
-  ["S140CR010:PIT360", "Presion Entrada Aceite Lubricacion Chancador", "kPa", "S145CR010", "presiones"],
-  ["S140CR010:VIT355A", "Vibracion A Anillo de Rebote", "%", "S145CR010", "vibraciones"],
-  ["S140CR010:VIT355B", "Vibracion B Anillo de Rebote", "%", "S145CR010", "vibraciones"],
-  ["S140CR010:VIT355C", "Vibracion C Anillo de Rebote", "%", "S145CR010", "vibraciones"],
-  ["S140CR010:VIT355D", "Vibracion D Anillo de Rebote", "%", "S145CR010", "vibraciones"],
-  ["S145FE014:SIT101", "Velocidad cero alimentador 145-FE-014", "%", "S145CR010", "velocidad"],
-  ["S145CR010:ZI366", "Setting", "mm", "S145CR010", "setting"],
-  ["145_CH3_L3:CR01001_AI", "Corriente UPH Chancador CR010", "%", "S145CR010", "corriente"],
-  ["S145GB009:RUN", "Estado de Funcionamiento Blower CR010", "", "S145CR010", "estado"],
-  ["S145:PDIT363", "Pres dif filtro sist lubric", "kPa", "S145CR010", "presiones"],
-  ["A145CR010:EMPTY", "Chancador Funcionando en vacío", "", "S145CR010", "estado"],
-  ["S145CR010021:II", "Corriente bomba lubricación 1", "A", "S145CR010", "corriente"],
-  ["S145CR010022:II", "Corriente bomba lubricación 2", "A", "S145CR010", "corriente"],
-  ["S145CR010021:RUN", "Estado bomba lubricación 1", "", "S145CR010", "estado"],
-  ["S145:CR01003_RUN", "Estado funcionando Vent1 CR010", "", "S145CR010", "estado"],
-  ["S145CR010022:RUN", "Estado bomba lubricación 2", "", "S145CR010", "estado"],
-  ["S145:CR01004_RUN", "Estado funcionando Vent2 CR010", "", "S145CR010", "estado"],
-  ["S145:CR011_AI", "Corriente motor chancador", "%", "S145CR011", "corriente"],
-  ["S145CR011:TIT407", "Temperatura Aceite Buje Excentrica", "°C", "S145CR011", "temperaturas"],
-  ["S145CR011:TIT411", "Temperatura Aceite Retorno sist. lubricación", "°C", "S145CR011", "temperaturas"],
-  ["S145CR011:TIT408", "Temperatura Socket Liner", "°C", "S145CR011", "temperaturas"],
-  ["S145CR011:TIT409", "Temperatura Descanso Contraeje", "°C", "S145CR011", "temperaturas"],
-  ["S145CR011:TIT415", "Temperatura Aceite Tanque sist. lubricación", "°C", "S145CR011", "temperaturas"],
-  ["S140CR011:PIT410", "Presion Entrada Aceite Lubricacion Chancador", "kPa", "S145CR011", "presiones"],
-  ["S145CR011:TIT412", "Temperatura Aceite Entrada Chancador", "°C", "S145CR011", "temperaturas"],
-  ["S140CR011:VIT405A", "Vibracion A Anillo de Rebote", "%", "S145CR011", "vibraciones"],
-  ["S140CR011:VIT405B", "Vibracion B Anillo de Rebote", "%", "S145CR011", "vibraciones"],
-  ["S140CR011:VIT405C", "Vibracion C Anillo de Rebote", "%", "S145CR011", "vibraciones"],
-  ["S140CR011:VIT405D", "Vibracion D Anillo de Rebote", "%", "S145CR011", "vibraciones"],
-  ["S145CR011:ZI416", "Setting", "mm", "S145CR011", "setting"],
-  ["S145FE015:SIT121", "Velocidad cero alimentador 145-FE-015", "%", "S145CR011", "velocidad"],
-  ["145_CH3_L3:CR01101_AI", "Corriente UPH Chancador CR011", "%", "S145CR011", "corriente"],
-  ["S145:PDIT413", "Pres dif filtro sist lubric", "kPa", "S145CR011", "presiones"],
-  ["S145GB010:RUN", "Estado de Funcionamiento Blower CR011", "", "S145CR011", "estado"],
-  ["A145CR011:EMPTY", "Chancador Funcionando en vacío", "", "S145CR011", "estado"],
-  ["S145CR011021:II", "Corriente bomba lubricación 1", "A", "S145CR011", "corriente"],
-  ["S145CR011022:II", "Corriente bomba lubricación 2", "A", "S145CR011", "corriente"],
-  ["S145CR011021:RUN", "Estado bomba lubricación 1", "", "S145CR011", "estado"],
-  ["S145:CR01103_RUN", "Estado funcionando Vent1 CR011", "", "S145CR011", "estado"],
-  ["S145CR011022:RUN", "Estado bomba lubricación 2", "", "S145CR011", "estado"],
-  ["S145:CR01104_RUN", "Estado funcionando Vent2 CR011", "", "S145CR011", "estado"],
-  ["S140CR002:T1", "Temperatura devanado motor T1", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T2", "Temperatura devanado motor T2", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T3", "Temperatura devanado motor T3", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T4", "Temperatura devanado motor T4", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T5", "Temperatura devanado motor T5", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T6", "Temperatura devanado motor T6", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T7", "Temperatura devanado motor T7", "°C", "S140CR002", "temperaturas"],
-  ["S140CR002:T8", "Temperatura devanado motor T8", "°C", "S140CR002", "temperaturas"],
-  ["S140CR003:T1", "Temperatura devanado motor T1", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T2", "Temperatura devanado motor T2", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T3", "Temperatura devanado motor T3", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T4", "Temperatura devanado motor T4", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T5", "Temperatura devanado motor T5", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T6", "Temperatura devanado motor T6", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T7", "Temperatura devanado motor T7", "°C", "S140CR003", "temperaturas"],
-  ["S140CR003:T8", "Temperatura devanado motor T8", "°C", "S140CR003", "temperaturas"],
-  ["S140CR004:T2", "Temperatura devanado motor T2", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T3", "Temperatura devanado motor T3", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T4", "Temperatura devanado motor T4", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T5", "Temperatura devanado motor T5", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T6", "Temperatura devanado motor T6", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T7", "Temperatura devanado motor T7", "°C", "S140CR004", "temperaturas"],
-  ["S140CR004:T8", "Temperatura devanado motor T8", "°C", "S140CR004", "temperaturas"],
-  // Alimentadores (feeders): pantalla «Alimentadores» de ProcessBook, macro ListarTagsFeeders (13-12-2026).
-  // Corriente, velocidad, temperatura del estanque de aceite, atollo (LSHH) y pull cords de cada alimentador.
-  // Las velocidades que ya estaban en su chancador se comparten en PLANTA_COMPARTIDOS.
-  ["S130FE002011:FE002011_AI", "FE002 Corriente Motor Alimentador", "%", "130FE002", "corriente"],
-  ["S130FE002:TIT081", "FE002 Temperatura Estanque Aceite Alimentador", "°C", "130FE002", "temperaturas"],
-  ["S140FE002:LSHH084", "FE002 ATOLLO", "", "130FE002", "estado"],
-  ["S140FE002:HSS083A", "FE002 Pull cord A", "", "130FE002", "estado"],
-  ["S140FE002:HSS083B", "FE002 Pull cord B", "", "130FE002", "estado"],
-  ["S140FE002:SIT081", "FE002 Velocidad cero de Alimentador", "%", "130FE002", "velocidad"],
-  ["S130FE003011:FE003011_AI", "FE003 Corriente Motor Alimentador", "%", "130FE003", "corriente"],
-  ["S130FE003:TIT091", "FE003 Temperatura Estanque Aceite", "°C", "130FE003", "temperaturas"],
-  ["S140FE003:LSHH094", "FE003 ATOLLO", "", "130FE003", "estado"],
-  ["S140FE003:HSS093A", "FE003 Pull cord A", "", "130FE003", "estado"],
-  ["S140FE003:HSS093B", "FE003 Pull cord B", "", "130FE003", "estado"],
-  ["S130FE004:TIT001", "FE004 TIT001 Temperatura Estanque Aceite Alimentador", "%", "130FE004", "temperaturas"],
-  ["S140FE004:LSHH004", "FE004 ATOLLO", "", "130FE004", "estado"],
-  ["S140FE004:HSS003A", "FE004 Pull cord A", "", "130FE004", "estado"],
-  ["S140FE004:HSS003B", "FE004 Pull cord B", "", "130FE004", "estado"],
-  ["S130FE005:TIT011", "FE005 Temperatura Estanque Aceite Alimentador", "%", "130FE005", "temperaturas"],
-  ["S140FE005:LSHH014", "FE005 ATOLLO", "", "130FE005", "estado"],
-  ["S140FE005:HSS013A", "FE005 Pull cord A", "", "130FE005", "estado"],
-  ["S140FE005:HSS013B", "FE005 Pull cord B", "", "130FE005", "estado"],
-  ["S130:FE006011_AI", "CORRIENTE MOTOR FE006011", "%", "130FE006", "corriente"],
-  ["S140CV006:LSHH041", "CV006 ATOLLO", "", "130FE006", "estado"],
-  ["S130:TIT101", "TEMP TK ACEITE MTR FE006", "°C", "130FE006", "temperaturas"],
-  ["S140FE006:HSS103A", "FE006 Pull cord A", "", "130FE006", "estado"],
-  ["S140FE006:HSS103B", "FE006 Pull cord B", "", "130FE006", "estado"],
-  ["S130:FE007011_AI", "CORRIENTE MOTOR FE007011", "%", "130FE007", "corriente"],
-  ["S140FE007:LSHH114", "FE007 ATOLLO", "", "130FE007", "estado"],
-  ["S130:TIT111", "TEMP TK ACEITE MTR FE007", "°C", "130FE007", "temperaturas"],
-  ["S140FE007:HSS113A", "FE007 Pull cord A", "", "130FE007", "estado"],
-  ["S140FE007:HSS113B", "FE007 Pull cord B", "", "130FE007", "estado"],
-  ["S145FE010:LSHH024", "FE010 ATOLLO", "", "145FE010", "estado"],
-  ["S145FE011:LSHH044", "FE011 ATOLLO", "", "145FE011", "estado"],
-  ["S145FE012:LSHH064", "FE012 ATOLLO", "", "145FE012", "estado"],
-  ["S145FE013:LSHH084", "FE013 ATOLLO", "", "145FE013", "estado"],
-  ["S145:FE014011_AI", "CORRIENTE MOTOR FE014011", "%", "145FE014", "corriente"],
-  ["S145FE014:LSHH104", "FE014 ATOLLO", "", "145FE014", "estado"],
-  ["S145:FE015011_AI", "CORRIENTE MOTOR FE015011", "%", "145FE015", "corriente"],
-  ["S145FE015:LSHH124", "FE015 ATOLLO", "", "145FE015", "estado"],
-  ["S147FE018:SIT052", "FE018 Velocidad cero correa", "%", "147FE018", "velocidad"],
-  ["S147FE018:LSHH056", "FE018 ATOLLO", "", "147FE018", "estado"],
-  ["S147FE019:SIT062", "FE019 Velocidad cero correa", "%", "147FE019", "velocidad"],
-  ["S147FE019:LSHH066", "FE019 ATOLLO", "", "147FE019", "estado"],
-  ["S147:FE020012_AI", "CORRIENTE MOTOR FE020012", "%", "147FE020", "corriente"],
-  ["S147FE020:SIT072", "FE020 Velocidad cero correa", "%", "147FE020", "velocidad"],
-  ["S147FE020:LSHH076", "FE020 ATOLLO", "", "147FE020", "estado"],
-  ["C120FE001:CPDA", "120FE001 Condición de Partida y funcionando", "", "120FE001", "estado"],
-  ["S120FE001:CPDA", "FE001 Condición de Partida", "", "120FE001", "estado"],
-  ["S120FE001:LSHH043", "FE001 ATOLLO", "", "120FE001", "estado"],
-];
+/* PLANTA_SENSORES: en static/sensores.js */
 Object.entries({ ...CHANCADORES_SEC, ...CHANCADORES_TER }).forEach(([eq, [lit]]) => {
   if (!PLANTA_SENSORES.some(r => r[3] === eq && r[4] === 'nivel'))
     PLANTA_SENSORES.push([`${eq}:${lit}`, 'Nivel mineral chancador', '%', eq, 'nivel']);
@@ -2236,7 +1640,7 @@ PLANTA_SENSORES.push(
 );
 // Alarmas de los tambores (Excel "Area seca", columnas Alarma y Trip): H = alarma, HH = trip.
 // Sin alarma los sensores marcados "medida no representa temperatura real".
-const PLANTA_UMBRALES = {"S150AD001:VIT022A": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022B": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022D": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022E": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022F": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022J": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022K": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD001:VIT022M": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022N": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022O": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD001:VIT022P": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072A": {alarma_alta: 12.0, alarma_alta_alta: 21.7}, "S150AD002:VIT072B": {alarma_alta: 12.0, alarma_alta_alta: 21.7}, "S150AD002:VIT072C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072D": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072E": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072F": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072G": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072J": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072K": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD002:VIT072M": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072N": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072O": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150AD002:VIT072P": {alarma_alta: 12.0, alarma_alta_alta: 25.0}, "S150:VIT122A": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122B": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122C": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122D": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122E": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122F": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122G": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122H": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD003:VIT122I": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122J": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122K": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122M": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122L": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122N": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150:VIT122O": {alarma_alta: 7.0, alarma_alta_alta: 15.0}, "S150AD003:TIT122A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122E": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122F": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122G": {alarma_alta: 80.0, alarma_alta_alta: 110.0}, "S150AD003:TIT122I": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122J": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122L": {alarma_alta: 65.0, alarma_alta_alta: 80.0}, "S150AD003:TIT122M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD003:TIT122O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072C": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072E": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD002:TIT072F": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD002:TIT072G": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072H": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072J": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072L": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD002:TIT072P": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022A": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022B": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022C": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022D": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022E": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022F": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022J": {alarma_alta: 90.0, alarma_alta_alta: 110.0}, "S150AD001:TIT022K": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022L": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022M": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022N": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022O": {alarma_alta: 65.0, alarma_alta_alta: 70.0}, "S150AD001:TIT022P": {alarma_alta: 65.0, alarma_alta_alta: 70.0}};
+/* PLANTA_UMBRALES: en static/sensores.js */
 Object.entries(PLANTA_UMBRALES).forEach(([tag, u]) => { UMBRALES[tag] = u; });
 // Vibraciones de los tambores: en el panel de alarmas y en el informe no se evalúan sus límites H/HH hora a hora;
 // las reemplaza la alarma inteligente «Vibración del tambor» (tambor operando, sin partida, sobre su nivel
@@ -2245,7 +1649,7 @@ const VIB_TAMBOR_INTELIGENTE = new Set(Object.keys(PLANTA_UMBRALES).filter(t => 
 // Alarmas de chancadores secundarios y terciarios (Excel "Area seca", hojas CR): temperatura aceite buje
 // excéntrica H 75 / HH 80 °C; descanso contraeje, socket liner, aceite de retorno y de entrada H 54 °C (Gustavo, 06-12-2026); tanque H 70 °C; vibración anillo de
 // rebote H 40 % (Gustavo, 02-12-2026; el Excel dice 0,16 / 0,2); presión diferencial filtro H 450 / HH 500 kPa; diferencial excéntrica − retorno H 32 °C
-const CHANCADORES_UMBRALES = {"S140CR002:TT007": {alarma_alta: 75, alarma_alta_alta: 80}, "S140CR002:TIT011": {alarma_alta: 54}, "S140CR002:TT008": {alarma_alta: 54}, "S140CR002:TIT009": {alarma_alta: 54}, "S140CR002:TIT012": {alarma_alta: 54}, "S140CR002:VIT005A": {alarma_alta: 40}, "S140CR002:VIT005B": {alarma_alta: 40}, "S140CR002:VIT005C": {alarma_alta: 40}, "S140CR002:VIT005D": {alarma_alta: 40}, "S140CR002:PDIT013": {alarma_alta: 450, alarma_alta_alta: 500}, "S140CR002:TIT015": {alarma_alta: 70}, "S140CR003:TIT057": {alarma_alta: 75, alarma_alta_alta: 80}, "S140CR003:TIT058": {alarma_alta: 54}, "S140CR003:TIT059": {alarma_alta: 54}, "S140CR003:TIT061": {alarma_alta: 54}, "S140CR003:TIT062": {alarma_alta: 54}, "S140CR003:TIT065": {alarma_alta: 70}, "S140CR003:VIT055A": {alarma_alta: 40}, "S140CR003:VIT055B": {alarma_alta: 40}, "S140CR003:VIT055C": {alarma_alta: 40}, "S140CR003:VIT055D": {alarma_alta: 40}, "S140CR003:PDIT063": {alarma_alta: 450, alarma_alta_alta: 500}, "S140:TIT107": {alarma_alta: 75, alarma_alta_alta: 80}, "S140CR004:TIT111": {alarma_alta: 54}, "S140CR004:TIT112": {alarma_alta: 54}, "S140:TIT108": {alarma_alta: 54}, "S140:TIT109": {alarma_alta: 54}, "S140CR004:VIT105A": {alarma_alta: 40}, "S140CR004:VIT105B": {alarma_alta: 40}, "S140CR004:VIT105C": {alarma_alta: 40}, "S140CR004:VIT105D": {alarma_alta: 40}, "S140:PDIT113": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR006:TIT157": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR006:TIT161": {alarma_alta: 54}, "S145CR006:TIT158": {alarma_alta: 54}, "S145CR006:TIT159": {alarma_alta: 54}, "S145CR006:TIT162": {alarma_alta: 54}, "S145CR006:TIT165": {alarma_alta: 70}, "S145CR006:VIT155A": {alarma_alta: 40}, "S145CR006:VIT155B": {alarma_alta: 40}, "S145CR006:VIT155C": {alarma_alta: 40}, "S145CR006:VIT155D": {alarma_alta: 40}, "S145CR006:PDIT163": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR007:TIT207": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR007:TIT211": {alarma_alta: 54}, "S145CR007:TIT208": {alarma_alta: 54}, "S145CR007:TIT209": {alarma_alta: 54}, "S145CR007:TIT212": {alarma_alta: 54}, "S145CR007:TIT215": {alarma_alta: 70}, "S145CR007:VIT205A": {alarma_alta: 40}, "S145CR007:VIT205B": {alarma_alta: 40}, "S145CR007:VIT205C": {alarma_alta: 40}, "S145CR007:VIT205D": {alarma_alta: 40}, "S145CR007:PDIT213": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR008:TIT257": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR008:TIT261": {alarma_alta: 54}, "S145CR008:TIT258": {alarma_alta: 54}, "S145CR008:TIT259": {alarma_alta: 54}, "S145CR008:TIT262": {alarma_alta: 54}, "S145CR008:TIT265": {alarma_alta: 70}, "S145CR008:VIT255A": {alarma_alta: 40}, "S145CR008:VIT255B": {alarma_alta: 40}, "S145CR008:VIT255C": {alarma_alta: 40}, "S145CR008:VIT255D": {alarma_alta: 40}, "S145CR008:PDIT263": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR009:TIT307": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR009:TIT311": {alarma_alta: 54}, "S145CR009:TIT308": {alarma_alta: 54}, "S145CR009:TIT309": {alarma_alta: 54}, "S145CR009:TIT312": {alarma_alta: 54}, "S145CR009:VIT305A": {alarma_alta: 40}, "S145CR009:VIT305B": {alarma_alta: 40}, "S145CR009:VIT305C": {alarma_alta: 40}, "S145CR009:VIT305D": {alarma_alta: 40}, "S145CR009:PDIT313": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR009:TIT315": {alarma_alta: 70}, "S145CR010:TIT357": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR010:TIT361": {alarma_alta: 54}, "S145CR010:TIT358": {alarma_alta: 54}, "S145CR010:TIT359": {alarma_alta: 54}, "S145CR010:TIT365": {alarma_alta: 70}, "S145CR010:TIT362": {alarma_alta: 54}, "S140CR010:VIT355A": {alarma_alta: 40}, "S140CR010:VIT355B": {alarma_alta: 40}, "S140CR010:VIT355C": {alarma_alta: 40}, "S140CR010:VIT355D": {alarma_alta: 40}, "S145:PDIT363": {alarma_alta: 450, alarma_alta_alta: 500}, "S145CR011:TIT407": {alarma_alta: 75, alarma_alta_alta: 80}, "S145CR011:TIT411": {alarma_alta: 54}, "S145CR011:TIT408": {alarma_alta: 54}, "S145CR011:TIT409": {alarma_alta: 54}, "S145CR011:TIT415": {alarma_alta: 70}, "S145CR011:TIT412": {alarma_alta: 54}, "S140CR011:VIT405A": {alarma_alta: 40}, "S140CR011:VIT405B": {alarma_alta: 40}, "S140CR011:VIT405C": {alarma_alta: 40}, "S140CR011:VIT405D": {alarma_alta: 40}, "S145:PDIT413": {alarma_alta: 450, alarma_alta_alta: 500}};
+/* CHANCADORES_UMBRALES: en static/sensores.js */
 Object.entries(CHANCADORES_UMBRALES).forEach(([tag, u]) => { UMBRALES[tag] = u; });
 // Vibraciones de las correas 160 (planilla "Vibraciones área 220 y 160 – alarma, trip y estado", 02-08-2023): H = alarma, HH = trip
 const CORREAS160_UMBRALES = {
@@ -2316,102 +1720,7 @@ function sensoresPlanta(eq, conEquipo) {
 
 // Húmeda: sensores de la pantalla «Global Nave EW» de ProcessBook (analisis global EW.PDI, macro ListarTagsDisplay,
 // 10-12-2026) más la corriente de cada bomba del patio de estanques. [tag, descripción, unidad, zona, categoría]
-const HUMEDA_SENSORES = [
-  ["S500:IQI001_ACC", "Rect1 IQI001 Totalizador de Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
-  ["S500:IQI002_ACC", "Rect2 IQI002 Totalizador de Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
-  ["S500:IQI003_ACC", "Rect3 IQI003 Totalizador de Corriente Rectificador 3", "kA", "HEW_Rect", "corriente"],
-  ["S500:IQI004_ACC", "Rect4 IQI004 Totalizador de Corriente Rectificador 4", "kA", "HEW_Rect", "corriente"],
-  ["S500RECT01:II", "Rect1 Corriente Rectificador 1", "kA", "HEW_Rect", "corriente"],
-  ["S500RECT02:II", "Rect2 Corriente Rectificador 2", "kA", "HEW_Rect", "corriente"],
-  ["S500RECT03:II", "Rect3 Corriente Rectificador 3", "kA", "HEW_Rect", "corriente"],
-  ["S500RECT04:II", "Rect4 Corriente Rectificador 4", "kA", "HEW_Rect", "corriente"],
-  ["S400:FIT270", "TK001 FIT270 Caudal Electrolito Rico a Celdas Bancos 1 y 2", "m³/h", "HEW_Bancos", "flujo"],
-  ["S400:FIT280", "TK001 FIT280 Caudal Electrolito Rico a Celdas Bancos 3 y 4", "m³/h", "HEW_Bancos", "flujo"],
-  ["S400:TIT265", "TIT265 Temperatura Electrolito ALIM CELDAS", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:FIT001", "BCO1 FIT001 CAUDAL ELECTROLITO A BANCO 1", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT011", "BCO1 FIT011 CAUDAL ELECTROLITO A BANCO 1", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT051", "BCO2 FIT051 CAUDAL ELECTROLITO A BANCO 2", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT061", "BCO2 FIT061 CAUDAL ELECTROLITO A BANCO 2", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT101", "BCO3 FIT101 CAUDAL ELECTROLITO A BANCO 3", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT111", "BCO3 FIT111 CAUDAL ELECTROLITO A BANCO 3", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT151", "BCO4 FIT151 CAUDAL ELECTROLITO A BANCO 4", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:FIT161", "BCO4 FIT161 CAUDAL ELECTROLITO A BANCO 4", "m³/h", "HEW_Bancos", "flujo"],
-  ["S500:TIT002A", "BCO1 TIT002A ELECTROLITO RICO A BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT002B", "BCO1 TIT002B ELECTROLITO RICO A BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT012A", "BCO1 TIT012A ELECTROLITO RET. BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT012B", "BCO1 TIT012B ELECTROLITO RET. BANCO 1", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT052A", "Rect2 TIT052A ELECTROLITO RICO A BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT052B", "Rect2 TIT052B ELECTROLITO RICO A BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT062A", "Rect2 TIT062A ELECTROLITO RET. BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT062B", "Rect2 TIT062B ELECTROLITO RET. BANCO 2", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT102A", "Rect3 TIT102A ELECTROLITO RICO A BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT102B", "Rect3 TIT102B ELECTROLITO RICO A BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT112A", "Rect3 TIT112A ELECTROLITO RET. BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT112B", "Rect3 TIT112B ELECTROLITO RET. BANCO 3", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT152A", "TIT152A TEMP. ELECTROLITO ALIM. CELDAS", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT152B", "TIT152B ELECTROLITO POBRE BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT162A", "TIT162A ELECTROLITO RICO A BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
-  ["S500:TIT162B", "TIT162B ELECTROLITO RICO A BANCO 4", "°C", "HEW_Bancos", "temperaturas"],
-  ["S400:FIT110", "HX009 FIT110 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
-  ["S400:FIT120", "HX010 FIT120 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
-  ["S400:FIT130", "HX012 FIT130 Caudal Electrolito a Inter Auxiliar", "m³/h", "HEW_HX", "flujo"],
-  ["S400:PDIT072", "HX008 PDIT072 Presion Diferencial Electrolito Intercambiador", "kPa", "HEW_HX", "presiones"],
-  ["S400:PIT080", "FL010/013 PIT080 Presion Electrolito rico a Filtro", "kPa", "HEW_HX", "presiones"],
-  ["S400:TIT052A", "HX008 TIT052A Temperatura Electrolito Rico", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT052B", "HX008 TIT052B Temperatura Electrolito Rico", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT052C", "HX011 TIT052C Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT065", "HX007 TIT065 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT075", "HX008 TIT075 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT085", "HX011 TIT085 Temperatura Electrolito Rico a Filtros", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT115", "HX009 TIT115 Temperatura Electrolito Rico a Bancos 1 y 2", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT125", "HX010 TIT125 Temperatura Electrolito Rico a Bancos 3 y 4", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT135", "HX012 TIT135 Temperatura Electrolito Rico a Banco", "°C", "HEW_HX", "temperaturas"],
-  ["S400:TIT002", "TK004 TIT002 Temperatura Electrolito Rico Estanque", "°C", "HEW_TK", "temperaturas"],
-  ["S400_TK:LIT202B_1", "TK001 LIT202B_1 Nivel Electrolito Rico Estanque Circulacion", "%", "HEW_TK", "nivel"],
-  ["S400_TK:LIT202B_2", "TK001 LIT202B_2 Nivel Electrolito Rico Estanque Circulacion", "%", "HEW_TK", "nivel"],
-  ["S400TK001:LIT202_R", "TK001 LIT202_R Nivel Electrolito Rico Estanque Circulacion", "%", "HEW_TK", "nivel"],
-  ["S400TK004:LIT001", "TK004 LIT001 400: TK004 Nivel Electrolito Rico Estanque", "%", "HEW_TK", "nivel"],
-  ["S400PP001:AI", "TK001 PP001 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP001:RUN", "TK001 PP001 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP002:AI", "TK001 PP002 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP002:RUN", "TK001 PP002 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP003:AI", "TK001 PP003 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP003:RUN", "TK001 PP003 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP004:AI", "TK001 PP004 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP004:RUN", "TK001 PP004 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP005:AI", "TK001 PP005 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP005:RUN", "TK001 PP005 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP006:AI", "TK001 PP006 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP006:RUN", "TK001 PP006 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP007014:AI", "TK001 PP007 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP007014:RUN", "TK001 PP007014 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP008014:AI", "TK001 PP008 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP008014:RUN", "TK001 PP008014 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP009001:AI", "TK001 PP009 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP009001:RUN", "TK001 PP009001 Bomba Electrolito Pobre (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP011001:II", "TK004 PP011 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP011001:RUN", "TK004 PP011 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP011001:SP", "SetPoint PP011 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
-  ["S400PP011001:ST", "TK004 PP011 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
-  ["S400PP012001:II", "TK004 PP012 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP012001:RUN", "TK004 PP012 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP012001:SP", "SetPoint PP012 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
-  ["S400PP012001:ST", "TK004 PP012 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
-  ["S400PP013001:II", "TK004 PP013 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP013001:RUN", "TK004 PP013 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP013001:SP", "SetPoint PP013 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
-  ["S400PP013001:ST", "TK004 PP013 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
-  ["S400PP014001:II", "TK004 PP014 corriente bomba", "A", "HEW_Bombas", "corriente"],
-  ["S400PP014001:RUN", "TK004 PP014 Bomba Electrolito Rico (en marcha / detenida)", "", "HEW_Bombas", "estado"],
-  ["S400PP014001:SP", "SetPoint PP014 - Porcentaje Motor Bomba ER", "%", "HEW_Bombas", "velocidad"],
-  ["S400PP014001:ST", "TK004 PP014 Velocidad Motor Bomba Electrolito Rico", "Hz", "HEW_Bombas", "velocidad"],
-  ["LIMS:500AX001", "Analisis Cu+2, g/l ENTRADA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
-  ["LIMS:500AX003", "Analisis Cu+2, g/l SALIDA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
-  ["LIMS:500AX004", "Analisis Cu+2, g/l SALIDA CELDAS COMERCIALES BANCO 3 y 4 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
-  ["LIMS:500AX005", "Analisis H+, g/l ENTRADA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
-  ["LIMS:500AX007", "Analisis H+, g/l SALIDA CELDAS COMERCIALES BANCO 1 y 2 c/4 horas", "g/l", "HEW_LIMS", "analisis"],
-  ["LIMS:500AX008", "Analisis H+, g/l SALIDA CELDAS COMERCIALES BANCO 3 y 4 c/4 horas", "g/l", "HEW_LIMS", "analisis"]
-];
+/* HUMEDA_SENSORES: en static/sensores.js */
 // [id, área, nombre de la zona]
 const HUMEDA_ZONAS = [
   ["HEW_Rect", "Nave EW", "Rectificadores"],
@@ -2917,6 +2226,8 @@ async function cargar() {
     if (ultimo) {
       document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
     }
+    ultimoDatoMs = ultimo ? new Date(ultimo).getTime() : null;
+    pintarFrescura();
     renderSensorList();
     renderCurrentView();
   } catch (e) {
@@ -3297,7 +2608,7 @@ function formatDuracion(seg) {
 function agregarCampo(campo, rows) {
   const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora, fecha: r.fecha }))
     .filter(x => x.v != null && x.v !== 0 && x.v !== '');
-  if (!vals.length) return { valor: (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') ? '—' : '0,0', horaStr: '-', raw: null };
+  if (!vals.length) return { valor: (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') ? '—' : esConteo(campo) ? '0' : '0,0', horaStr: '-', raw: null };
   if (campo.startsWith('tiempo_') || esConteo(campo)) {
     const total = vals.reduce((a, x) => a + Number(x.v), 0);
     return { valor: campo.startsWith('tiempo_') ? formatDuracion(total) : String(Math.round(total)), horaStr: '', raw: total, suma: true };
@@ -3394,11 +2705,12 @@ function htmlResumenTurno(paraImagen = false) {
   if (!paraImagen) html += bannerVista(vista, 'Mostrando');
 
   let dibujados = 0, peaksHtml = '';
+  const sinDatos = [];   // señales sin datos en el turno: van juntas en una línea al final, no una tabla vacía cada una
   const inicioSensores = html.length;
   vista.tags.forEach(s => {
     // Solo datos del turno seleccionado
     const rows = currentData.filter(r => rowMatchesSensor(s, r.tag) && clavesTurno.has(r.fecha + '_' + r.hora));
-    if (!rows.length && filtroDatos) return;
+    if (!rows.length) { if (!filtroDatos) sinDatos.push(s); return; }
     const tag = s.tag.toUpperCase();
     const fields = getFieldsForTag(tag);
     const summaryVisible = ensureSummaryVisible(tag);
@@ -3413,23 +2725,28 @@ function htmlResumenTurno(paraImagen = false) {
     const conPeaks = equipoId === 'primario' && tag === 'S110CR001:II';
     html += titulo;
     html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
-    if (!rows.length) {
-      html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
-    } else if (!visibleFields.length) {
+    if (!visibleFields.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Todas las variables ocultas (usa ▼)</td></tr>`;
     }
-    if (rows.length) visibleFields.forEach(([campo, label]) => {
+    const enCero = [];
+    visibleFields.forEach(([campo, label]) => {
       const ag = agregarCampo(campo, rows);
+      // Variables auxiliares sin ningún valor en el turno (ej. máximo de partida sin partidas, 0 arranques):
+      // no ocupan una fila; se nombran en una línea al pie de la tabla.
+      if (ag.raw == null && !CAMPOS_SIEMPRE_VISIBLES.has(campo)) { enCero.push(label); return; }
       const isValueField = !ag.suma && ag.raw != null;
       const st = isValueField ? estadoCampo(s.tag, campo, ag.raw) : 'ok';
       const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
+    if (enCero.length) html += `<tr class="fila-en-cero"><td colspan="3">En cero: ${enCero.join(', ')}</td></tr>`;
     html += '</tbody></table>';
     if (conPeaks) peaksHtml = tablaPeaksTurno(clavesTurno);
   });
   if (peaksHtml) html = html.slice(0, inicioSensores) + `<div class="resumen-con-peaks"><div>${html.slice(inicioSensores)}</div>${peaksHtml}</div>`;
-  if (!dibujados) {
+  if (sinDatos.length) {
+    html += `<p class="sin-datos-turno"><b>Sin datos en este turno (${sinDatos.length}):</b> ${sinDatos.map(s => `<span title="${escHtml(s.desc)}">${escHtml(s.short)}</span>`).join(', ')}</p>`;
+  } else if (!dibujados) {
     html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
   }
 
@@ -3471,7 +2788,6 @@ function piGuardar() {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function fechaLocal(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
-function inputLocal(ms) { const d = new Date(ms); return `${fechaLocal(ms)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 function fmtPI(ms) { const d = new Date(ms); return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)}-${d.getFullYear()} ${d.getHours()}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 function fmtDuracion(ms) {
   const h = ms / PI_HORA;
@@ -7557,7 +6873,7 @@ function mvPintarControles() {
   if (!ctl) return;
   const opsEq = AREAS.map(a => `<optgroup label="${a.label}">` + a.grupos.flatMap(([, ids]) => ids).map(id => {
     const e = EQUIPOS.find(x => x.id === id);
-    return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(e.label)}</option>` : '';
+    return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(nombreEquipoMovil(e))}</option>` : '';
   }).join('') + `</optgroup>`).join('');
   const opsFecha = [...fechaInput.options].filter(o => o.value).slice(0, HISTORICO_DIAS)
     .map(o => `<option value="${o.value}" ${o.value === fechaInput.value ? 'selected' : ''}>${o.value}</option>`).join('');
@@ -7578,6 +6894,14 @@ async function mvActualizar(btn) {
   await Promise.all([cargarAlarmasGlobal(), cargarCalidad()]);
   if (btn) btn.disabled = false;
   if (mvTrend) { const t = mvTrend; mvTrend = null; mvAbrirTrend(t.clave, t.tag, t.titulo); }
+}
+// En el celular el selector de equipo muestra el nombre junto al código (ej. «Harnero secundario 140SN001»
+// en vez de solo «140SN001»), para encontrarlo en terreno.
+function nombreEquipoMovil(e) {
+  if (/\s/.test(e.label)) return e.label;   // ya es un nombre («Chancador primario», «Alimentador 120-FE-001»)
+  const t = (e.titulo || '').replace(/^Ripios · /, '');
+  if (!t || t === e.label) return e.label;
+  return t.includes(e.label) ? t : `${e.label} · ${t}`;
 }
 function iniciarMovil() {
   document.body.classList.add('modo-movil');

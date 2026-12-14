@@ -113,12 +113,18 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 
 class _StaticConCache(StaticFiles):
     """Las librerías de static/vendor (PDF, ZIP, captura) casi nunca cambian: el navegador las guarda un día
-    en vez de volver a preguntar por ellas en cada informe. El resto de /static sigue como antes."""
+    en vez de volver a preguntar por ellas en cada informe. sensores.js se pide con su versión (?v=) y se
+    guarda un año. El resto de /static sigue como antes."""
 
     async def get_response(self, path, scope):
         resp = await super().get_response(path, scope)
-        if path.replace("\\", "/").startswith("vendor/") and resp.status_code == 200:
+        if resp.status_code != 200:
+            return resp
+        ruta = path.replace("\\", "/")
+        if ruta.startswith("vendor/"):
             resp.headers["Cache-Control"] = "public, max-age=86400"
+        elif ruta == "sensores.js" and "v=" in (scope.get("query_string") or b"").decode("latin-1"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
 
 
@@ -130,8 +136,12 @@ app.mount("/static", _StaticConCache(directory="static"), name="static")
 # al usuario que recargue.
 with open("static/index.html", encoding="utf-8") as _f:
     _INDEX_HTML = _f.read()
-VERSION_PAGINA = hashlib.sha1(_INDEX_HTML.encode("utf-8")).hexdigest()[:12]
-_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA)
+# Listas fijas de sensores (static/sensores.js): la página las pide con su versión en la URL, así el navegador
+# las guarda un año y solo las vuelve a bajar cuando cambian.
+with open("static/sensores.js", "rb") as _f:
+    VERSION_SENSORES = hashlib.sha1(_f.read()).hexdigest()[:12]
+VERSION_PAGINA = hashlib.sha1((_INDEX_HTML + VERSION_SENSORES).encode("utf-8")).hexdigest()[:12]
+_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA).replace("__VERSION_SENSORES__", VERSION_SENSORES)
 
 
 _ETAG_INDEX = f'"{VERSION_PAGINA}"'
@@ -600,15 +610,41 @@ def _res_desde_alarmas(d0: str) -> str:
     return max(bases) if bases else d0
 
 
+def _iso_utc(ts: float) -> str:
+    return datetime.utcfromtimestamp(ts).isoformat() + "+00:00"
+
+
 def _res_cacheado(clave, cols, filtro, build_query, max_rows: int = 50000) -> list:
-    """Filas (sin duplicados) de la consulta, desde la memoria o leyendo Supabase una vez."""
+    """Filas (sin duplicados) de la consulta, desde la memoria o leyendo Supabase una vez.
+
+    Una lectura ya guardada que vence (RES_CACHE_SEG) o que se marcó para refrescar tras un despliegue no
+    se vuelve a leer completa: se piden solo las filas escritas desde entonces (fecha_proceso), que es lo
+    que pudo cambiar. Releer todo en cada reinicio era lo principal del egress de Supabase."""
     ahora = time.time()
     with _res_lock:
         e = _res_cache.get(clave)
-        if e and ahora - e["t"] < RES_CACHE_SEG:
+        if e and ahora - e["t"] < RES_CACHE_SEG and not e.get("refrescar"):
             e["usado"] = ahora
             return list(e["filas"].values())
         seq0 = _res_seq[0]
+        desde = (e.get("refrescar") or _iso_utc(e["t"] - 600)) if e else None
+    if e is not None:
+        try:
+            nuevas = _fetch_all(lambda: build_query().gte("fecha_proceso", desde), max_rows)
+        except Exception as ex:
+            print(f"WARN refrescando caché de resumenes: {type(ex).__name__}: {ex}")
+            nuevas = None
+        if nuevas is not None and len(nuevas) < max_rows:
+            with _res_lock:
+                _res_aplicar(e, _dedup_latest(nuevas), False)
+                for seq, _, fs, parcial in _res_log:   # lo escrito mientras se leía
+                    if seq > seq0:
+                        _res_aplicar(e, fs, parcial)
+                _res_aplicar(e, _diferidas_lista(), False)
+                e.update(t=time.time(), usado=time.time())
+                e.pop("refrescar", None)
+                _res_cache[clave] = e
+                return list(e["filas"].values())
     leidas = _fetch_all(build_query, max_rows)
     filas = _dedup_latest(leidas)
     if len(leidas) >= max_rows:
@@ -630,9 +666,11 @@ def _res_cacheado(clave, cols, filtro, build_query, max_rows: int = 50000) -> li
         return list(e["filas"].values())
 
 
-def _res_vaciar():
+def _res_refrescar_desde(ts: float):
+    """Marca todas las lecturas guardadas para traer, en su próximo uso, lo escrito en la base desde ts."""
     with _res_lock:
-        _res_cache.clear()
+        for e in _res_cache.values():
+            e["refrescar"] = _iso_utc(ts)
 
 
 def _dedup_latest(filas):
@@ -826,6 +864,54 @@ def _cargar_mem():
     print(f"Crudos cargados desde la base: {len(cargadas)} señales")
 
 
+def _ts_utc(s) -> float:
+    """subido_en (ISO, con o sin zona; sin zona es UTC) -> segundos."""
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return 0.0
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=ZoneInfo("UTC"))
+    return d.timestamp()
+
+
+def _recargar_cambiados():
+    """Segunda lectura tras un despliegue: la instancia anterior respalda al apagarse las señales que aún no
+    había escrito. Antes se volvían a leer los crudos de todas las señales; ahora se lee la lista de
+    (tag, subido_en) y se traen solo las que en la base son más nuevas que lo que hay en memoria."""
+    lista, inicio = [], 0
+    while True:
+        pagina = _ejecutar(supabase.table("crudos_ultimo").select("tag,subido_en")
+                           .order("tag").range(inicio, inicio + 999)).data or []
+        lista += pagina
+        if len(pagina) < 1000:
+            break
+        inicio += 1000
+    with _mem_lock:
+        en_mem = {t: _ts_utc(e["meta"].get("subido_en")) for t, e in _mem.items()}
+    cambiados = [f["tag"] for f in lista if f.get("tag")
+                 and _ts_utc(f.get("subido_en")) > en_mem.get(f["tag"].upper(), -1.0)]
+    cargadas = {}
+    for i in range(0, len(cambiados), 50):
+        q = supabase.table("crudos_ultimo").select("tag,archivo,subido_en,puntos,puntos_z").in_("tag", cambiados[i:i + 50])
+        try:
+            filas = _ejecutar(q).data or []
+        except Exception as ex:
+            print(f"WARN recargando crudos ({len(cambiados[i:i + 50])} señales): {type(ex).__name__}: {ex}")
+            continue
+        for f in filas:
+            tag = (f.get("tag") or "").upper()
+            pts = _decodificar(f["puntos_z"]) if f.get("puntos_z") else (f.get("puntos") or [])
+            if tag and pts:
+                cargadas[tag] = _entrada(f, pts)
+    with _mem_lock:
+        for tag, e in cargadas.items():
+            actual = _mem.get(tag)
+            # la base trae lo que escribió la instancia anterior; lo subido a esta desde que arrancó manda en su tramo
+            _mem[tag] = e if actual is None else _entrada(e["meta"], _mezclar(_puntos_de(e), _puntos_de(actual)))
+    print(f"Crudos recargados tras el despliegue: {len(cargadas)} de {len(lista)} señales cambiaron")
+
+
 def _asegurar_mem():
     """Carga el respaldo si aún no se cargó (si Supabase falla, reintenta cada 30 s)."""
     if _carga["ok"] or not supabase:
@@ -887,9 +973,10 @@ def _cargar_al_iniciar():
     # En un despliegue la instancia anterior respalda sus crudos al apagarse, después de que esta ya
     # leyó la base: se vuelve a leer unos minutos después y se suma lo que faltaba (lo nuevo manda).
     time.sleep(180)
-    _res_vaciar()   # la instancia anterior pudo escribir resúmenes después de las primeras lecturas
+    # la instancia anterior pudo escribir resúmenes después de las primeras lecturas: se traen solo esas filas
+    _res_refrescar_desde(_carga["inicio"] - 300)
     try:
-        _cargar_mem()
+        _recargar_cambiados()
     except Exception as e:
         print(f"WARN recargando crudos desde la base: {type(e).__name__}: {e}")
     finally:
@@ -1556,10 +1643,6 @@ def api_memoria():
 
 
 @app.get("/health")
+@app.get("/wake")   # nombre antiguo, por si algún monitor externo lo sigue llamando
 async def health():
     return {"status": "ok", "supabase": supabase is not None, "time": datetime.utcnow().isoformat()}
-
-@app.get("/wake")
-async def wake():
-    """Endpoint ligero para despertar el servicio en Render"""
-    return {"status": "awake", "time": datetime.utcnow().isoformat()}

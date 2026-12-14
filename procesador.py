@@ -754,14 +754,3 @@ def procesar_tag_completo(data: Dict[str, Any], motor: Optional[list] = None, um
         resultado["registros"].append(hora_data)
     
     return resultado
-
-
-def procesar_carpeta(carpeta: Path) -> List[Dict[str, Any]]:
-    resultados = []
-    for txt in sorted(carpeta.glob("*.txt")):
-        try:
-            data = parse_pi_txt(txt)
-            resultados.append(procesar_tag_completo(data))
-        except Exception as e:
-            resultados.append({"archivo": txt.name, "error": str(e)})
-    return resultados
