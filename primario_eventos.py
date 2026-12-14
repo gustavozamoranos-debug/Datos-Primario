@@ -657,14 +657,3 @@ def evaluar_primario(filas_o_por_tag, hist30: Optional[dict] = None) -> dict:
                 riesgo=riesgo, resumen_estandares=list(resumen.values()),
                 referencias=linea_base().get("referencias", {}), linea_base_periodo=linea_base().get("periodo"),
                 alarmas=alarmas)
-
-
-def series_evento(por_tag: Dict[str, dict], desde: float, hasta: float) -> List[dict]:
-    """Series crudas del primario para el gráfico de un evento del panel."""
-    out = []
-    for tag, nombre in ((TAG_II, "Corriente chancador [%]"), (TAG_PIT, "Presión cilindros balance [PSI]"),
-                        (TAG_ZIT, "Posición del poste [%]"), (TAG_ALIM, "Alimentador 120-FE-001 [%]")):
-        sr = Serie((por_tag.get(tag.upper()) or {}).get("puntos"))
-        if sr:
-            out.append(dict(tag=tag, nombre=nombre, puntos=sr.puntos(desde, hasta)))
-    return out

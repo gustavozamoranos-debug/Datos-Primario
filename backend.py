@@ -1556,10 +1556,6 @@ def api_memoria():
 
 
 @app.get("/health")
+@app.get("/wake")   # nombre antiguo, por si algún monitor externo lo sigue llamando
 async def health():
     return {"status": "ok", "supabase": supabase is not None, "time": datetime.utcnow().isoformat()}
-
-@app.get("/wake")
-async def wake():
-    """Endpoint ligero para despertar el servicio en Render"""
-    return {"status": "awake", "time": datetime.utcnow().isoformat()}

@@ -7,7 +7,8 @@
 3. Ve a **SQL Editor** y ejecuta el contenido del archivo `supabase_schema.sql`.
 4. Ve a **Settings → API** y copia:
    - **Project URL**
-   - **anon public key** (o service_role key si prefieres)
+   - **service_role key** (clave secreta). Solo la usa el servidor y nunca llega al navegador; así se puede
+     dejar RLS activo en todas las tablas sin políticas para el rol anon.
 
 ## 2. Configurar Render
 
@@ -16,7 +17,7 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 | Key | Value |
 |-----|-------|
 | `SUPABASE_URL` | La Project URL de Supabase |
-| `SUPABASE_KEY` | La anon key de Supabase |
+| `SUPABASE_KEY` | La service_role key de Supabase |
 
 ## 3. Desplegar
 
@@ -24,7 +25,8 @@ Sube los archivos a GitHub y despliega en Render (usando el Dockerfile).
 
 ## 4. Código VBA
 
-Usa la misma URL de upload:
+La macro de PI ProcessBook no vive en este repositorio (la versión vigente está en la carpeta del proyecto,
+`pi/ExportarDatosPI_incremental.bas`). Usa esta URL de upload:
 
 ```vba
 Private Const URL_SERVIDOR As String = "https://datos-primario.onrender.com/api/upload"
@@ -38,17 +40,24 @@ La web (`/api/resumen`) ahora lee desde Supabase, por lo que puedes ver el hist�
 
 ---
 
-**Nota**: El plan gratuito de Supabase tiene 500 MB de base de datos, suficiente para meses de resúmenes horarios.
+**Retención**: se guardan 7 días de resúmenes horarios. Una tarea pg_cron de Supabase borra cada hora lo anterior
+(ver `supabase_schema.sql`) y la web no ofrece rangos mayores (`HISTORICO_DIAS` en `backend.py` y en la página).
+Con ~1.000 señales la base queda cerca de 100 MB, dentro de los 500 MB del plan gratuito.
+
+**Tablas**: `resumenes` (horario por señal), `crudos_ultimo` (respaldo de los crudos de 12 h), `avisos_sap`,
+`calidad_feedback`, `calidad_limites` y la vista `fechas_disponibles`. Los cambios de índices van en `migraciones/`.
+
+**Memoria**: `GET /api/memoria` muestra la memoria del proceso y cuánto ocupa cada caché (el límite de Render es 512 MB).
 
 ## 6. Histórico de varios días
 
 `GET /api/historico?desde=YYYY-MM-DD&hasta=YYYY-MM-DD&tags=TAG1,TAG2`
 
-- Si no se indica `desde`, usa `dias` (por defecto 7, máximo 31) hacia atrás desde `hasta` (por defecto hoy).
+- Si no se indica `desde`, usa `dias` (por defecto 7, máximo 7) hacia atrás desde `hasta` (por defecto hoy). Un rango más largo se recorta a los últimos 7 días.
 - `tags` es opcional.
 - Pagina la consulta a Supabase de 1000 en 1000 filas, porque ese es el máximo que entrega por consulta.
 
-En la página principal, arriba de las tablas, hay una tendencia con estilo PI ProcessBook. Tiene rango Desde/Hasta, accesos rápidos (8 h, 12 h, 1 d, 3 d, 7 d), navegación ◀ ▶, zoom, escala única o múltiple, mínimo y máximo manuales, y líneas de límite. Usa este endpoint.
+En la página principal, arriba de las tablas, hay una tendencia con estilo PI ProcessBook. Tiene rango Desde/Hasta, accesos rápidos, navegación ◀ ▶, zoom, escala única o múltiple, mínimo y máximo manuales, y líneas de límite. Usa este endpoint.
 
 ## 7. Datos crudos para la tendencia
 

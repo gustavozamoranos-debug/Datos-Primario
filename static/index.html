@@ -3471,7 +3471,6 @@ function piGuardar() {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function fechaLocal(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
-function inputLocal(ms) { const d = new Date(ms); return `${fechaLocal(ms)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 function fmtPI(ms) { const d = new Date(ms); return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)}-${d.getFullYear()} ${d.getHours()}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 function fmtDuracion(ms) {
   const h = ms / PI_HORA;
