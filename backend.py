@@ -113,12 +113,18 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 
 class _StaticConCache(StaticFiles):
     """Las librerías de static/vendor (PDF, ZIP, captura) casi nunca cambian: el navegador las guarda un día
-    en vez de volver a preguntar por ellas en cada informe. El resto de /static sigue como antes."""
+    en vez de volver a preguntar por ellas en cada informe. sensores.js se pide con su versión (?v=) y se
+    guarda un año. El resto de /static sigue como antes."""
 
     async def get_response(self, path, scope):
         resp = await super().get_response(path, scope)
-        if path.replace("\\", "/").startswith("vendor/") and resp.status_code == 200:
+        if resp.status_code != 200:
+            return resp
+        ruta = path.replace("\\", "/")
+        if ruta.startswith("vendor/"):
             resp.headers["Cache-Control"] = "public, max-age=86400"
+        elif ruta == "sensores.js" and "v=" in (scope.get("query_string") or b"").decode("latin-1"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
 
 
@@ -130,8 +136,12 @@ app.mount("/static", _StaticConCache(directory="static"), name="static")
 # al usuario que recargue.
 with open("static/index.html", encoding="utf-8") as _f:
     _INDEX_HTML = _f.read()
-VERSION_PAGINA = hashlib.sha1(_INDEX_HTML.encode("utf-8")).hexdigest()[:12]
-_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA)
+# Listas fijas de sensores (static/sensores.js): la página las pide con su versión en la URL, así el navegador
+# las guarda un año y solo las vuelve a bajar cuando cambian.
+with open("static/sensores.js", "rb") as _f:
+    VERSION_SENSORES = hashlib.sha1(_f.read()).hexdigest()[:12]
+VERSION_PAGINA = hashlib.sha1((_INDEX_HTML + VERSION_SENSORES).encode("utf-8")).hexdigest()[:12]
+_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA).replace("__VERSION_SENSORES__", VERSION_SENSORES)
 
 
 _ETAG_INDEX = f'"{VERSION_PAGINA}"'
