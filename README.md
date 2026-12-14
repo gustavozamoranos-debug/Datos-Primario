@@ -18,6 +18,12 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 |-----|-------|
 | `SUPABASE_URL` | La Project URL de Supabase |
 | `SUPABASE_KEY` | La service_role key de Supabase |
+| `CLAVE_CARGA` | Clave de las cargas automáticas (macro de PI y señales forzadas). Opcional: sin ella las cargas quedan abiertas |
+
+Con `CLAVE_CARGA` definida, `POST /api/upload` y `POST /api/avisos/forzados` exigen la cabecera
+`X-Clave-Carga` con ese valor (la macro la manda desde su constante `CLAVE_CARGA`, que debe ser igual).
+Los envíos de la página (`/api/avisos`, `/api/calidad/feedback`) se aceptan solo desde la propia web.
+supabase-py 2.9 acepta solo claves con formato JWT: usar la service_role «legacy», no la `sb_secret_`.
 
 ## 3. Desplegar
 
