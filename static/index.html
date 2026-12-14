@@ -320,6 +320,9 @@ button.av-inf { font-size: 0.78rem; padding: 3px 8px; background: #eff6ff; color
 #iaModal .ia-grid { display: grid; grid-template-columns: 280px 1fr; gap: 14px; margin-bottom: 6px; }
 #iaModal .ia-graf canvas { width: 100%; height: auto; border: 1px solid #cbd5e1; border-radius: 4px; }
 #iaModal .ia-nota { color: var(--muted); font-size: 0.76rem; }
+#iaModal .ia-stats { font-size: 0.8rem; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 6px; }
+#iaModal .ia-stats > span { display: block; color: var(--muted); font-size: 0.74rem; margin-bottom: 2px; }
+#iaModal .ia-stats small { color: var(--muted); }
 #iaModal .ia-hermanos { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
 #iaModal .ia-hermanos label { margin-right: 10px; white-space: nowrap; }
 #iaModal .ia-acc { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
@@ -6100,7 +6103,7 @@ async function abrirInformeAviso(tag) {
   const info = infoSensorGlobal(canonTag(av.tag));
   const inicio = iaInicioAnomalia(av);
   const tipo = iaDetectarTipo(av);
-  iaEstado = { av, eqId, hermanos, extra: new Set(), dias: 7, tipo, tipoAuto: !!tipo, inicio, filas: [], cargando: true,
+  iaEstado = { av, eqId, hermanos, extra: new Set(), horas: 24 * HISTORICO_DIAS, tipo, tipoAuto: !!tipo, inicio, filas: [], cargando: true,
     campos: { equipo: iaEquipo(av.tag), componente: iaComponente(info), fecha: iaFechaTxt(inicio), valorInicio: '', normalCon: '', normalSin: '',
       descripcion: '', acciones: '', aviso: av.numero || '', creacion: av.numero ? iaFechaTxt(fechaUTC(av.abierto_en || av.creado_en) || new Date()) : '',
       textoBreve: `Revisar sensor ${info.short} ${iaEquipo(av.tag)}`.slice(0, 40), prioridad: av.nivel === 'crit' ? IA_PRIORIDADES[1] : IA_PRIORIDADES[2] },
@@ -6123,12 +6126,11 @@ async function iaCargarDatos() {
   const tags = new Set();
   sens.forEach(s => { tags.add(s.tag); tags.add(s.tagC); });
   if (corr) tags.add(corr);
-  // El rango parte al menos 1 día antes del inicio de la anomalía, para ver el comportamiento normal
-  const diasInicio = Math.ceil((Date.now() - e.inicio.getTime()) / 86400e3) + 1;
-  const dias = Math.min(HISTORICO_DIAS, Math.max(e.dias, diasInicio));   // la base guarda solo 7 días
-  e.diasUsados = dias;
+  // Se leen siempre los 7 días de resúmenes horarios (la base no guarda más): el valor normal y el inicio de la
+  // anomalía se miden sobre todo eso, y el selector de rango (7 días, 1 día, 12 h) solo recorta estadísticas y
+  // gráfico, sin volver a consultar. Los crudos cubren ~12 h; 1 y 7 días salen de los resúmenes horarios.
   try {
-    const res = await fetch(`/api/historico?dias=${dias}&tags=${encodeURIComponent([...tags].join(','))}`);
+    const res = await fetch(`/api/historico?dias=${HISTORICO_DIAS}&tags=${encodeURIComponent([...tags].join(','))}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error al leer el histórico');
     e.filas = data.resultados || [];
@@ -6160,11 +6162,14 @@ function iaCalcular() {
   const e = iaEstado, c = e.campos;
   const sens = iaSensores();
   const ini = e.inicio.getTime();
+  const desdeG = iaDesde();   // inicio del rango elegido (7 días, 1 día o 12 h)
   sens.forEach(s => {
     const serie = iaSerie(s.tag);
     const desde = serie.filter(r => r.t.getTime() >= ini - 3600e3);
     const antes = serie.filter(r => r.t.getTime() < ini - 3600e3);
-    const base = desde.length ? desde : serie;
+    // Estadísticas del rango elegido: horas cuyo intervalo toca el rango (la hora en curso al borde cuenta)
+    const enRango = serie.filter(r => r.t.getTime() + 1800e3 > desdeG);
+    const base = enRango.length ? enRango : serie.slice(-1);
     s.prom = base.length ? base.reduce((x, r) => x + (r.promedio || 0), 0) / base.length : null;
     s.max = base.length ? Math.max(...base.map(r => r.maximo != null ? r.maximo : r.promedio)) : null;
     s.min = base.length ? Math.min(...base.map(r => r.minimo != null ? r.minimo : r.promedio)) : null;
@@ -6174,10 +6179,12 @@ function iaCalcular() {
     s.normalCon = iaMediana(ref.map(r => r.promedio_con_carga));
     s.normalSin = iaMediana(ref.map(r => r.promedio_sin_carga));
     // Extremos de todo el período graficado (con mínimos y máximos en su instante y crudos), para la descripción y el gráfico
-    const desdeG = Date.now() - (e.diasUsados || e.dias) * 86400e3;
     const tr = iaTraza(s.tag).filter(q => q.v != null && q.t >= desdeG);
     s.minPer = tr.length ? tr.reduce((m, q) => q.v < m.v ? q : m) : null;
     s.maxPer = tr.length ? tr.reduce((m, q) => q.v > m.v ? q : m) : null;
+    // Mínimo y máximo con los crudos (en 12 h salen casi enteros de ellos) y el instante en que ocurrieron
+    if (s.minPer) s.min = s.minPer.v;
+    if (s.maxPer) s.max = s.maxPer.v;
     s.horasFija = (() => { let n = 0; for (let i = base.length - 1; i >= 0 && base[i].maximo != null && base[i].minimo != null && Math.abs(base[i].maximo - base[i].minimo) < 1e-6; i--) n++; return n; })();
   });
   e.sens = sens;
@@ -6202,25 +6209,27 @@ function iaDescripcion(tipo, sens) {
     ? `Sensores de ${medTxt} de ${c.componente} presentan señal anormal`
     : `Sensor de ${medTxt} ${s0.short} de ${c.componente} presenta señal anormal`;
   const u = s => s.uni ? `[${s.uni}]` : '';
+  const per = ` en ${iaRangoTxt(iaEstado.horas)}`;
   const detalle = s => {
     const prom = iaFmt(s.prom), max = iaFmt(s.max), min = iaFmt(s.min), ult = iaFmt(s.ultimo);
+    const minTxt = min ? ` y mínimo de ${min}${u(s)}` : '';
     switch (tipo) {
       case 'fija': return `señal fija en ${ult || prom}${u(s)} desde el ${fechaIni}${s.horasFija ? ` (${s.horasFija} h sin variación)` : ''}, sin seguir los cambios de operación del equipo.`;
       case 'bad': return `pérdida de señal (Bad Input) desde el ${fechaIni}${ult ? `; último valor recibido ${ult}${u(s)}` : ''}.`;
-      case 'intermitente': return `pérdida de señal intermitente desde el ${fechaIni}, con valores entre ${min}${u(s)} y ${max}${u(s)}${ult ? ` y actualmente en ${ult}${u(s)}` : ''}.`;
-      case 'bajo': return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}, muy por debajo de su valor normal${s.normalCon != null ? ` con carga (${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
-      case 'saturacion': return `señal saturada en ${max}${u(s)} (fondo de escala) con promedio de ${prom}${u(s)}${s.normalCon != null ? `; su valor normal con carga es ${iaFmt(s.normalCon)}${u(s)}` : ''}.`;
-      case 'picos': return `picos erráticos con máximos de hasta ${max}${u(s)} y promedio de ${prom}${u(s)}${s.normalCon != null ? ` (normal con carga ${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
+      case 'intermitente': return `pérdida de señal intermitente desde el ${fechaIni}, con valores entre ${min}${u(s)} y ${max}${u(s)}${per}${ult ? ` y actualmente en ${ult}${u(s)}` : ''}.`;
+      case 'bajo': return `valor promedio de ${prom}${u(s)}${per}, con máximo de ${max}${u(s)}${minTxt}, muy por debajo de su valor normal${s.normalCon != null ? ` con carga (${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
+      case 'saturacion': return `señal saturada en ${max}${u(s)} (fondo de escala) con promedio de ${prom}${u(s)}${minTxt}${per}${s.normalCon != null ? `; su valor normal con carga es ${iaFmt(s.normalCon)}${u(s)}` : ''}.`;
+      case 'picos': return `picos erráticos con máximos de hasta ${max}${u(s)}${minTxt} y promedio de ${prom}${u(s)}${per}${s.normalCon != null ? ` (normal con carga ${iaFmt(s.normalCon)}${u(s)})` : ''}.`;
       case 'par': return `diferencia anormal respecto de su sensor redundante: ${String(s.av.detalle || '').replace(/^[^:]*:\s*/, '') || `promedio ${prom}${u(s)}`}.`;
       default: {
         // Aviso derivado desde el buscador: se usa la descripción escrita por el usuario
         const man = s.av && s.av.nivel === 'manual' ? String(s.av.detalle || '').trim().replace(/\.$/, '') : '';
-        if (man) return `${man.charAt(0).toLowerCase() + man.slice(1)}${prom ? ` (promedio ${prom}${u(s)}, máximo ${max}${u(s)})` : ''}.`;
-        return `valor promedio de ${prom}${u(s)} con máximos de hasta ${max}${u(s)}.`;
+        if (man) return `${man.charAt(0).toLowerCase() + man.slice(1)}${prom ? ` (${iaRangoTxt(iaEstado.horas)}: promedio ${prom}${u(s)}, máximo ${max}${u(s)}, mínimo ${min}${u(s)})` : ''}.`;
+        return `valor promedio de ${prom}${u(s)}${per}, con máximo de ${max}${u(s)}${minTxt}.`;
       }
     }
   };
-  // Valores negativos alcanzados en el período graficado (ej. caídas al fondo inferior de escala)
+  // Valores negativos alcanzados en el período graficado (ej. caídas al fondo inferior de escala), con su instante
   const negTxt = s => s.minPer && s.minPer.v < 0
     ? ` Registra caídas a valores negativos de hasta ${iaFmt(s.minPer.v)}${u(s)} (${iaFechaHora(s.minPer.t)}).` : '';
   const conocido = ['fija', 'bad', 'intermitente', 'bajo', 'saturacion', 'picos', 'par'].includes(tipo);
@@ -6268,7 +6277,14 @@ function iaSetTipo(v) {
 }
 // Supabase borra los resúmenes horarios de más de 7 días (tarea pg_cron): no se ofrecen rangos mayores.
 const HISTORICO_DIAS = 7;
-function iaSetDias(v) { iaEstado.dias = parseInt(v); iaCargarDatos(); }
+const IA_RANGOS = [[24 * HISTORICO_DIAS, `Últimos ${HISTORICO_DIAS} días`], [24, 'Último día (24 h)'], [12, 'Últimas 12 horas']];
+function iaRangoTxt(h) { return h >= 48 ? `los últimos ${Math.round(h / 24)} días` : h === 24 ? 'el último día' : `las últimas ${h} h`; }
+function iaDesde() { return Date.now() - iaEstado.horas * 3600e3; }
+function iaSetRango(v) {
+  iaEstado.horas = parseInt(v) || 24 * HISTORICO_DIAS;
+  iaEstado.editados.delete('descripcion');
+  iaCalcular(); iaPintarCuerpo();
+}
 function iaSetFecha(v) {
   const [d, m, y] = String(v).split('-').map(Number);
   iaCampo('fecha', v);
@@ -6289,7 +6305,7 @@ function iaPintarCuerpo() {
   cont.innerHTML = `
     <div class="ia-fila">
       <label class="ia-f ia-tipo"><span>Tipo de problema de señal ${e.tipo && e.tipoAuto ? '<em>(detectado automáticamente)</em>' : !e.tipo ? '<em style="color:#b45309;">(no se pudo detectar: elígelo)</em>' : ''}</span><select onchange="iaSetTipo(this.value)">${tipoOpts}</select></label>
-      <label class="ia-f"><span>Gráfico</span><select onchange="iaSetDias(this.value)">${[3, HISTORICO_DIAS].map(d => `<option value="${d}" ${e.dias === d ? 'selected' : ''}>Últimos ${d} días</option>`).join('')}</select></label>
+      <label class="ia-f"><span>Rango de datos y gráfico</span><select onchange="iaSetRango(this.value)">${IA_RANGOS.map(([h, t]) => `<option value="${h}" ${e.horas === h ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     </div>
     ${e.hermanos.length ? `<div class="ia-hermanos"><span>Incluir otros sensores con aviso abierto en este equipo:</span> ${e.hermanos.map(h => `<label><input type="checkbox" ${e.extra.has(h.tag) ? 'checked' : ''} onchange="iaToggleExtra('${escHtml(jsStr(h.tag))}', this.checked)"> ${escHtml(infoSensorGlobal(canonTag(h.tag)).short)} (${h.numero ? 'aviso ' + escHtml(h.numero) : 'pendiente de creación'})</label>`).join(' ')}</div>` : ''}
     <div class="ia-grid">
@@ -6298,9 +6314,13 @@ function iaPintarCuerpo() {
         <label class="ia-f"><span>Fecha inicio anomalía</span><input type="text" value="${escHtml(c.fecha)}" placeholder="dd-mm-aaaa" onchange="iaSetFecha(this.value)"></label>
         <label class="ia-f"><span>Sensor asociado</span><input type="text" value="${escHtml(sens.map(s => s.short).join(' '))}" disabled></label>
         ${inp('valorInicio', 'Valor inicio anomalía')}${inp('normalCon', 'Valor normal con carga')}${inp('normalSin', 'Valor normal sin carga')}
+        ${!e.cargando && e.sens ? `<div class="ia-stats"><span>Lecturas en ${iaRangoTxt(e.horas)}</span>${e.sens.map(s => {
+          const uu = s.uni ? ' ' + escHtml(s.uni) : '', f = v => v == null ? '—' : escHtml(iaFmt(v)) + uu;
+          return `<div>${e.sens.length > 1 ? `<b>${escHtml(s.short)}</b> ` : ''}Mín. <b>${f(s.min)}</b>${s.minPer ? ` <small>(${iaFechaHora(s.minPer.t)})</small>` : ''} · Prom. <b>${f(s.prom)}</b> · Máx. <b>${f(s.max)}</b>${s.maxPer ? ` <small>(${iaFechaHora(s.maxPer.t)})</small>` : ''}</div>`;
+        }).join('')}</div>` : ''}
       </div>
       <div class="ia-graf">${e.cargando ? '<p class="ia-nota">Cargando datos…</p>' : e.error ? `<p style="color:#b91c1c;">${escHtml(e.error)}</p>` : '<canvas id="iaCanvas" width="800" height="302"></canvas>'}
-        <div class="ia-nota">Tendencia horaria (promedio y máximo) desde el histórico de la página${e.corr ? ', con la corriente del equipo en el eje derecho' : ''}. La línea amarilla marca el inicio de la anomalía.</div></div>
+        <div class="ia-nota">Tendencia ${('de ' + iaRangoTxt(e.horas)).replace(/^de el /, 'del ')}: datos crudos de PI en las últimas ~12 h y, antes, mínimo y máximo de cada hora del histórico${e.corr ? ', con la corriente del equipo en el eje derecho' : ''}. La línea amarilla marca el inicio de la anomalía. El valor normal se calcula siempre con los 7 días.</div></div>
     </div>
     <label class="ia-f ia-ancho"><span>Descripción</span><textarea rows="3" oninput="iaCampo('descripcion', this.value)">${escHtml(c.descripcion)}</textarea></label>
     <label class="ia-f ia-ancho"><span>Acciones o recomendaciones</span><textarea rows="3" oninput="iaCampo('acciones', this.value)">${escHtml(c.acciones)}</textarea></label>
@@ -6364,7 +6384,7 @@ function iaDibujar(cv) {
   const sens = e.sens || iaSensores();
   const series = sens.map((s, i) => ({ s, color: IA_COLORES[i % IA_COLORES.length], pts: iaTraza(s.tag) }));
   const corr = e.corr && !sens.some(s => s.tagC.toUpperCase() === canonTag(e.corr).toUpperCase()) ? iaTraza(e.corr, true) : [];   // corriente: promedio horario, solo de referencia
-  const fin = Date.now(), ini = fin - e.diasUsados * 86400e3;
+  const fin = Date.now(), ini = iaDesde();
   const L = 44 * k, R = (corr.length ? 34 : 14) * k, T = 12 * k, B = (34 + 13 * (series.length + (corr.length ? 1 : 0))) * k;
   const pw = W - L - R, ph = H - T - B;
   // Colores de PI ProcessBook: marco gris claro, fondo gris, grilla negra
@@ -6389,12 +6409,12 @@ function iaDibujar(cv) {
     ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - R, yy); ctx.stroke();
     ctx.textAlign = 'right'; ctx.fillText(esc0.fmt(v), L - 4 * k, yy + 3 * k);
   }
-  const pasos = Math.min(8, e.diasUsados);
+  const pasos = e.horas >= 48 ? Math.min(8, Math.round(e.horas / 24)) : e.horas === 24 ? 8 : 6;   // 1 día, 3 h o 2 h
   for (let i = 0; i <= pasos; i++) {
     const t = ini + (fin - ini) * i / pasos, xx = Math.round(x(t)) + 0.5, d = new Date(t);
     ctx.beginPath(); ctx.moveTo(xx, T); ctx.lineTo(xx, H - B); ctx.stroke();
     ctx.textAlign = i === 0 ? 'left' : i === pasos ? 'right' : 'center';
-    ctx.fillText(`${pad2(d.getDate())}-${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:00`, xx, H - B + 12 * k);
+    ctx.fillText(`${pad2(d.getDate())}-${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`, xx, H - B + 12 * k);
   }
   const linea = (pts, color, ancho, fy) => {
     ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
@@ -6424,7 +6444,7 @@ function iaDibujar(cv) {
     ctx.strokeStyle = color; ctx.lineWidth = 1.5 * k;
     ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
     const txt2 = `mín. ${iaFmt(m.v)}${s.uni ? ' ' + s.uni : ''} (${iaFechaHora(m.t)})`;
-    ctx.font = `bold ${10 * k}px Arial`; const tw = ctx.measureText(txt2).width;
+    ctx.font = `bold ${10 * k}px Arial`; ctx.textAlign = 'left'; const tw = ctx.measureText(txt2).width;
     let tx = mx + 7 * k; if (tx + tw > W - R - 2 * k) tx = mx - 7 * k - tw;
     const ty = Math.min(H - B - 4 * k, Math.max(T + 12 * k, my + 4 * k));
     ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(tx - 2 * k, ty - 10 * k, tw + 4 * k, 13 * k);
