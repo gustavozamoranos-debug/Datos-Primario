@@ -434,6 +434,33 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
 #mvResumen .hours-table.resumen-auto td:nth-child(2), #mvResumen .hours-table.resumen-auto td:nth-child(3) { white-space: nowrap; }
 #mvResumen .resumen-con-peaks { display: block; }
 #mvResumen .resumen-con-peaks > div { min-width: 0; }
+/* Encabezado: una sola acción destacada (Panel de alarmas); las demás vistas como botones secundarios.
+   La vista abierta se marca con el color principal. */
+header .controls button { background: #fff; color: var(--text, #1e293b); border: 1px solid var(--border); }
+header .controls button:hover { background: #fff7ed; opacity: 1; }
+header .controls button.view-active { background: var(--primary); color: #fff; border-color: var(--primary); outline: none; }
+header .controls #btnAlarmas { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+header .controls #btnAlarmas.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+/* Frescura del último dato */
+.frescura { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; }
+.frescura::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
+.frescura-verde { background: #dcfce7; color: #166534; } .frescura-verde::before { background: #16a34a; }
+.frescura-naranja { background: #ffedd5; color: #9a3412; } .frescura-naranja::before { background: #f97316; }
+.frescura-rojo { background: #fee2e2; color: #991b1b; font-weight: 600; } .frescura-rojo::before { background: #dc2626; }
+/* Resumen de turno compacto */
+.sin-datos-turno { margin: 16px 0 4px; color: var(--muted); font-size: 0.85rem; line-height: 1.5; }
+.sin-datos-turno span { white-space: nowrap; }
+.hours-table tr.fila-en-cero td { text-align: left; color: var(--muted); font-size: 0.75rem; background: #f8fafc; }
+/* Celular: el resumen de turno en tarjetas compactas (variable a la izquierda, valor grande y hora a la derecha) */
+body.modo-movil .hours-table.resumen-auto { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; table-layout: auto; }
+body.modo-movil .hours-table.resumen-auto thead, body.modo-movil .hours-table.resumen-auto tbody { display: block; }
+body.modo-movil .hours-table.resumen-auto tr { display: grid; grid-template-columns: 1fr auto 4.2em; align-items: baseline; border-bottom: 1px solid var(--border); }
+body.modo-movil .hours-table.resumen-auto tr:last-child { border-bottom: none; }
+body.modo-movil .hours-table.resumen-auto th, body.modo-movil .hours-table.resumen-auto td { border: none; padding: 7px 10px; }
+body.modo-movil .hours-table.resumen-auto thead th { font-size: 0.7rem; color: var(--muted); background: #f8fafc; padding: 4px 10px; }
+body.modo-movil .hours-table.resumen-auto td:nth-child(2) { font-size: 1.05rem; font-weight: 600; text-align: right; }
+body.modo-movil .hours-table.resumen-auto td:nth-child(3) { font-size: 0.75rem; color: var(--muted); text-align: right; }
+body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -458,7 +485,7 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
-    <span class="info" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
+    <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
@@ -532,6 +559,22 @@ function turnoActual() {
 }
 // Mientras el usuario no elija otra fecha/turno, la página sigue al turno en curso (también al cambiar de turno)
 let seguirTurno = true;
+// Frescura del último dato del turno en curso: verde < 15 min, naranja < 60 min, rojo si es más antiguo.
+// En un turno pasado no aplica (gris): ahí lo normal es que el último dato sea viejo.
+let ultimoDatoMs = null;
+function pintarFrescura() {
+  const el = document.getElementById('frescura');
+  if (!el) return;
+  const { fecha, turno } = turnoActual();
+  const enCurso = fechaInput.value === fecha && turnoSelect.value === turno;
+  const min = ultimoDatoMs ? (Date.now() - ultimoDatoMs) / 60000 : null;
+  const nivel = !enCurso ? '' : min == null ? 'rojo' : min < 15 ? 'verde' : min < 60 ? 'naranja' : 'rojo';
+  el.className = 'info frescura' + (nivel ? ' frescura-' + nivel : '');
+  el.title = !enCurso ? 'Hora del último dato del turno elegido'
+    : min == null ? 'Sin datos del turno en curso'
+    : `Último dato hace ${Math.round(min)} min` + (nivel === 'verde' ? '' : ': revisa que la macro de PI siga enviando');
+}
+setInterval(pintarFrescura, 60000);
 function irATurnoActual() {
   const { fecha, turno } = turnoActual();
   if (![...fechaInput.options].some(o => o.value === fecha)) return false;
@@ -841,6 +884,9 @@ let expandedCats = {};   // todas las categorías parten cerradas
 let visibleVarsByTag = {};  // tag -> Set de variables visibles
 let openDropdownTag = null;    // para mantener abierto el dropdown correcto
 
+// En el resumen de turno estas filas se muestran aunque el turno no tenga valores (un promedio en cero dice
+// que el equipo estuvo detenido); las demás variables sin valores se juntan en la línea «En cero».
+const CAMPOS_SIEMPRE_VISIBLES = new Set(['promedio', 'maximo', 'minimo', 'final', 'n']);
 function esConteo(campo) {
   return campo === 'n' || campo === 'arranques' || campo.startsWith('sobre_') || campo.startsWith('detenciones_');
 }
@@ -2180,6 +2226,8 @@ async function cargar() {
     if (ultimo) {
       document.getElementById('ultimo').textContent = new Date(ultimo).toLocaleString('es-CL', {hour12:false, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
     }
+    ultimoDatoMs = ultimo ? new Date(ultimo).getTime() : null;
+    pintarFrescura();
     renderSensorList();
     renderCurrentView();
   } catch (e) {
@@ -2560,7 +2608,7 @@ function formatDuracion(seg) {
 function agregarCampo(campo, rows) {
   const vals = rows.map(r => ({ v: r[campo], ts: r[campo + '_ts'], hora: r.hora, fecha: r.fecha }))
     .filter(x => x.v != null && x.v !== 0 && x.v !== '');
-  if (!vals.length) return { valor: (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') ? '—' : '0,0', horaStr: '-', raw: null };
+  if (!vals.length) return { valor: (campo === 'promedio_con_carga' || campo === 'promedio_sin_carga') ? '—' : esConteo(campo) ? '0' : '0,0', horaStr: '-', raw: null };
   if (campo.startsWith('tiempo_') || esConteo(campo)) {
     const total = vals.reduce((a, x) => a + Number(x.v), 0);
     return { valor: campo.startsWith('tiempo_') ? formatDuracion(total) : String(Math.round(total)), horaStr: '', raw: total, suma: true };
@@ -2657,11 +2705,12 @@ function htmlResumenTurno(paraImagen = false) {
   if (!paraImagen) html += bannerVista(vista, 'Mostrando');
 
   let dibujados = 0, peaksHtml = '';
+  const sinDatos = [];   // señales sin datos en el turno: van juntas en una línea al final, no una tabla vacía cada una
   const inicioSensores = html.length;
   vista.tags.forEach(s => {
     // Solo datos del turno seleccionado
     const rows = currentData.filter(r => rowMatchesSensor(s, r.tag) && clavesTurno.has(r.fecha + '_' + r.hora));
-    if (!rows.length && filtroDatos) return;
+    if (!rows.length) { if (!filtroDatos) sinDatos.push(s); return; }
     const tag = s.tag.toUpperCase();
     const fields = getFieldsForTag(tag);
     const summaryVisible = ensureSummaryVisible(tag);
@@ -2676,23 +2725,28 @@ function htmlResumenTurno(paraImagen = false) {
     const conPeaks = equipoId === 'primario' && tag === 'S110CR001:II';
     html += titulo;
     html += `<table class="hours-table resumen-auto"><thead><tr><th style="text-align:left;">Variable ${menuVariablesResumen(tag, safeTag, fields, summaryVisible)}</th><th>Valor</th><th>Hora</th></tr></thead><tbody>`;
-    if (!rows.length) {
-      html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Sin datos en este turno</td></tr>`;
-    } else if (!visibleFields.length) {
+    if (!visibleFields.length) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Todas las variables ocultas (usa ▼)</td></tr>`;
     }
-    if (rows.length) visibleFields.forEach(([campo, label]) => {
+    const enCero = [];
+    visibleFields.forEach(([campo, label]) => {
       const ag = agregarCampo(campo, rows);
+      // Variables auxiliares sin ningún valor en el turno (ej. máximo de partida sin partidas, 0 arranques):
+      // no ocupan una fila; se nombran en una línea al pie de la tabla.
+      if (ag.raw == null && !CAMPOS_SIEMPRE_VISIBLES.has(campo)) { enCero.push(label); return; }
       const isValueField = !ag.suma && ag.raw != null;
       const st = isValueField ? estadoCampo(s.tag, campo, ag.raw) : 'ok';
       const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
       html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
+    if (enCero.length) html += `<tr class="fila-en-cero"><td colspan="3">En cero: ${enCero.join(', ')}</td></tr>`;
     html += '</tbody></table>';
     if (conPeaks) peaksHtml = tablaPeaksTurno(clavesTurno);
   });
   if (peaksHtml) html = html.slice(0, inicioSensores) + `<div class="resumen-con-peaks"><div>${html.slice(inicioSensores)}</div>${peaksHtml}</div>`;
-  if (!dibujados) {
+  if (sinDatos.length) {
+    html += `<p class="sin-datos-turno"><b>Sin datos en este turno (${sinDatos.length}):</b> ${sinDatos.map(s => `<span title="${escHtml(s.desc)}">${escHtml(s.short)}</span>`).join(', ')}</p>`;
+  } else if (!dibujados) {
     html += `<p style="color:var(--muted);">No hay señales para mostrar con la selección y los filtros actuales.</p>`;
   }
 
@@ -6819,7 +6873,7 @@ function mvPintarControles() {
   if (!ctl) return;
   const opsEq = AREAS.map(a => `<optgroup label="${a.label}">` + a.grupos.flatMap(([, ids]) => ids).map(id => {
     const e = EQUIPOS.find(x => x.id === id);
-    return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(e.label)}</option>` : '';
+    return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(nombreEquipoMovil(e))}</option>` : '';
   }).join('') + `</optgroup>`).join('');
   const opsFecha = [...fechaInput.options].filter(o => o.value).slice(0, HISTORICO_DIAS)
     .map(o => `<option value="${o.value}" ${o.value === fechaInput.value ? 'selected' : ''}>${o.value}</option>`).join('');
@@ -6840,6 +6894,14 @@ async function mvActualizar(btn) {
   await Promise.all([cargarAlarmasGlobal(), cargarCalidad()]);
   if (btn) btn.disabled = false;
   if (mvTrend) { const t = mvTrend; mvTrend = null; mvAbrirTrend(t.clave, t.tag, t.titulo); }
+}
+// En el celular el selector de equipo muestra el nombre junto al código (ej. «Harnero secundario 140SN001»
+// en vez de solo «140SN001»), para encontrarlo en terreno.
+function nombreEquipoMovil(e) {
+  if (/\s/.test(e.label)) return e.label;   // ya es un nombre («Chancador primario», «Alimentador 120-FE-001»)
+  const t = (e.titulo || '').replace(/^Ripios · /, '');
+  if (!t || t === e.label) return e.label;
+  return t.includes(e.label) ? t : `${e.label} · ${t}`;
 }
 function iniciarMovil() {
   document.body.classList.add('modo-movil');
