@@ -4,9 +4,9 @@ Recibe TXT, procesa y guarda histórico en Supabase
 """
 import os
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 import threading
 import gc
@@ -111,7 +111,18 @@ if SUPABASE_URL and SUPABASE_KEY:
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+class _StaticConCache(StaticFiles):
+    """Las librerías de static/vendor (PDF, ZIP, captura) casi nunca cambian: el navegador las guarda un día
+    en vez de volver a preguntar por ellas en cada informe. El resto de /static sigue como antes."""
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        if path.replace("\\", "/").startswith("vendor/") and resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
+
+
+app.mount("/static", _StaticConCache(directory="static"), name="static")
 
 
 # Versión de la página: hash del index.html publicado. La página la trae incrustada y consulta
@@ -123,9 +134,18 @@ VERSION_PAGINA = hashlib.sha1(_INDEX_HTML.encode("utf-8")).hexdigest()[:12]
 _INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA)
 
 
+_ETAG_INDEX = f'"{VERSION_PAGINA}"'
+
+
 @app.get("/")
-async def root():
-    return HTMLResponse(_INDEX_SERVIDO, headers={"Cache-Control": "no-cache"})
+async def root(request: Request):
+    # La página (~540 KB) se descargaba completa en cada visita. Con el ETag (la versión de la página) el
+    # navegador pregunta «¿cambió?» y, si no hubo despliegue con cambios, recibe un 304 sin cuerpo.
+    hdrs = {"Cache-Control": "no-cache", "ETag": _ETAG_INDEX}
+    pedido = request.headers.get("if-none-match", "")
+    if _ETAG_INDEX in [x.strip().removeprefix("W/") for x in pedido.split(",")]:
+        return Response(status_code=304, headers=hdrs)
+    return HTMLResponse(_INDEX_SERVIDO, headers=hdrs)
 
 
 @app.get("/api/version")
@@ -490,6 +510,10 @@ def _filtro_prefijos(query, prefijos: str = None):
     return query.or_(",".join(f"tag.ilike.{p}*" for p in lista))
 
 
+# Días de resúmenes horarios que guarda Supabase: una tarea pg_cron borra cada hora (al minuto 15) las filas
+# con fecha anterior a hoy (Chile) - 6. Ver supabase_schema.sql. Ninguna lectura pide más que esto.
+HISTORICO_DIAS = 7
+
 PAGE_SIZE = 1000  # Supabase/PostgREST entrega como máximo 1000 filas por consulta
 
 
@@ -516,6 +540,9 @@ def _fetch_all(build_query, max_rows: int = 50000):
 RES_CACHE_SEG = 12 * 3600
 RES_SIN_USO_SEG = 3600
 RES_MAX_ENTRADAS = 24
+# Tope de filas entre todas las lecturas guardadas: el número de entradas no dice cuánta memoria ocupan
+# (un día completo son ~25.000 filas; un equipo, unas pocas centenas). Se descartan las menos usadas.
+RES_MAX_FILAS = 200_000
 _res_lock = threading.Lock()
 _res_cache = {}      # clave -> {"t", "usado", "cols", "filtro", "filas": {(TAG, fecha, hora): fila}}
 _res_log = []        # [(seq, t, filas, parcial)] escrituras recientes, para las lecturas en curso
@@ -597,7 +624,8 @@ def _res_cacheado(clave, cols, filtro, build_query, max_rows: int = 50000) -> li
         ahora = time.time()
         for c in [c for c, x in _res_cache.items() if ahora - x["usado"] > RES_SIN_USO_SEG]:
             del _res_cache[c]
-        while len(_res_cache) > RES_MAX_ENTRADAS:
+        while len(_res_cache) > RES_MAX_ENTRADAS or (
+                len(_res_cache) > 1 and sum(len(x["filas"]) for x in _res_cache.values()) > RES_MAX_FILAS):
             del _res_cache[min(_res_cache, key=lambda c: _res_cache[c]["usado"])]
         return list(e["filas"].values())
 
@@ -1000,7 +1028,7 @@ def _historial_setting():
     if time.time() - _setting_cache["t"] < 6 * 3600 and _setting_cache["data"] is not None:
         return _setting_cache["data"]
     tags = sorted(set(alarmas_inteligentes.ZI_CHANCADOR.values()))
-    desde = (date.today() - timedelta(days=30)).isoformat()
+    desde = (date.today() - timedelta(days=HISTORICO_DIAS)).isoformat()
     try:
         filas = _fetch_all(lambda: supabase.table("resumenes")
                            .select("tag,fecha,hora,inicio,final,minimo,maximo,maximo_ts,minimo_ts")
@@ -1024,7 +1052,7 @@ def _historial_primario():
     if time.time() - _prim_hist_cache["t"] < 6 * 3600 and _prim_hist_cache["data"] is not None:
         return _prim_hist_cache["data"]
     tags = ["S110CR01:PIT020", "S110CR01:FIT020"]
-    desde = (date.today() - timedelta(days=30)).isoformat()
+    desde = (date.today() - timedelta(days=HISTORICO_DIAS)).isoformat()
     data = {}
     try:
         filas = _fetch_all(lambda: supabase.table("resumenes").select("tag,fecha,hora,promedio,promedio_con_carga")
@@ -1397,21 +1425,21 @@ def historico(desde: str = None, hasta: str = None, dias: int = 7, tags: str = N
     """Histórico horario entre dos fechas (por defecto, los últimos 7 días).
 
     - desde / hasta: fechas YYYY-MM-DD (ambas inclusive).
-    - dias: si no se indica 'desde', se calcula como hasta - (dias - 1). Máximo 31.
+    - dias: si no se indica 'desde', se calcula como hasta - (dias - 1). Máximo HISTORICO_DIAS (7).
     - tags: lista separada por comas para filtrar sensores (opcional).
     """
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     try:
         f_hasta = date.fromisoformat(hasta) if hasta else datetime.utcnow().date()
-        dias = max(1, min(int(dias or 7), 31))
+        dias = max(1, min(int(dias or 7), HISTORICO_DIAS))
         f_desde = date.fromisoformat(desde) if desde else f_hasta - timedelta(days=dias - 1)
     except ValueError:
         raise HTTPException(status_code=400, detail="Fecha inválida, usa YYYY-MM-DD")
     if f_desde > f_hasta:
         f_desde, f_hasta = f_hasta, f_desde
-    if (f_hasta - f_desde).days > 31:
-        raise HTTPException(status_code=400, detail="El rango máximo es de 32 días")
+    if (f_hasta - f_desde).days > HISTORICO_DIAS:
+        f_desde = f_hasta - timedelta(days=HISTORICO_DIAS)   # antes de eso la base ya no tiene datos
 
     lista_tags = [t.strip() for t in (tags or "").split(",") if t.strip()]
 
@@ -1493,6 +1521,39 @@ def listar_fechas():
         return JSONResponse(content={"fechas": fechas})
     except Exception as e:
         return JSONResponse(content={"fechas": [], "error": str(e)}, status_code=500)
+
+def _rss_mb():
+    """Memoria residente del proceso (lo que mira Render para el límite de 512 MB)."""
+    try:
+        with open("/proc/self/status") as f:
+            for linea in f:
+                if linea.startswith("VmRSS:"):
+                    return round(int(linea.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    return None
+
+
+@app.get("/api/memoria")
+def api_memoria():
+    """Cuánto ocupa cada caché en memoria, para decidir dónde recortar (el servidor cayó por memoria el 12-12)."""
+    with _mem_lock:
+        senales = len(_mem)
+        puntos = sum(len(e["t"]) for e in _mem.values())
+    ahora = time.time()
+    with _res_lock:
+        lecturas = sorted(({"clave": "|".join(str(x) for x in c), "filas": len(e["filas"]),
+                            "edad_min": round((ahora - e["t"]) / 60), "sin_uso_min": round((ahora - e["usado"]) / 60)}
+                           for c, e in _res_cache.items()), key=lambda d: -d["filas"])
+    return JSONResponse({
+        "rss_mb": _rss_mb(),
+        "crudos": {"senales": senales, "puntos": puntos, "mb_aprox": round(puntos * 16 / 1e6, 1)},
+        "resumenes_cache": {"entradas": len(lecturas), "filas": sum(d["filas"] for d in lecturas),
+                            "max_filas": RES_MAX_FILAS, "lecturas": lecturas},
+        "horas_diferidas": len(_diferidas),
+        "cola_resumenes": len(_cola_res),
+    }, headers={"Cache-Control": "no-store"})
+
 
 @app.get("/health")
 async def health():
