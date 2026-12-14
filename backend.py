@@ -23,6 +23,9 @@ import shutil
 from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from typing import List, Optional
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
+import hmac
 
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
@@ -32,7 +35,15 @@ import time
 from supabase import create_client, Client
 from postgrest.types import ReturnMethod
 
-app = FastAPI(title="Procesador PI - Histórico Supabase")
+@asynccontextmanager
+async def _ciclo_de_vida(app):
+    # Reemplaza a @app.on_event("startup"/"shutdown"), que Starlette 1.x ya no tiene.
+    _al_iniciar()
+    yield
+    _al_apagar()
+
+
+app = FastAPI(title="Procesador PI - Histórico Supabase", lifespan=_ciclo_de_vida)
 
 
 class ETagMiddleware:
@@ -80,14 +91,87 @@ class ETagMiddleware:
         await self.app(scope, receive, guardar)
 
 
+class SeguridadMiddleware:
+    """Cabeceras de seguridad en todas las respuestas y tope de tamaño para los envíos (POST).
+
+    - nosniff: el navegador no reinterpreta un archivo con otro tipo.
+    - SAMEORIGIN: otra página no puede mostrar la web dentro de un marco (clickjacking).
+    - Referrer-Policy same-origin: la web no le cuenta a otros sitios desde qué página se llegó, y sí
+      manda el Referer a sí misma (lo usa _exigir_misma_web)."""
+
+    CABECERAS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"SAMEORIGIN"),
+                 (b"referrer-policy", b"same-origin")]
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        if scope["method"] == "POST":
+            largo = dict(scope["headers"]).get(b"content-length")
+            tope = MAX_BYTES_SUBIDA if scope["path"] == "/api/upload" else MAX_BYTES_JSON
+            if largo is None or not largo.isdigit() or int(largo) > tope:
+                cuerpo = b'{"detail":"Envio demasiado grande o sin largo declarado"}'
+                await send({"type": "http.response.start", "status": 413,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"content-length", str(len(cuerpo)).encode())] + self.CABECERAS})
+                return await send({"type": "http.response.body", "body": cuerpo})
+
+        async def con_cabeceras(msg):
+            if msg["type"] == "http.response.start":
+                nombres = {k.lower() for k, _ in msg["headers"]}
+                msg["headers"] = list(msg["headers"]) + [c for c in self.CABECERAS if c[0] not in nombres]
+            await send(msg)
+
+        await self.app(scope, receive, con_cabeceras)
+
+
+# La macro manda ~36 archivos y hasta ~1,5 MB por envío: los topes dejan holgura de sobra.
+MAX_BYTES_SUBIDA = 25 * 1024 * 1024
+MAX_BYTES_ARCHIVO = 10 * 1024 * 1024
+MAX_ARCHIVOS_SUBIDA = 200
+MAX_BYTES_JSON = 1024 * 1024
+
 app.add_middleware(ETagMiddleware)
 # Las respuestas JSON (crudos de 12 h, resúmenes) se comprimen: bajan 4 a 6 veces menos datos.
 # (Se agrega después del ETag para quedar por fuera: comprime lo que el ETag deja pasar.)
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+app.add_middleware(SeguridadMiddleware)
 
 # Configuración Supabase (usa variables de entorno en Render)
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
+# Clave para las cargas automáticas (macro de PI, señales forzadas). Va en la cabecera X-Clave-Carga.
+# Si la variable no está definida en Render, las cargas siguen abiertas como antes.
+CLAVE_CARGA = os.getenv("CLAVE_CARGA", "")
+
+
+def _clave_valida(request: Request) -> bool:
+    dada = request.headers.get("x-clave-carga", "")
+    return bool(CLAVE_CARGA) and hmac.compare_digest(dada.encode(), CLAVE_CARGA.encode())
+
+
+def _exigir_clave(request: Request):
+    """Cargas automáticas: con CLAVE_CARGA definida, sin la clave correcta se rechaza."""
+    if CLAVE_CARGA and not _clave_valida(request):
+        raise HTTPException(status_code=401, detail="Falta la clave de carga (cabecera X-Clave-Carga)")
+
+
+def _exigir_misma_web(request: Request):
+    """Envíos que hace la página (avisos, «No es problema»): la web no tiene usuarios, así que se acepta
+    solo lo que viene de la propia web (Origin o Referer con el mismo host) o trae la clave de carga.
+    Frena los envíos desde otros sitios y los scripts que no se identifican."""
+    if _clave_valida(request):
+        return
+    host = (request.headers.get("host") or "").lower()
+    for cab in ("origin", "referer"):
+        valor = request.headers.get(cab)
+        if valor:
+            if urlsplit(valor).netloc.lower() == host:
+                return
+            break
+    raise HTTPException(status_code=403, detail="Envío rechazado: debe hacerse desde la página")
 
 supabase: Client = None
 
@@ -169,7 +253,8 @@ _subida_lock = threading.Lock()
 
 
 @app.post("/api/upload")
-def upload_file(file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
+def upload_file(request: Request, file: Optional[UploadFile] = File(None), files: Optional[List[UploadFile]] = File(None)):
+    _exigir_clave(request)
     with _subida_lock:
         return _procesar_subida(file, files)
 
@@ -183,6 +268,8 @@ def _procesar_subida(file, files):
     archivos = [f for f in ([file] if file else []) + list(files or []) if f is not None]
     if not archivos:
         raise HTTPException(status_code=400, detail="No se recibió ningún archivo")
+    if len(archivos) > MAX_ARCHIVOS_SUBIDA:
+        raise HTTPException(status_code=400, detail=f"Máximo {MAX_ARCHIVOS_SUBIDA} archivos por envío")
 
     resultados, crudos, errores = [], [], []
     datos = []
@@ -194,6 +281,9 @@ def _procesar_subida(file, files):
         try:
             with dest.open("wb") as buffer:
                 shutil.copyfileobj(f.file, buffer)
+            if dest.stat().st_size > MAX_BYTES_ARCHIVO:
+                errores.append({"archivo": f.filename, "error": "Archivo demasiado grande"})
+                continue
             data = parse_pi_txt(dest)
             if data.get("points"):
                 datos.append((f.filename, data))
@@ -983,14 +1073,12 @@ def _cargar_al_iniciar():
         _liberar_memoria()
 
 
-@app.on_event("startup")
 def _al_iniciar():
     if supabase:
         threading.Thread(target=_cargar_al_iniciar, daemon=True).start()
         threading.Thread(target=_trabajador_resumenes, daemon=True).start()
 
 
-@app.on_event("shutdown")
 def _al_apagar():
     if supabase:
         try:
@@ -1265,8 +1353,9 @@ def _aplicar_feedback(data: dict) -> dict:
 
 
 @app.post("/api/calidad/feedback")
-def calidad_feedback(datos: dict = Body(...)):
+def calidad_feedback(request: Request, datos: dict = Body(...)):
     """Guarda la respuesta del usuario sobre un problema: {tag, regla, veredicto, nivel?, detalle?}."""
+    _exigir_misma_web(request)
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     tag = str(datos.get("tag") or "").strip()
@@ -1348,11 +1437,12 @@ def avisos_lista():
 
 
 @app.post("/api/avisos")
-def avisos_guardar(datos: dict = Body(...)):
+def avisos_guardar(request: Request, datos: dict = Body(...)):
     """Registra un evento de aviso: {tag, accion: abrir|solucionar, numero?, detalle?, nivel?, fecha_sap?}.
     «abrir» sin número deja el aviso «pendiente de creación» en SAP; «abrir» sobre una señal con aviso
     abierto cambia o agrega el número.
     fecha_sap (AAAA-MM-DD, opcional): fecha de creación del aviso en SAP, queda como fecha de apertura."""
+    _exigir_misma_web(request)
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     tag = str(datos.get("tag") or "").strip().upper()
@@ -1377,13 +1467,14 @@ def avisos_guardar(datos: dict = Body(...)):
 
 
 @app.post("/api/avisos/forzados")
-def avisos_forzados(datos: dict = Body(...)):
+def avisos_forzados(request: Request, datos: dict = Body(...)):
     """Carga la lista de señales forzadas en el DGM (reporte Power BI «Forzamiento de señales»).
     {items: [{tag, numero, detalle?, fecha_sap?}], cerrar_ausentes?: bool}
     Cada señal queda con aviso abierto y nivel «forzado» (sale de los paneles de alarmas y de problemas de
     señal, y la web la marca como forzada con su número de aviso). Solo inserta las que cambian: una señal
     que ya está forzada con el mismo número no se repite. Con cerrar_ausentes, las señales forzadas que ya
     no vienen en la lista se marcan como solucionadas (se quitó el forzamiento)."""
+    _exigir_clave(request)
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     items = datos.get("items")
@@ -1607,7 +1698,8 @@ def listar_fechas():
         )), reverse=True)
         return JSONResponse(content={"fechas": fechas})
     except Exception as e:
-        return JSONResponse(content={"fechas": [], "error": str(e)}, status_code=500)
+        print(f"ERROR /api/fechas: {type(e).__name__}: {e}")
+        return JSONResponse(content={"fechas": [], "error": "No se pudieron leer las fechas"}, status_code=500)
 
 def _rss_mb():
     """Memoria residente del proceso (lo que mira Render para el límite de 512 MB)."""
