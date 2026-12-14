@@ -141,8 +141,6 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .run-on { background: #dcfce7; color: #166534; } .run-on .run-dot { background: #22c55e; }
 .run-off { background: #fee2e2; color: #991b1b; } .run-off .run-dot { background: #ef4444; }
 .run-nd { background: #f1f5f9; color: #64748b; } .run-nd .run-dot { background: #94a3b8; }
-button.con-alarmas { background: #dc2626 !important; }
-button.con-problemas { background: #4f46e5 !important; }
 .card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
 .panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
 .pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
@@ -279,7 +277,6 @@ button.con-problemas { background: #4f46e5 !important; }
 .av-num button:hover { border-color: #93c5fd; }
 button.av-ok { font-size: 0.78rem; padding: 3px 8px; background: #dcfce7; color: #166534; border: 1px solid #22c55e; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 button.av-ok.confirmar { background: #16a34a; color: #fff; }
-#btnAvisos.con-avisos { border-color: #1d4ed8; }
 .av-pend { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; border-radius: 10px; padding: 1px 8px; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
 .av-norm { display: inline-block; background: #dcfce7; color: #166534; border: 1px solid #86efac; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 700; white-space: nowrap; margin-top: 3px; }
 button.av-num-add { font-size: 0.75rem; padding: 1px 7px; margin-left: 6px; background: #fff; color: #1e3a8a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; }
@@ -439,8 +436,14 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
 header .controls button { background: #fff; color: var(--text, #1e293b); border: 1px solid var(--border); }
 header .controls button:hover { background: #fff7ed; opacity: 1; }
 header .controls button.view-active { background: var(--primary); color: #fff; border-color: var(--primary); outline: none; }
-header .controls #btnAlarmas { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
-header .controls #btnAlarmas.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
+/* Pestañas de paneles: todas iguales en reposo. Con pendientes toman un tinte suave de su color
+   (alarmas críticas rojo, problemas de señal índigo, avisos azul) y la pestaña abierta va rellena. */
+header .controls button.con-alarmas { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; font-weight: 600; }
+header .controls button.con-problemas { background: #eef2ff; color: #4338ca; border-color: #a5b4fc; }
+header .controls button.con-avisos { background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; }
+header .controls #btnAlarmas.view-active { background: #dc2626; border-color: #dc2626; color: #fff; }
+header .controls #btnSenal.view-active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+header .controls #btnAvisos.view-active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 /* Frescura del último dato */
 .frescura { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; }
 .frescura::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
