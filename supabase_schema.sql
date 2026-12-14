@@ -29,8 +29,16 @@ CREATE TABLE IF NOT EXISTS resumenes (
 CREATE INDEX IF NOT EXISTS idx_resumenes_tag ON resumenes(tag);
 CREATE INDEX IF NOT EXISTS idx_resumenes_fecha ON resumenes(fecha);
 CREATE INDEX IF NOT EXISTS idx_resumenes_hora ON resumenes(hora);
-CREATE INDEX IF NOT EXISTS idx_resumenes_tag_fecha_hora ON resumenes(tag, fecha, hora);
--- Para upsert: ALTER TABLE resumenes ADD CONSTRAINT resumenes_tag_fecha_hora_key UNIQUE (tag, fecha, hora);
+-- Para upsert (también sirve como índice por tag, fecha y hora):
+ALTER TABLE resumenes ADD CONSTRAINT resumenes_tag_fecha_hora_key UNIQUE (tag, fecha, hora);
+-- Filtro por equipo (tag ilike 'PREFIJO*'), ver migraciones/2026-12-14_indices_resumenes.sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
+CREATE INDEX IF NOT EXISTS idx_resumenes_tag_trgm ON resumenes USING gin (tag extensions.gin_trgm_ops);
+
+-- Retención: se guardan 7 días de resúmenes horarios (la web no pide más, ver HISTORICO_DIAS en
+-- backend.py). Tarea pg_cron, cada hora al minuto 15:
+-- SELECT cron.schedule('15 * * * *',
+--   $$delete from public.resumenes where fecha < ((now() at time zone 'America/Santiago')::date - 6)$$);
 
 -- Datos crudos del último TXT subido por señal (últimas 12 h). Se reemplaza en cada subida.
 CREATE TABLE IF NOT EXISTS crudos_ultimo (

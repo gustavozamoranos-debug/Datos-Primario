@@ -6806,7 +6806,7 @@ async function iaCargarDatos() {
   if (corr) tags.add(corr);
   // El rango parte al menos 1 día antes del inicio de la anomalía, para ver el comportamiento normal
   const diasInicio = Math.ceil((Date.now() - e.inicio.getTime()) / 86400e3) + 1;
-  const dias = Math.min(31, Math.max(e.dias, diasInicio));
+  const dias = Math.min(HISTORICO_DIAS, Math.max(e.dias, diasInicio));   // la base guarda solo 7 días
   e.diasUsados = dias;
   try {
     const res = await fetch(`/api/historico?dias=${dias}&tags=${encodeURIComponent([...tags].join(','))}`);
@@ -6947,6 +6947,8 @@ function iaSetTipo(v) {
   iaEstado.editados.delete('descripcion'); iaEstado.editados.delete('acciones'); iaEstado.editados.delete('valorInicio');
   iaCalcular(); iaPintarCuerpo();
 }
+// Supabase borra los resúmenes horarios de más de 7 días (tarea pg_cron): no se ofrecen rangos mayores.
+const HISTORICO_DIAS = 7;
 function iaSetDias(v) { iaEstado.dias = parseInt(v); iaCargarDatos(); }
 function iaSetFecha(v) {
   const [d, m, y] = String(v).split('-').map(Number);
@@ -6968,7 +6970,7 @@ function iaPintarCuerpo() {
   cont.innerHTML = `
     <div class="ia-fila">
       <label class="ia-f ia-tipo"><span>Tipo de problema de señal ${e.tipo && e.tipoAuto ? '<em>(detectado automáticamente)</em>' : !e.tipo ? '<em style="color:#b45309;">(no se pudo detectar: elígelo)</em>' : ''}</span><select onchange="iaSetTipo(this.value)">${tipoOpts}</select></label>
-      <label class="ia-f"><span>Gráfico</span><select onchange="iaSetDias(this.value)">${[3, 7, 14, 30].map(d => `<option value="${d}" ${e.dias === d ? 'selected' : ''}>Últimos ${d} días</option>`).join('')}</select></label>
+      <label class="ia-f"><span>Gráfico</span><select onchange="iaSetDias(this.value)">${[3, HISTORICO_DIAS].map(d => `<option value="${d}" ${e.dias === d ? 'selected' : ''}>Últimos ${d} días</option>`).join('')}</select></label>
     </div>
     ${e.hermanos.length ? `<div class="ia-hermanos"><span>Incluir otros sensores con aviso abierto en este equipo:</span> ${e.hermanos.map(h => `<label><input type="checkbox" ${e.extra.has(h.tag) ? 'checked' : ''} onchange="iaToggleExtra('${escHtml(jsStr(h.tag))}', this.checked)"> ${escHtml(infoSensorGlobal(canonTag(h.tag)).short)} (${h.numero ? 'aviso ' + escHtml(h.numero) : 'pendiente de creación'})</label>`).join(' ')}</div>` : ''}
     <div class="ia-grid">
@@ -7557,7 +7559,7 @@ function mvPintarControles() {
     const e = EQUIPOS.find(x => x.id === id);
     return e ? `<option value="${id}" ${id === mvEquipoRes ? 'selected' : ''}>${escHtml(e.label)}</option>` : '';
   }).join('') + `</optgroup>`).join('');
-  const opsFecha = [...fechaInput.options].filter(o => o.value).slice(0, 31)
+  const opsFecha = [...fechaInput.options].filter(o => o.value).slice(0, HISTORICO_DIAS)
     .map(o => `<option value="${o.value}" ${o.value === fechaInput.value ? 'selected' : ''}>${o.value}</option>`).join('');
   ctl.className = 'mv-res-ctl';
   ctl.innerHTML = `<label class="ancho">Equipo<select onchange="mvAplicarEquipo(this.value)">${opsEq}</select></label>
