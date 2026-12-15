@@ -64,6 +64,15 @@ data pipe de PI para leer solo los tags que tienen datos nuevos; cada ronda tard
 - Grupo 2: cada 60 s (parámetro `PeriodoGrupo2`).
 - Grupo 3: temperaturas, LIMS, totalizadores, setpoints, horas y tonelaje, cada 180 s (parámetro `PeriodoGrupo3`).
 
+**Varios PC (turno)**: el script puede quedar instalado en los 4 PC del equipo. Solo sube el que tiene el
+turno; los demás quedan de respaldo. El turno lo lleva la web en `POST /api/turno` (con `X-Clave-Carga`;
+acciones `pedir`, `soltar` y `ver`), en memoria: si el servidor se reinicia, queda libre y lo toma el primer PC
+que pregunte. Gana el número más bajo de `prioridad.txt` (1 = principal, por defecto; 2, 3, 4 = respaldos);
+con `subir_aqui.txt` el PC pide con prioridad 0. El PC activo renueva cada 10 s; sin renovar en 180 s
+(`TURNO_SEG`) el turno queda libre, y se le deja al respaldo de mejor prioridad que preguntó en los últimos 45 s
+(`TURNO_ESPERA_SEG`). Un PC con PI caído pide con prioridad 9. `SubirDatosPI.ps1 -VerTurno` muestra cuál sube.
+Los cambios de turno quedan en el log de Render como `TURNO: ...`.
+
 **Pendientes**:
 
 - Rotar `CLAVE_CARGA` en Render (y poner el valor nuevo en `clave_carga.txt`).
