@@ -247,6 +247,81 @@ def api_version():
     return JSONResponse({"version": VERSION_PAGINA}, headers={"Cache-Control": "no-store"})
 
 
+# ------------------------------------------------------------------
+# Turno de subida entre varios PC (SubirDatosPI.ps1 corre en los PC del equipo, uno sube y los
+# demás quedan de respaldo). Vive en memoria: la web corre en un solo proceso, y si se reinicia
+# el turno queda libre y lo toma el primer PC que pregunte (el de mejor prioridad lo recupera
+# en su consulta siguiente, cada ~30 s). Prioridad: 0 = forzado, 1 = principal, 2..9 = respaldos.
+# ------------------------------------------------------------------
+TURNO_SEG = 180          # sin renovar en este tiempo, el turno queda libre para otro PC
+TURNO_ESPERA_SEG = 45    # un PC de respaldo pregunta cada 30 s: «hace poco» es menos que esto
+_turno_lock = threading.Lock()
+_turno = {}              # {"equipo", "prioridad", "desde", "renovado"} (time.time())
+_turno_equipos = {}      # equipo -> {"prioridad", "visto", "estado"}
+_RE_EQUIPO = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
+
+
+def _turno_resumen(ahora):
+    activo = None
+    if _turno and ahora - _turno["renovado"] < TURNO_SEG:
+        activo = {"equipo": _turno["equipo"], "prioridad": _turno["prioridad"],
+                  "desde_seg": int(ahora - _turno["desde"]),
+                  "vence_en_seg": int(TURNO_SEG - (ahora - _turno["renovado"]))}
+    equipos = [{"equipo": e, "prioridad": d["prioridad"], "estado": d["estado"], "hace_seg": int(ahora - d["visto"])}
+               for e, d in sorted(_turno_equipos.items(), key=lambda x: (x[1]["prioridad"], x[0]))
+               if ahora - d["visto"] < 900]
+    return {"activo": activo, "equipos": equipos, "turno_seg": TURNO_SEG}
+
+
+@app.post("/api/turno")
+def api_turno(request: Request, datos: dict = Body(...)):
+    """accion «pedir»: toma o renueva el turno si está libre, vencido, ya es suyo o trae mejor prioridad.
+    accion «soltar»: lo libera (si es suyo). accion «ver»: solo informa."""
+    _exigir_clave(request)
+    equipo = str(datos.get("equipo") or "").strip()
+    accion = str(datos.get("accion") or "pedir")
+    try:
+        prioridad = min(9, max(0, int(datos.get("prioridad", 1))))
+    except (TypeError, ValueError):
+        prioridad = 1
+    if accion not in ("pedir", "soltar", "ver") or (accion != "ver" and not _RE_EQUIPO.match(equipo)):
+        raise HTTPException(status_code=400, detail="Datos de turno no válidos")
+    global _turno
+    with _turno_lock:
+        ahora = time.time()
+        res = {"turno": False}
+        if accion == "pedir":
+            vigente = bool(_turno) and ahora - _turno["renovado"] < TURNO_SEG
+            # Turno libre: si otro PC con mejor prioridad preguntó hace poco, se le deja a él
+            # (pregunta cada ~30 s), para que dos respaldos no suban a la vez al tomarlo.
+            mejor_espera = (not vigente) and any(
+                e != equipo and d["prioridad"] < prioridad and d["estado"] != "detenido"
+                and ahora - d["visto"] < TURNO_ESPERA_SEG and not (_turno and e == _turno["equipo"])
+                for e, d in _turno_equipos.items())
+            if not mejor_espera and (not vigente or _turno["equipo"] == equipo or prioridad < _turno["prioridad"]):
+                if _turno and _turno["equipo"] == equipo and vigente:
+                    _turno["renovado"] = ahora
+                    _turno["prioridad"] = prioridad
+                else:
+                    if _turno and _turno["equipo"] != equipo:
+                        res["anterior"] = {"equipo": _turno["equipo"], "hace_seg": int(ahora - _turno["renovado"])}
+                        if _turno["equipo"] in _turno_equipos:
+                            _turno_equipos[_turno["equipo"]]["estado"] = "respaldo"
+                    print(f"TURNO: {equipo} (prioridad {prioridad}) sube los datos"
+                          + (f"; antes {res['anterior']['equipo']}" if "anterior" in res else ""))
+                    _turno = {"equipo": equipo, "prioridad": prioridad, "desde": ahora, "renovado": ahora}
+                    res["nuevo"] = True
+                res["turno"] = True
+        elif accion == "soltar" and _turno and _turno["equipo"] == equipo:
+            print(f"TURNO: {equipo} soltó el turno")
+            _turno = {}
+        if accion != "ver":
+            _turno_equipos[equipo] = {"prioridad": prioridad, "visto": ahora,
+                                      "estado": "sube" if res["turno"] else ("detenido" if accion == "soltar" else "respaldo")}
+        res.update(_turno_resumen(ahora))
+    return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+
 # Las subidas de la macro llegan varias por segundo: procesarlas a la vez satura Supabase
 # (timeouts al guardar crudos y resúmenes). Se atienden de a una, como antes, sin frenar las lecturas.
 _subida_lock = threading.Lock()
