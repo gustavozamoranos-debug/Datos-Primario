@@ -1,5 +1,5 @@
 """
-Procesador de archivos TXT de PI ProcessBook
+Procesador de archivos TXT de PI (antes los generaba la macro de ProcessBook; desde 15-12-2026, SubirDatosPI.ps1)
 Replica el resumen horario de la hoja DATOS TURNO del Excel Primario.xlsm
 Incluye fecha y cálculo de tiempos.
 """

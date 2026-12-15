@@ -18,10 +18,10 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 |-----|-------|
 | `SUPABASE_URL` | La Project URL de Supabase |
 | `SUPABASE_KEY` | La service_role key de Supabase |
-| `CLAVE_CARGA` | Clave de las cargas automáticas (macro de PI y señales forzadas). Opcional: sin ella las cargas quedan abiertas |
+| `CLAVE_CARGA` | Clave de las cargas automáticas (script de carga PI y señales forzadas). Opcional: sin ella las cargas quedan abiertas |
 
 Con `CLAVE_CARGA` definida, `POST /api/upload` y `POST /api/avisos/forzados` exigen la cabecera
-`X-Clave-Carga` con ese valor (la macro la manda desde su constante `CLAVE_CARGA`, que debe ser igual).
+`X-Clave-Carga` con ese valor (el script de carga PI la lee de `clave_carga.txt`, que debe tener el mismo valor).
 Los envíos de la página (`/api/avisos`, `/api/calidad/feedback`) se aceptan solo desde la propia web.
 supabase-py 2.9 acepta solo claves con formato JWT: usar la service_role «legacy», no la `sb_secret_`.
 
@@ -29,16 +29,47 @@ supabase-py 2.9 acepta solo claves con formato JWT: usar la service_role «legac
 
 Sube los archivos a GitHub y despliega en Render (usando el Dockerfile).
 
-## 4. Código VBA
+## 4. Carga de datos desde PI
 
-La macro de PI ProcessBook no vive en este repositorio (la versión vigente está en la carpeta del proyecto,
-`pi/ExportarDatosPI_incremental.bas`). Usa esta URL de upload:
+Desde el 15-12-2026 los datos de PI se suben con un script de PowerShell, `SubirDatosPI.ps1`, que corre en el
+PC de trabajo y lee PI con el AF SDK ya instalado ahí. Reemplaza a la macro VBA de PI ProcessBook
+(`ExportarDatosPI_incremental.bas`), que quedó detenida. Ninguno de los dos vive en este repositorio.
 
-```vba
-Private Const URL_SERVIDOR As String = "https://datos-primario.onrender.com/api/upload"
-```
+El script manda los mismos 1.078 tags, con el mismo POST a `https://datos-primario.onrender.com/api/upload` y
+el mismo formato de archivo TXT que la macro, así que el servidor y la web no cambiaron. El tag
+`140_CH2_L1:CR00201_AI` no existe en PI y se omite. En los comentarios del código, «la macro» se refiere a
+esta carga.
 
-Cada vez que el macro suba un TXT, los datos procesados se guardarán automáticamente en Supabase.
+**Archivos** (carpeta `D:\DatosPrimario` del PC de trabajo):
+
+| Archivo | Para qué |
+|---------|----------|
+| `SubirDatosPI.ps1` | El script de carga |
+| `sensores.txt` | Lista de tags por sección, uno por línea; `#` al inicio desactiva un tag. Se relee en cada ronda, así que se puede editar sin reiniciar |
+| `clave_carga.txt` | El mismo valor que `CLAVE_CARGA` en Render (ya no va escrito en el código) |
+| `usuario_pi.txt` | Usuario de PI con que se conecta |
+| `estado_subida.json` | Hasta dónde se subió cada tag, para retomar después de un corte |
+| `logs\subida_YYYYMMDD.log` | Registro diario de las rondas |
+
+**Conexión a PI**: servidor `mgpiserver` (PI 3.4.450). El servidor rechaza la autenticación de Windows y la
+de trust, así que el script entra como el usuario de PI `piadmin` sin contraseña, igual que ProcessBook.
+
+**Ejecución**: corre de forma continua con la tarea programada de Windows `Datos-Primario subida PI`, que parte
+al iniciar sesión y se revisa cada 5 minutos. Si estuvo detenido, recupera hasta 12 horas hacia atrás. Usa un
+data pipe de PI para leer solo los tags que tienen datos nuevos; cada ronda tarda entre 8 y 50 segundos.
+
+**Prioridad** (la misma que tenía la macro):
+
+- En cada ronda: la sección `[Prioritarios]`, corrientes, vibraciones y torque.
+- Grupo 2: cada 60 s (parámetro `PeriodoGrupo2`).
+- Grupo 3: temperaturas, LIMS, totalizadores, setpoints, horas y tonelaje, cada 180 s (parámetro `PeriodoGrupo3`).
+
+**Pendientes**:
+
+- Rotar `CLAVE_CARGA` en Render (y poner el valor nuevo en `clave_carga.txt`).
+- `piadmin` es la cuenta de administración de PI: sería más seguro usar un usuario de PI de solo lectura.
+
+Cada subida se procesa y se guarda automáticamente en Supabase.
 
 ## 5. Consultar histórico
 
