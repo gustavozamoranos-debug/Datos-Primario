@@ -142,7 +142,7 @@ app.add_middleware(SeguridadMiddleware)
 # Configuración Supabase (usa variables de entorno en Render)
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
-# Clave para las cargas automáticas (macro de PI, señales forzadas). Va en la cabecera X-Clave-Carga.
+# Clave para las cargas automáticas (script de carga PI SubirDatosPI.ps1, señales forzadas). Va en la cabecera X-Clave-Carga.
 # Si la variable no está definida en Render, las cargas siguen abiertas como antes.
 CLAVE_CARGA = os.getenv("CLAVE_CARGA", "")
 
