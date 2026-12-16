@@ -26,6 +26,7 @@ from typing import List, Optional
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 import hmac
+from bisect import bisect_left, bisect_right
 
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
@@ -429,7 +430,7 @@ def _procesar_subida(file, files):
 _cola_res = {}
 _cola_lock = threading.Lock()
 _cola_evento = threading.Event()
-RESUMENES_CADA_SEG = 20
+RESUMENES_CADA_SEG = 5   # antes 20: el lote ahora toma ~1 s (solo el tramo nuevo), no ~15 s
 
 
 def _encolar_resumenes(pendientes):
@@ -456,12 +457,14 @@ def _procesar_cola_resumenes():
         return
     t0 = time.time()
     resultados = []
+    motores = {}   # corriente del motor por (equipo, desde): las señales de un mismo equipo la comparten
     for tag, (data, primero) in lote.items():
         try:
+            pts, desde = _tramo_a_procesar(tag, primero)
             unido = {**data, "points": [{"time": _EPOCH + timedelta(seconds=t), "value": v, "is_bad": v is None}
-                                        for t, v in (_crudos_previos([tag]).get(tag) or [])]}
-            resultados.append(procesar_desde(unido, primero, **_motor_para(unido)))
-            del unido
+                                        for t, v in pts]}
+            resultados.append(procesar_desde(unido, primero, **_motor_para(unido, desde, motores)))
+            del unido, pts
         except Exception as e:
             print(f"ERROR resumen de {tag}: {type(e).__name__}: {e}")
     try:
@@ -885,32 +888,82 @@ def unir_con_previos(data: dict, previos):
     return {**data, "points": sorted(viejos + nuevos, key=lambda p: p["time"])}, primero
 
 
-def _motor_para(data: dict) -> dict:
+def _motor_para(data: dict, desde: Optional[int] = None, cache: Optional[dict] = None) -> dict:
     """Corriente del motor del equipo del sensor (de los crudos en memoria) y sus umbrales de carga,
     para que los promedios horarios cuenten solo la operación. Si el sensor es la propia corriente,
-    se usan sus puntos recién subidos."""
+    se usan sus puntos recién subidos.
+
+    Con desde (segundos), la corriente se arma solo con los crudos desde ese instante (más el último punto
+    y el último valor válido anteriores, que bastan para que desde ahí resulte igual que con las 12 h).
+    cache guarda el resultado por (equipo, desde): depende del equipo, no del sensor."""
     tag = (data.get("tag") or "").upper()
     try:
         with _mem_lock:
             disponibles = list(_mem.keys())
         if tag not in disponibles:
             disponibles.append(tag)
+        clave = (calidad._equipo(tag), desde) if (desde is not None and cache is not None) else None
+        if clave is not None and clave in cache:
+            return cache[clave]
         corr = calidad.corriente_del_equipo(tag, disponibles)
-        propios = [(int((p["time"] - _EPOCH).total_seconds()), None if p.get("is_bad") else p.get("value"))
-                   for p in data.get("points", []) if p.get("time") is not None]
+        if desde is None:
+            propios = [(int((p["time"] - _EPOCH).total_seconds()), None if p.get("is_bad") else p.get("value"))
+                       for p in data.get("points", []) if p.get("time") is not None]
 
         def obtener(t):
             t = (t or "").upper()
-            if t == tag:
+            if desde is None and t == tag:
                 return propios
             with _mem_lock:
                 e = _mem.get(t)
-                return _puntos_de(e) if e else []
-        return {"motor": calidad.motor_de(tag, disponibles, obtener),
-                "umbrales": umbrales_carga_motor(corr), "umbral_det": calidad.UMBRAL_DETENIDO}
+                if not e:
+                    return []
+                return _puntos_de(e) if desde is None else _puntos_desde(e, desde)
+        res = {"motor": calidad.motor_de(tag, disponibles, obtener),
+               "umbrales": umbrales_carga_motor(corr), "umbral_det": calidad.UMBRAL_DETENIDO}
+        if clave is not None:
+            cache[clave] = res
+        return res
     except Exception as e:
         print(f"WARN motor de {tag}: {type(e).__name__}: {e}")
         return {}
+
+
+# Margen hacia atrás con que se arma la corriente del motor antes del primer punto que se procesa.
+MARGEN_MOTOR_SEG = 3600
+
+
+def _puntos_desde(e: dict, desde: int) -> list:
+    """Puntos de una entrada desde el instante desde, más el último punto anterior y el último valor
+    válido anterior: el estado de la señal en cualquier instante >= desde queda igual que con todo."""
+    ts, vs = e["t"], e["v"]
+    i = bisect_left(ts, desde)
+    j = i - 1
+    while j >= 0 and vs[j] != vs[j]:   # NaN = Bad Input
+        j -= 1
+    idx = ([j] if 0 <= j < i - 1 else []) + ([i - 1] if i > 0 else []) + list(range(i, len(ts)))
+    return [(ts[k], None if vs[k] != vs[k] else vs[k]) for k in idx]
+
+
+def _tramo_a_procesar(tag: str, primero):
+    """Puntos [(seg, valor), ...] que necesita procesar_desde (la hora del primer punto nuevo en adelante,
+    10 min previos y al menos 5 puntos antes) y el instante desde el que armar la corriente del motor.
+    Antes se convertían las 12 h de cada señal y se armaba el motor con 12 h en cada lote (~15 s de CPU
+    por lote): ahora solo el tramo que cambia."""
+    with _mem_lock:
+        e = _mem.get(tag)
+        if not e or not len(e["t"]):
+            return [], None
+        if primero is None:
+            return _puntos_de(e), None
+        ts = e["t"]
+        hora0 = int((primero.replace(minute=0, second=0, microsecond=0) - _EPOCH).total_seconds())
+        ctx = hora0 - 600
+        i = min(bisect_left(ts, ctx), max(0, bisect_left(ts, hora0) - 5))
+        pts = [(ts[k], None if e["v"][k] != e["v"][k] else e["v"][k]) for k in range(i, len(ts))]
+    inicio = min(ctx, pts[0][0]) if pts else ctx
+    desde = (inicio - MARGEN_MOTOR_SEG) // 3600 * 3600   # en horas cerradas: las señales del lote comparten motor
+    return pts, desde
 
 
 def procesar_desde(data: dict, primero, **motor):
@@ -1171,7 +1224,7 @@ def _al_apagar():
             print(f"WARN respaldando crudos al apagar: {type(e).__name__}: {e}", flush=True)
 
 
-def _crudos_mem(prefijos: str = None, lista=None, compactar: bool = False) -> list:
+def _crudos_mem(prefijos: str = None, lista=None, compactar: bool = False, desde: Optional[int] = None) -> list:
     """Filas de crudos desde la memoria, filtradas como antes en la base (prefijos de tag o lista)."""
     _asegurar_mem()
     pref = [p.strip().upper() for p in (prefijos or "").split(",") if p.strip()]
@@ -1187,6 +1240,13 @@ def _crudos_mem(prefijos: str = None, lista=None, compactar: bool = False) -> li
             if pref and not any(p.match(tag) for p in pref):
                 continue
             e = _mem[tag]
+            if desde is not None:   # solo lo posterior a desde
+                i = bisect_right(e["t"], desde)
+                if i >= len(e["t"]):
+                    continue
+                filas.append(_fila_de(e, [(e["t"][k], None if e["v"][k] != e["v"][k] else e["v"][k])
+                                          for k in range(i, len(e["t"]))]))
+                continue
             filas.append(_fila_de(e, _puntos_de(e, T, V) if compactar else None))
     return filas
 
@@ -1229,19 +1289,22 @@ def fila_crudos(data: dict, archivo: str):
 
 
 @app.get("/api/crudos")
-def crudos(tags: str = None, prefijos: str = None):
-    """Datos crudos del último archivo subido por señal (últimas 12 h)."""
+def crudos(tags: str = None, prefijos: str = None, desde: Optional[int] = None):
+    """Datos crudos del último archivo subido por señal (últimas 12 h).
+
+    Con desde (segundos, como los de «puntos») se entregan solo los puntos posteriores y solo las señales
+    que tienen alguno: la tendencia en vivo pide lo nuevo cada 15 s sin repetir las 12 h."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
     lista = [t.strip() for t in (tags or "").split(",") if t.strip()]
-    filas = _crudos_mem(prefijos, lista)
+    filas = _crudos_mem(prefijos, lista, desde=desde)
     return JSONResponse(content={"crudos": filas})
 
 
 _calidad_cache = {"t": 0.0, "data": None}
 # Cada cuánto se recalculan la calidad de señal y las alarmas inteligentes (recorren todos los
 # crudos en memoria). Con ~1.000 señales la CPU de Render iba al 90 %: se pasó de 60 s a 5 min.
-CALIDAD_CADA_SEG = 300
+CALIDAD_CADA_SEG = 120   # 300 hasta el 16-12: los resúmenes dejaron de ocupar casi toda la CPU
 _limites_cache = {"t": 0.0, "data": None}
 
 

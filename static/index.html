@@ -1984,7 +1984,7 @@ function setEquipo(id) {
   currentData = [];
   piTrazas = JSON.parse(localStorage.getItem('piTrazas_' + id) || 'null');
   piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
-  piCrudos = {}; piCrudosEn = 0; piChart = null;
+  piCrudos = {}; piCrudosEn = 0; piCrudosBase = {}; piCrudosSeg = null; piCrudosCompletoEn = 0; piChart = null;
   renderComparativaTurno();
   renderSensorList();
   renderCurrentView();
@@ -2144,14 +2144,14 @@ function ajustarPorFeedback(s) {
   return s;
 }
 
-// Actualización continua de datos cada 60 segundos
+// Actualización continua de datos cada 30 segundos (si nada cambió el servidor responde 304, sin cuerpo)
 setInterval(() => {
   if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
   if (MODO_MOVIL && mvPantalla !== 'resumen') return;   // celular: solo con el resumen abierto
   if (refrescarFechasSiFalta()) return;   // día nuevo: se actualiza la lista de fechas
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
   if (fechaInput.value) cargar();
-}, 60000);
+}, 30000);
 
 let lastHour = new Date().getHours();
 setInterval(() => {
@@ -2781,6 +2781,10 @@ let piCache = { desde: null, hasta: null, data: [], cargadoEn: 0 };
 let piCargando = false;
 let piCrudos = {};          // tag -> { desde, hasta, pts: [{t, v}] } del último TXT (últimas 12 h)
 let piCrudosEn = 0;
+let piCrudosBase = {};      // crudos sin los diferenciales calculados, para sumarles lo nuevo
+let piCrudosSeg = null;     // segundos (formato del backend) del último punto recibido
+let piCrudosPref = '';
+let piCrudosCompletoEn = 0; // última carga de las 12 h completas (se repite cada 10 min)
 let piChart = null;
 
 function piGuardar() {
@@ -2833,8 +2837,9 @@ function initPiTrend() {
   piPintarBotonLimites();
   window.addEventListener('mouseup', piDragFin);
   piSetRango(Date.now() - piDuracion, Date.now(), true);
-  // Refresco en vivo cada minuto (si se está viendo un tramo elegido con el mouse, se mantiene)
-  setInterval(() => { if (document.hidden) return; if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 60000);
+  // Refresco en vivo cada 15 s: los crudos se piden solo desde el último punto (el histórico horario sigue
+  // cada minuto). Si se está viendo un tramo elegido con el mouse, se mantiene.
+  setInterval(() => { if (document.hidden) return; if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 15000);
 }
 
 function piPintarBotonLimites() {
@@ -3100,17 +3105,39 @@ function renderComparativaTurno() {
 }
 
 async function piCargarCrudos() {
-  if (Date.now() - piCrudosEn < 55000) return;
+  // Con las 12 h ya cargadas (mismo equipo, hace menos de 10 min) se piden solo los puntos nuevos, con
+  // 10 min de solape: la carga desde PI puede reemplazar los últimos minutos de una señal. Cada 10 min se
+  // piden las 12 h completas (recoge lo que la carga recupere más atrás tras un corte).
+  const pref = equipoActual().prefijos;
+  const delta = piCrudosSeg != null && piCrudosPref === pref && Date.now() - piCrudosCompletoEn < 10 * 60000;
+  if (Date.now() - piCrudosEn < (delta ? 10000 : 55000)) return;
   try {
-    const res = await fetch(`/api/crudos?prefijos=${encodeURIComponent(equipoActual().prefijos)}`);
+    const desdeSeg = delta ? piCrudosSeg - 600 : null;
+    const res = await fetch(`/api/crudos?prefijos=${encodeURIComponent(pref)}${delta ? '&desde=' + desdeSeg : ''}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Error');
-    const out = {};
+    if (pref !== equipoActual().prefijos) return;   // se cambió de equipo mientras cargaba
+    const base = delta ? { ...piCrudosBase } : {};
+    const corte = delta ? crudoAMs(desdeSeg) : null;
+    let ultSeg = delta ? piCrudosSeg : null;
     (data.crudos || []).forEach(c => {
-      const pts = (c.puntos || []).map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v), crudo: true }));
+      const crudos = c.puntos || [];
+      if (crudos.length) ultSeg = Math.max(ultSeg == null ? -Infinity : ultSeg, crudos[crudos.length - 1][0]);
+      let pts = crudos.map(([seg, v]) => ({ t: crudoAMs(seg), v: v == null ? null : Number(v), crudo: true }));
+      const k = canonTag(c.tag || '').toUpperCase();
+      if (delta && base[k]) {   // lo guardado hasta el corte + lo nuevo, recortado a 12 h
+        pts = base[k].pts.filter(p => p.t <= corte).concat(pts);
+        const limite = pts.length ? pts[pts.length - 1].t - 12 * 3600000 : 0;
+        if (pts.length && pts[0].t < limite) pts = pts.filter(p => p.t >= limite);
+      }
       if (!pts.length) return;
-      out[canonTag(c.tag || '').toUpperCase()] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
+      base[k] = { desde: pts[0].t, hasta: pts[pts.length - 1].t, pts };
     });
+    piCrudosBase = base;
+    piCrudosSeg = ultSeg;
+    piCrudosPref = pref;
+    if (!delta) piCrudosCompletoEn = Date.now();
+    const out = { ...base };
     agregarDiferencialesCrudos(out);
     piCrudos = out;
     piCrudosEn = Date.now();
