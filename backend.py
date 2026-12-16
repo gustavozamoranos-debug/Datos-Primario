@@ -20,7 +20,7 @@ from array import array
 import ctypes
 import httpx
 import shutil
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import List, Optional
 from contextlib import asynccontextmanager
@@ -430,7 +430,7 @@ def _procesar_subida(file, files):
 _cola_res = {}
 _cola_lock = threading.Lock()
 _cola_evento = threading.Event()
-RESUMENES_CADA_SEG = 5   # antes 20: el lote ahora toma ~1 s (solo el tramo nuevo), no ~15 s
+RESUMENES_CADA_SEG = 60   # 5 hasta el 16-12: promedios y máximos no cambian en un minuto; la CPU queda para las tendencias en vivo
 
 
 def _encolar_resumenes(pendientes):
@@ -1302,9 +1302,12 @@ def crudos(tags: str = None, prefijos: str = None, desde: Optional[int] = None):
 
 
 _calidad_cache = {"t": 0.0, "data": None}
-# Cada cuánto se recalculan la calidad de señal y las alarmas inteligentes (recorren todos los
-# crudos en memoria). Con ~1.000 señales la CPU de Render iba al 90 %: se pasó de 60 s a 5 min.
-CALIDAD_CADA_SEG = 120   # 300 hasta el 16-12: los resúmenes dejaron de ocupar casi toda la CPU
+_alarmas_cache = {"t": 0.0, "data": None}
+# La calidad de señal recorre todos los crudos en memoria con todas sus reglas (lo más pesado) y se
+# revisa poco: cada 10 min. Las alarmas inteligentes y el chancador primario usan pocas señales y deben
+# avisar a tiempo: cada 1 min, aparte. (16-12: prioridad a las tendencias en vivo.)
+CALIDAD_CADA_SEG = 600   # 120 hasta el 16-12 (calidad + alarmas juntas)
+ALARMAS_CADA_SEG = 60
 _limites_cache = {"t": 0.0, "data": None}
 
 
@@ -1382,23 +1385,36 @@ def _historial_primario():
     return data
 
 
+def _con_aviso_sap():
+    """Sensores con aviso SAP abierto (o señal forzada en DGM): falla conocida, no entran a ninguna alarma
+    inteligente. Si el aviso está en una señal clave (ej. corriente), esa alarma no se calcula mientras siga abierto."""
+    try:
+        return {(f.get("tag") or "").upper() for f in _avisos_estado()["abiertos"]} if supabase else set()
+    except Exception as e:
+        print(f"WARN avisos para alarmas: {type(e).__name__}: {e}")
+        return set()
+
+
 def _calcular_calidad():
     filas = _crudos_mem(compactar=True)
     data = calidad.evaluar_todo(filas, _limites_calidad())
-    # Sensores con aviso SAP abierto (o señal forzada en DGM): falla conocida, no entran a ninguna alarma
-    # inteligente. Si el aviso está en una señal clave (ej. corriente), esa alarma no se calcula mientras siga abierto.
-    try:
-        con_aviso = {(f.get("tag") or "").upper() for f in _avisos_estado()["abiertos"]} if supabase else set()
-    except Exception as e:
-        print(f"WARN avisos para alarmas: {type(e).__name__}: {e}")
-        con_aviso = set()
+    del filas
+    _calidad_cache.update(t=time.time(), data=data)
+    _liberar_memoria()
+    return data
+
+
+def _calcular_alarmas():
+    """Alarmas inteligentes y chancador primario (detenciones, estándares y riesgo mecánico)."""
+    filas = _crudos_mem(compactar=True)
+    con_aviso = _con_aviso_sap()
     filas_al = [f for f in filas if (f.get("tag") or "").upper() not in con_aviso] if con_aviso else filas
+    data = {"generado": datetime.now(timezone.utc).isoformat()}
     try:
         data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas_al, _historial_setting() if supabase else None, con_aviso)
-    except Exception as e:   # una falla aquí no debe dejar sin calidad de señal
+    except Exception as e:   # una falla aquí no debe dejar sin el panel del primario
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
-    # Chancador primario: detenciones, estándares y riesgo mecánico (panel propio + alarmas en el panel general)
     try:
         prim = primario_eventos.evaluar_primario(filas_al, _historial_primario() if supabase else None)
         data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
@@ -1407,7 +1423,7 @@ def _calcular_calidad():
         print(f"WARN primario: {type(e).__name__}: {e}")
         data["primario"] = dict(disponible=False, motivo=f"Error al evaluar: {type(e).__name__}")
     del filas, filas_al
-    _calidad_cache.update(t=time.time(), data=data)
+    _alarmas_cache.update(t=time.time(), data=data)
     _liberar_memoria()
     return data
 
@@ -1421,7 +1437,17 @@ def _refrescar_calidad():
         _calidad_lock.release()
 
 
+def _refrescar_alarmas():
+    try:
+        _calcular_alarmas()
+    except Exception as e:
+        print(f"WARN alarmas: {type(e).__name__}: {e}")
+    finally:
+        _alarmas_lock.release()
+
+
 _calidad_lock = threading.Lock()
+_alarmas_lock = threading.Lock()
 
 
 # ===== Retroalimentación del usuario sobre los problemas de señal =====
@@ -1671,17 +1697,17 @@ def api_calidad():
 @app.get("/api/alarmas_inteligentes")
 def api_alarmas_inteligentes():
     """Alarmas que combinan varios sensores (ej. saturación de filtros de chancadores). Se calculan
-    junto con la calidad de señal, sobre los crudos en memoria."""
+    cada minuto, aparte de la calidad de señal, sobre los crudos en memoria."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
-    data = _calidad_cache["data"]
+    data = _alarmas_cache["data"]
     if data is None:
-        with _calidad_lock:
-            if _calidad_cache["data"] is None:
-                _calcular_calidad()
-        data = _calidad_cache["data"]
-    elif time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
-        threading.Thread(target=_refrescar_calidad, daemon=True).start()
+        with _alarmas_lock:
+            if _alarmas_cache["data"] is None:
+                _calcular_alarmas()
+        data = _alarmas_cache["data"]
+    elif time.time() - _alarmas_cache["t"] >= ALARMAS_CADA_SEG and _alarmas_lock.acquire(blocking=False):
+        threading.Thread(target=_refrescar_alarmas, daemon=True).start()
     return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or []})
 
 
@@ -1689,17 +1715,17 @@ def api_alarmas_inteligentes():
 def api_primario():
     """Chancador primario: detenciones con su firma (atollo, sobrecarga, con/sin carga), cumplimiento de los
     estándares STD-015/017/019/020 y trabamiento del poste, y riesgo mecánico indicativo frente a la línea
-    base histórica. Se calcula junto con la calidad de señal, sobre los crudos en memoria."""
+    base histórica. Se calcula con las alarmas inteligentes (cada minuto), sobre los crudos en memoria."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
-    data = _calidad_cache["data"]
+    data = _alarmas_cache["data"]
     if data is None:
-        with _calidad_lock:
-            if _calidad_cache["data"] is None:
-                _calcular_calidad()
-        data = _calidad_cache["data"]
-    elif time.time() - _calidad_cache["t"] >= CALIDAD_CADA_SEG and _calidad_lock.acquire(blocking=False):
-        threading.Thread(target=_refrescar_calidad, daemon=True).start()
+        with _alarmas_lock:
+            if _alarmas_cache["data"] is None:
+                _calcular_alarmas()
+        data = _alarmas_cache["data"]
+    elif time.time() - _alarmas_cache["t"] >= ALARMAS_CADA_SEG and _alarmas_lock.acquire(blocking=False):
+        threading.Thread(target=_refrescar_alarmas, daemon=True).start()
     return JSONResponse(content={"generado": data.get("generado"), "primario": data.get("primario") or {"disponible": False}})
 
 
