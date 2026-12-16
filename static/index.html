@@ -2144,14 +2144,15 @@ function ajustarPorFeedback(s) {
   return s;
 }
 
-// Actualización continua de datos cada 30 segundos (si nada cambió el servidor responde 304, sin cuerpo)
+// Actualización continua de datos cada 1 minuto (si nada cambió el servidor responde 304, sin cuerpo).
+// Los resúmenes se recalculan cada minuto en el servidor: las tendencias en vivo van cada 5 s.
 setInterval(() => {
   if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
   if (MODO_MOVIL && mvPantalla !== 'resumen') return;   // celular: solo con el resumen abierto
   if (refrescarFechasSiFalta()) return;   // día nuevo: se actualiza la lista de fechas
   if (seguirTurno && irATurnoActual()) { cargar(); return; }   // cambió el turno: pasa al nuevo
   if (fechaInput.value) cargar();
-}, 30000);
+}, 60000);
 
 let lastHour = new Date().getHours();
 setInterval(() => {
@@ -2837,9 +2838,9 @@ function initPiTrend() {
   piPintarBotonLimites();
   window.addEventListener('mouseup', piDragFin);
   piSetRango(Date.now() - piDuracion, Date.now(), true);
-  // Refresco en vivo cada 15 s: los crudos se piden solo desde el último punto (el histórico horario sigue
+  // Refresco en vivo cada 5 s: los crudos se piden solo desde el último punto (el histórico horario sigue
   // cada minuto). Si se está viendo un tramo elegido con el mouse, se mantiene.
-  setInterval(() => { if (document.hidden) return; if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 15000);
+  setInterval(() => { if (document.hidden) return; if (piLive) piSetRango(Date.now() - piDuracion, Date.now(), true); else piCargar(); }, 5000);
 }
 
 function piPintarBotonLimites() {
@@ -3110,7 +3111,7 @@ async function piCargarCrudos() {
   // piden las 12 h completas (recoge lo que la carga recupere más atrás tras un corte).
   const pref = equipoActual().prefijos;
   const delta = piCrudosSeg != null && piCrudosPref === pref && Date.now() - piCrudosCompletoEn < 10 * 60000;
-  if (Date.now() - piCrudosEn < (delta ? 10000 : 55000)) return;
+  if (Date.now() - piCrudosEn < (delta ? 4000 : 55000)) return;   // en vivo: cada 5 s
   try {
     const desdeSeg = delta ? piCrudosSeg - 600 : null;
     const res = await fetch(`/api/crudos?prefijos=${encodeURIComponent(pref)}${delta ? '&desde=' + desdeSeg : ''}`);
@@ -7002,7 +7003,7 @@ if (MODO_MOVIL) {
   document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
   document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
-  setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 5 * 60000);
+  setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 10 * 60000);
   setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
 
   initEquipos();
