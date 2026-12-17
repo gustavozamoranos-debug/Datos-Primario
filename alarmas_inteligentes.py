@@ -54,7 +54,7 @@ from typing import Dict, List, Optional
 CHANCADORES_FILTRO = {
     "S140CR002": dict(pdit="S140CR002:PDIT013", motor="S140CR002:AI", bombas=["S140CR002021:II", "S140CR002022:II"], tanque="S140CR002:TIT015"),
     "S140CR003": dict(pdit="S140CR003:PDIT063", motor="S140CR003:AI", bombas=["S140CR003021:II", "S140CR003022:II"], tanque="S140CR003:TIT065"),
-    "S140CR004": dict(pdit="S140:PDIT113", motor="S140:CR004_AI", bombas=["S140CR004021:II", "S140CR004022:II"], tanque="S140:TIT115"),
+    "S140CR004": dict(pdit="S140:PDIT113", motor="S140:CR004_AI", bombas=["S140CR004021:II", "S140CR004022:II"], tanque=None),  # sin sensor de aceite del tanque en sensores.txt (S140:TIT115 no existe en PI)
     "S145CR006": dict(pdit="S145CR006:PDIT163", motor="S145CR006:AI", bombas=["S145CR006021:II", "S145CR006022:II"], tanque="S145CR006:TIT165"),
     "S145CR007": dict(pdit="S145CR007:PDIT213", motor="S145CR007:AI", bombas=["S145CR007021:II", "S145CR007022:II"], tanque="S145CR007:TIT215"),
     "S145CR008": dict(pdit="S145CR008:PDIT263", motor="S145CR008:AI", bombas=["S145CR008021:II", "S145CR008022:II"], tanque="S145CR008:TIT265"),
