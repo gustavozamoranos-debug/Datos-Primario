@@ -1568,7 +1568,7 @@ def evaluar_corriente_correa(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Li
 # línea, la correa de distribución y la tolva (Gustavo, 09-12-2026).
 # Límite H por harnero sobre lo normal de cada sensor (03-12 al 09-12-2026, horas con el harnero operando):
 # SN005/006/008/009/010 no pasan de 11 % (SN009 llegó a 74 % el 09-12 a las 11:29 con la corriente de
-# 39 a 54 A); SN001 llega a 29 %, SN002 a 27 %, SN003 a 42 % y SN007 a 33 % en operación normal.
+# 39 a 54 %); SN001 llega a 29 %, SN002 a 27 %, SN003 a 42 % y SN007 a 33 % en operación normal.
 _VIT = lambda pref, letras: [f"{pref}{c}" for c in letras]
 HARNEROS = {
     "S140SN001": dict(lit="S140SN001:LIT001", corr="S140SN001:II", vib=_VIT("S140SN001:VIT035", "ABCDEFG"), h=35.0,
@@ -1590,7 +1590,7 @@ HARNEROS = {
     "S145SN010": dict(lit="S145_SN0010:LIT211", corr="S145:SN010_AI", vib=_VIT("S145SN010:VIT400", "ABCDE"), h=20.0,
                       alim=["S145FE015:SIT121"], chancador="S145CR011", correa=("S140:CV008_II", "140-CV-008"), tolva=["S145BN013:LIT118"]),
 }
-HARNERO_ON = 15.0          # A: corriente sobre esto = harnero operando (normal 40-55 A)
+HARNERO_ON = 15.0          # %: corriente sobre esto = harnero operando (normal 40-55 %)
 NIVEL_ALZA_MIN = 10.0      # puntos de %: el máximo debe superar al nivel previo (mediana) en al menos esto
 NIVEL_MAX_VALIDO = 100.5   # %: sobre esto es un peak de señal
 NIVEL_UNIR_SEG = 180       # s: lecturas sobre H separadas por menos de esto son el mismo episodio
@@ -1687,7 +1687,7 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
     g_b = max(g_b, fin + 60)
     series = [dict(tag=cfg["lit"], nombre=f"Nivel mineral {cfg['lit'].split(':')[-1]} [%]", eje="vib",
                    puntos=[[t, round(v, 1)] for t, v in _en(lit, g_a, g_b)]),
-              dict(tag=cfg["corr"], nombre="Corriente harnero [A]", eje="otro",
+              dict(tag=cfg["corr"], nombre="Corriente harnero [%]", eje="otro",
                    puntos=[[t, round(v, 1)] for t, v in _en(corr, g_a, g_b)])]
     hallazgos, contexto = [], {}
     # Corriente del harnero: alza frente a la mediana previa y detención posterior
@@ -1702,12 +1702,12 @@ def evaluar_nivel_harnero(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optio
                                  maximo=round(c_max[1], 1) if c_max else None, alza=round(alza_corr, 1) if alza_corr is not None else None,
                                  detencion=_iso(parada) if parada else None)
     if alza_corr is not None and alza_corr >= 2:
-        txt_corr = (f"Corriente del harnero subió de {fmt(c_base, 0)} a {fmt(c_max[1], 0)} [A] (+{fmt(alza_corr, 0)} A"
+        txt_corr = (f"Corriente del harnero subió de {fmt(c_base, 0)} a {fmt(c_max[1], 0)} [%] (+{fmt(alza_corr, 0)} %"
                     f" a las {hh(c_max[0])}).")
     elif c_base is not None and not c_ev:
-        txt_corr = f"Corriente del harnero sin registros durante el episodio (último valor {fmt(c_base, 0)} [A])."
+        txt_corr = f"Corriente del harnero sin registros durante el episodio (último valor {fmt(c_base, 0)} [%])."
     elif c_base is not None:
-        txt_corr = f"Corriente del harnero sin alza ({fmt(c_base, 0)} [A] antes, máximo {fmt(c_max[1] if c_max else c_base, 0)} [A])."
+        txt_corr = f"Corriente del harnero sin alza ({fmt(c_base, 0)} [%] antes, máximo {fmt(c_max[1] if c_max else c_base, 0)} [%])."
     else:
         txt_corr = ""
     if parada:

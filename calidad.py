@@ -69,7 +69,7 @@ def _num(x):
     return None if x is None or x == "" else float(x)
 
 
-UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
+UMBRAL_OPERANDO_HARNERO = 5   # %: harneros (sin umbral de carga definido aún): sobre esto está andando
 
 
 # Harneros (SN) y chancadores secundarios / terciarios (CR) de las áreas 140 y 145
