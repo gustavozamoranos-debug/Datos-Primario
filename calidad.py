@@ -69,7 +69,7 @@ def _num(x):
     return None if x is None or x == "" else float(x)
 
 
-UMBRAL_OPERANDO_HARNERO = 5   # A: harneros (sin umbral de carga definido aún): sobre esto está andando
+UMBRAL_OPERANDO_HARNERO = 5   # %: harneros (sin umbral de carga definido aún): sobre esto está andando
 
 
 # Harneros (SN) y chancadores secundarios / terciarios (CR) de las áreas 140 y 145
@@ -103,7 +103,7 @@ def _equipo_ripios(tag: str):
     m = _RE_CORREA.match(t)
     if m:
         return "220" + m.group(1)
-    if t.startswith("S220TE2505") or re.match(r"^RC05_220(NE2508|TE2502)_", t):
+    if t.startswith(("S220TE2505", "S220:RC05_220TE2535")) or re.match(r"^RC05_220(NE2508|TE2502)_", t):
         return "220CV001"
     if t.startswith("S220ME002"):
         return "ME002"

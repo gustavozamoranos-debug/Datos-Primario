@@ -1419,7 +1419,6 @@ PLANTA_SENSORES.push(
   ["S150CV017:LSHH036", "CV017 ATOLLO", "", "150CV017", "estado"],
   ["S150CV017:XA035", "CV017 Corte correa", "", "150CV017", "estado"],
   ["S150CV017:SIT032", "CV017 Velocidad cero correa", "%", "150CV017", "velocidad"],
-  ["S150CV017:SIT162", "CV017 Velocidad Correa", "%", "150CV017", "velocidad"],
   ["S150CV018:II", "CV018 corriente motor", "%", "150CV018", "corriente"],
   ["S150CV018:LSHH166", "CV018 ATOLLO", "", "150CV018", "estado"],
   ["S150CV018:SIT162", "CV018 Velocidad cero correa", "%", "150CV018", "velocidad"],
@@ -5297,7 +5296,7 @@ function filaNivelHarnero(a) {
       <div>${graficoAnilloRebote(x)}</div>
     </details>`;
   const corr = x.corriente_max != null
-    ? `Corriente ${fmtValor(x.corriente_max)} A<div class="pa-sub">${x.corriente_alza != null ? (x.corriente_alza >= 0 ? '+' : '') + fmtValor(x.corriente_alza) + ' A' : ''}${x.detencion ? ' · detenido ' + horaCorta(x.detencion) : ''}${x.chancador_detencion ? ' · chancador detenido ' + horaCorta(x.chancador_detencion) : ''}</div>`
+    ? `Corriente ${fmtValor(x.corriente_max)} %<div class="pa-sub">${x.corriente_alza != null ? (x.corriente_alza >= 0 ? '+' : '') + fmtValor(x.corriente_alza) + ' %' : ''}${x.detencion ? ' · detenido ' + horaCorta(x.detencion) : ''}${x.chancador_detencion ? ' · chancador detenido ' + horaCorta(x.chancador_detencion) : ''}</div>`
     : '-';
   return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma inteligente: combina varios sensores">${ICO_INTELIGENTE} Inteligente</td>
     <td style="text-align:left;font-weight:600;">${a.short}</td>
