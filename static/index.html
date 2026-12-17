@@ -2145,7 +2145,7 @@ function ajustarPorFeedback(s) {
 }
 
 // Actualización continua de datos cada 1 minuto (si nada cambió el servidor responde 304, sin cuerpo).
-// Los resúmenes se recalculan cada minuto en el servidor: las tendencias en vivo van cada 5 s.
+// Los resúmenes se recalculan cada 20 s en el servidor (solo señales con datos nuevos): las tendencias en vivo van cada 5 s.
 setInterval(() => {
   if (document.hidden) return;   // pestaña oculta: no se gasta ancho de banda
   if (MODO_MOVIL && mvPantalla !== 'resumen') return;   // celular: solo con el resumen abierto
@@ -6969,10 +6969,30 @@ function iniciarMovil() {
   cargarAvisos();
   cargarFeedback().finally(() => cargarAlarmasGlobal());
   cargarCalidad();
-  setInterval(() => { if (!document.hidden) { cargarAlarmasGlobal(); cargarCalidad(); } }, 60000);
+  setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
+  setInterval(vigilarAlarmas, 5000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { cargarAlarmasGlobal(); cargarCalidad(); revisarVersion(); } });
   let anchoPrevio = window.innerWidth;
   window.addEventListener('resize', () => { if (window.innerWidth !== anchoPrevio) { anchoPrevio = window.innerWidth; mvDibujarTrend(); } });
+}
+
+// Panel de alarmas (prioridad, 17-12): cada 5 s se pregunta si cambió algo (respuesta de pocos bytes: alarmas
+// recalculadas o resúmenes nuevos) y el panel se descarga solo entonces. El servidor recalcula las alarmas al
+// llegar datos nuevos de sus sensores (cada 20 s como mucho) mientras alguien tiene la página abierta.
+let alarmasVer = null, alarmasCargando = false;
+async function vigilarAlarmas() {
+  if (document.hidden || alarmasCargando) return;
+  try {
+    const r = await fetch('/api/alarmas_version', { cache: 'no-store' });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (!v || v === alarmasVer) return;
+    const primera = alarmasVer === null;
+    alarmasVer = v;
+    if (primera) return;   // la página ya cargó el panel al abrir
+    alarmasCargando = true;
+    try { await cargarAlarmasGlobal(); } finally { alarmasCargando = false; }
+  } catch (e) { /* sin conexión: se vuelve a intentar */ }
 }
 
 // Aviso de versión nueva: el servidor incrusta la versión al entregar la página; si después de un
@@ -7004,7 +7024,7 @@ if (MODO_MOVIL) {
   document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
   setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 10 * 60000);
-  setInterval(() => { if (!document.hidden) cargarAlarmasGlobal(); }, 60000);
+  setInterval(vigilarAlarmas, 5000);
 
   initEquipos();
   depurarSeleccion();
