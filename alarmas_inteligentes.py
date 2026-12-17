@@ -51,6 +51,16 @@ from typing import Dict, List, Optional
 
 # Señales de cada chancador: PDIT del filtro, corriente del motor (%), bombas de lubricación (A) y
 # temperatura del aceite del tanque (°C)
+# Límites H/HH editados desde la página (modo edición con clave): {TAG: {h, hh, l, ll}}. Los pone backend.py
+# antes de cada cálculo. Un nivel vacío o sin editar deja el valor de este archivo.
+LIMITES_EDITADOS: Dict[str, dict] = {}
+
+
+def limite(tag: str, campo: str, defecto):
+    v = (LIMITES_EDITADOS.get((tag or "").upper()) or {}).get(campo)
+    return defecto if v is None else v
+
+
 CHANCADORES_FILTRO = {
     "S140CR002": dict(pdit="S140CR002:PDIT013", motor="S140CR002:AI", bombas=["S140CR002021:II", "S140CR002022:II"], tanque="S140CR002:TIT015"),
     "S140CR003": dict(pdit="S140CR003:PDIT063", motor="S140CR003:AI", bombas=["S140CR003021:II", "S140CR003022:II"], tanque="S140CR003:TIT065"),
@@ -62,7 +72,7 @@ CHANCADORES_FILTRO = {
     "S145CR010": dict(pdit="S145:PDIT363", motor="S145:CR010_AI", bombas=["S145CR010021:II", "S145CR010022:II"], tanque="S145CR010:TIT365"),
     "S145CR011": dict(pdit="S145:PDIT413", motor="S145:CR011_AI", bombas=["S145CR011021:II", "S145CR011022:II"], tanque="S145CR011:TIT415"),
 }
-FILTRO_H, FILTRO_HH = 450.0, 500.0     # kPa: alarma y alarma alta-alta del PDIT
+FILTRO_H, FILTRO_HH = 450.0, 500.0     # kPa: alarma y alarma alta-alta del PDIT (por omisión; se pueden editar por sensor)
 MOTOR_ON = 5.0                         # % de corriente: sobre esto el chancador está operando
 BOMBA_ON = 2.0                         # A: sobre esto la bomba de lubricación está funcionando
 PARTIDA_MIN = 10                       # min que se descartan tras la partida (la presión se acomoda)
@@ -169,7 +179,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
         eta = lambda lim: (lim - p_ahora) / bl if bl > 0 and lim > p_ahora else (0.0 if lim <= p_ahora else None)
     if tasa < TASA_MIN or r2 < R2_MIN:
         return None
-    eta_h, eta_hh = eta(FILTRO_H), eta(FILTRO_HH)
+    lim_h, lim_hh = limite(cfg["pdit"], "h", FILTRO_H), limite(cfg["pdit"], "hh", FILTRO_HH)
+    eta_h, eta_hh = eta(lim_h), eta(lim_hh)
     if eta_h is None or eta_h > ETA_WARN_H:
         return None
     if eta_h > ETA_CRIT_H and p_fin < PDIT_MIN_WARN:
@@ -202,8 +213,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
              f"({fmt(tasa)} kPa/h), actualmente en {fmt(p_fin)} [kPa] con el chancador en operación ({fmt(m_fin)} %). "
              f"Corriente de {txt_bombas}"
              + (f"; aceite del tanque en {fmt(tanque)} [°C]" if tanque is not None else "") + ". "
-             f"Alcanzaría H ({FILTRO_H:.0f} kPa) en {dur(eta_h)}{a_las(eta_h)}"
-             + (f" y HH ({FILTRO_HH:.0f} kPa) en {dur(eta_hh)}{a_las(eta_hh)}" if eta_hh is not None else "")
+             f"Alcanzaría H ({lim_h:.0f} kPa) en {dur(eta_h)}{a_las(eta_h)}"
+             + (f" y HH ({lim_hh:.0f} kPa) en {dur(eta_hh)}{a_las(eta_hh)}" if eta_hh is not None else "")
              + ". Programar detención para cambio de filtros.")
     if notas:
         texto += " Ojo: " + "; ".join(notas) + "."
@@ -226,7 +237,7 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
     return dict(texto=texto, series=series, t_seg=t_fin, tipo="filtro_saturacion", equipo=eq, tag=cfg["pdit"], nivel=nivel, valor=round(p_fin, 1), t=_iso(t_fin),
                 tasa=round(tasa, 1), modelo=modelo, r2=round(r2, 2), desde=_iso(serie[0][0]),
                 eta_h=round(eta_h, 2), eta_hh=round(eta_hh, 2) if eta_hh is not None else None,
-                hora_h=hora(eta_h), hora_hh=hora(eta_hh), limite_h=FILTRO_H, limite_hh=FILTRO_HH,
+                hora_h=hora(eta_h), hora_hh=hora(eta_hh), limite_h=lim_h, limite_hh=lim_hh,
                 motor=round(m_fin, 1), bombas=bombas, tanque=round(tanque, 1) if tanque is not None else None, notas=notas)
 
 
@@ -478,7 +489,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         # Clasificación según los criterios de la planta
         if m_max is None:
             continue
-        n40 = sum(1 for d in det if d["max"] is not None and d["max"] >= VIB_H)
+        n40 = sum(1 for d in det if d["max"] is not None and d["max"] >= limite(d["tag"], "h", VIB_H))
         nbad = sum(1 for d in det if d["bad"])
         alim = sum(max(f["evento"] or 0, 0) for f in feeders)
         t_corr = max(cm, key=lambda p: p[1])[0]
@@ -486,7 +497,7 @@ def evaluar_anillo(eq: str, pref_vit: str, motor_tag: str, por_tag: Dict[str, di
         t_bad = [t for pts in sensores.values() for t, v in _en_crudo(pts, t_peak - 300, t_peak + 300) if v is None]
         sostenido = 0
         for d in det:
-            if d["max"] is not None and d["max"] >= VIB_H:
+            if d["max"] is not None and d["max"] >= limite(d["tag"], "h", VIB_H):
                 # Tramo continuo sobre la mitad del máximo alrededor del peak (otro peak minutos después no cuenta)
                 w = _en(sensores[d["tag"]], t_peak - 300, t_peak + 300)
                 if w:
@@ -2344,6 +2355,7 @@ def evaluar_vib_tambor(eq: str, por_tag: Dict[str, dict], con_aviso: Optional[se
     fin_datos = corr[-1][0]
     eventos, cronicos, peaks_solos, series_tag = [], [], [], {}
     for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        h, hh = limite(tag, "h", h), limite(tag, "hh", hh)
         if tag in VIB_TB_EXCLUIDOS or (con_aviso and tag.upper() in con_aviso):
             continue
         pts = _pts_tag(por_tag, tag)
@@ -2608,6 +2620,7 @@ def evaluar_resonancia_tambor(eq: str, por_tag: Dict[str, dict]) -> Optional[dic
     curvas = VIB_ESPERADA_RPM.get(eq, {}).get("curvas", {})
     vibs = []
     for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        h, hh = limite(tag, "h", h), limite(tag, "hh", hh)
         if tag in VIB_TB_EXCLUIDOS or tag in VIB_TB_DUDOSOS or tag not in curvas:
             continue
         pts = _pts_tag(por_tag, tag)
@@ -2678,6 +2691,7 @@ def evaluar_peaks_vib_tambor(eq: str, por_tag: Dict[str, dict], con_aviso: Optio
     banda = RESONANCIA_RPM.get(eq)
     mejor = None
     for tag, desc, h, hh in VIB_TAMBORES[eq]:
+        h, hh = limite(tag, "h", h), limite(tag, "hh", hh)
         if tag in VIB_TB_EXCLUIDOS or tag in VIB_TB_DUDOSOS or (con_aviso and tag.upper() in con_aviso):
             continue
         pts = _pts_tag(por_tag, tag)

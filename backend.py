@@ -174,6 +174,38 @@ def _exigir_misma_web(request: Request):
             break
     raise HTTPException(status_code=403, detail="Envío rechazado: debe hacerse desde la página")
 
+# Clave del modo edición de límites de alarma (H, HH, L, LL). Va en la cabecera X-Clave-Edicion; la revisa
+# solo el servidor. Sin la variable definida en Render, el modo edición queda apagado.
+CLAVE_EDICION = os.getenv("CLAVE_EDICION", "")
+_EDICION_FALLOS = {}            # ip -> [instantes de intentos con clave incorrecta]
+EDICION_FALLOS_MAX = 5          # intentos fallidos permitidos ...
+EDICION_FALLOS_SEG = 600        # ... en esta ventana; después se bloquea esa IP hasta que se vacíe
+
+
+def _ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for") or ""
+    return (fwd.split(",")[0].strip() or (request.client.host if request.client else "")) or "?"
+
+
+def _exigir_clave_edicion(request: Request):
+    """Modo edición: la clave correcta en X-Clave-Edicion, desde la propia página. Frena los intentos repetidos."""
+    if not CLAVE_EDICION:
+        raise HTTPException(status_code=503, detail="El modo edición no está activado: falta CLAVE_EDICION en Render")
+    _exigir_misma_web(request)
+    ip, ahora = _ip(request), time.time()
+    fallos = [t for t in _EDICION_FALLOS.get(ip, []) if ahora - t < EDICION_FALLOS_SEG]
+    if len(fallos) >= EDICION_FALLOS_MAX:
+        _EDICION_FALLOS[ip] = fallos
+        raise HTTPException(status_code=429, detail="Demasiados intentos con clave incorrecta. Espera 10 minutos.")
+    dada = request.headers.get("x-clave-edicion", "")
+    if not hmac.compare_digest(dada.encode(), CLAVE_EDICION.encode()):
+        fallos.append(ahora)
+        _EDICION_FALLOS[ip] = fallos
+        if len(_EDICION_FALLOS) > 1000:   # recorte de seguridad
+            _EDICION_FALLOS.clear()
+        raise HTTPException(status_code=401, detail="Clave incorrecta")
+    _EDICION_FALLOS.pop(ip, None)
+
 supabase: Client = None
 
 
@@ -1445,6 +1477,7 @@ def _calcular_alarmas():
     usados = set()
     filas_al = [_leida(f, usados) for f in filas if not con_aviso or (f.get("tag") or "").upper() not in con_aviso]
     data = {"generado": datetime.now(timezone.utc).isoformat()}
+    _limites_editados()   # deja en alarmas_inteligentes los límites editados vigentes
     try:
         data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas_al, _historial_setting() if supabase else None, con_aviso)
     except Exception as e:   # una falla aquí no debe dejar sin el panel del primario
@@ -1728,6 +1761,126 @@ def avisos_forzados(request: Request, datos: dict = Body(...)):
     return {"ok": True, "nuevos": len(filas) - len(cerrados), "cerrados": len(cerrados), "sin_cambio": len(vistos) - (len(filas) - len(cerrados))}
 
 
+# ===== Límites de alarma editados desde la página (modo edición con clave) =====
+# Tabla limites_alarma: una fila por señal con sus límites vigentes (h, hh, l, ll; vacío = sin ese nivel).
+# Mandan sobre los del código (static/sensores.js e index.html). Sin fila, la señal usa los del código.
+# Tabla limites_alarma_historial: cada cambio con quién (nombre que se escribe al entrar), cuándo, antes y después.
+# Las alarmas inteligentes que usan el H o el HH de un sensor (vibración de tambores, filtro de chancadores,
+# vibración del anillo) toman el valor editado; si el nivel queda vacío siguen con el suyo.
+LIMITES_CAMPOS = ("ll", "l", "h", "hh")
+_limites_ed = {"t": 0.0, "data": None}
+_limites_seq = [0]          # sube con cada cambio: la página lo ve en /api/alarmas_version
+
+
+def _limites_editados(forzar: bool = False) -> dict:
+    """{TAG: {h, hh, l, ll, editado_por, editado_en}} desde Supabase (cache 5 min; se vacía al guardar)."""
+    if not forzar and _limites_ed["data"] is not None and time.time() - _limites_ed["t"] < 300:
+        return _limites_ed["data"]
+    if not supabase:
+        return _limites_ed["data"] or {}
+    try:
+        filas = _ejecutar(supabase.table("limites_alarma").select("*")).data or []
+    except Exception as e:   # tabla aún no creada o Supabase caído: se sigue con lo último (o los del código)
+        print(f"WARN limites_alarma: {type(e).__name__}: {e}")
+        return _limites_ed["data"] or {}
+    data = {}
+    for f in filas:
+        tag = str(f.get("tag") or "").upper()
+        if tag:
+            data[tag] = {k: f.get(k) for k in LIMITES_CAMPOS + ("editado_por", "editado_en")}
+    if data != _limites_ed["data"]:
+        _limites_seq[0] += 1
+        _alarmas_nuevo[0] = True
+    _limites_ed.update(t=time.time(), data=data)
+    alarmas_inteligentes.LIMITES_EDITADOS = {t: {k: v[k] for k in LIMITES_CAMPOS} for t, v in data.items()}
+    return data
+
+
+def _num_limite(v):
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        x = float(str(v).replace(",", "."))
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Valor no numérico: {str(v)[:20]}")
+    if not math.isfinite(x) or abs(x) > 1e7:
+        raise HTTPException(status_code=400, detail="Valor fuera de rango")
+    return x
+
+
+@app.get("/api/limites")
+def api_limites():
+    """Límites de alarma editados (los que mandan sobre los del código)."""
+    return JSONResponse({"limites": _limites_editados(), "v": _limites_seq[0], "edicion": bool(CLAVE_EDICION)},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/limites/entrar")
+def limites_entrar(request: Request):
+    """Revisa la clave al entrar al modo edición (no cambia nada)."""
+    _exigir_clave_edicion(request)
+    return {"ok": True}
+
+
+@app.post("/api/limites")
+def limites_guardar(request: Request, datos: dict = Body(...)):
+    """Crea, cambia o borra los límites de una señal.
+    {tag, ll, l, h, hh, nombre, original?: bool}. original=true borra la fila: vuelve a los límites del código."""
+    _exigir_clave_edicion(request)
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    tag = str(datos.get("tag") or "").strip().upper()
+    nombre = re.sub(r"\s+", " ", str(datos.get("nombre") or "")).strip()[:60]
+    if not tag or len(tag) > 100:
+        raise HTTPException(status_code=400, detail="Falta la señal")
+    if not nombre:
+        raise HTTPException(status_code=400, detail="Escribe tu nombre: queda en el registro de cambios")
+    antes = _limites_editados(forzar=True).get(tag)
+    antes = {k: antes[k] for k in LIMITES_CAMPOS} if antes else None
+    if datos.get("original"):
+        if antes is None:
+            return {"ok": True, "sin_cambio": True}
+        _ejecutar(supabase.table("limites_alarma").delete().eq("tag", tag))
+        despues = None
+    else:
+        v = {k: _num_limite(datos.get(k)) for k in LIMITES_CAMPOS}
+        if all(x is None for x in v.values()) and not datos.get("sin_alarma"):
+            raise HTTPException(status_code=400, detail="Escribe al menos un límite (o usa «Volver al original»)")
+        orden = [(k, v[k]) for k in LIMITES_CAMPOS if v[k] is not None]
+        for (k1, a), (k2, b) in zip(orden, orden[1:]):
+            if a > b or (a == b and (k1, k2) not in (("ll", "l"), ("h", "hh"))):
+                raise HTTPException(status_code=400, detail="Los límites deben ir en orden: LL ≤ L < H ≤ HH")
+        if antes == v:
+            return {"ok": True, "sin_cambio": True}
+        fila = dict(tag=tag, **v, editado_por=nombre, editado_en=datetime.now(timezone.utc).isoformat())
+        _ejecutar(supabase.table("limites_alarma").upsert(fila, returning=ReturnMethod.minimal))
+        despues = v
+    hist = dict(tag=tag, antes=antes, despues=despues, editado_por=nombre, ip=_ip(request)[:60])
+    try:
+        _ejecutar(supabase.table("limites_alarma_historial").insert(hist, returning=ReturnMethod.minimal))
+    except Exception as e:
+        print(f"WARN limites_alarma_historial: {type(e).__name__}: {e}")
+    print(f"LIMITES {tag}: {antes} -> {despues} ({nombre})")
+    _limites_editados(forzar=True)
+    return {"ok": True, "v": _limites_seq[0]}
+
+
+@app.get("/api/limites/historial")
+def limites_historial(tag: str = ""):
+    """Últimos 200 cambios de límites (de una señal, si se indica)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    q = supabase.table("limites_alarma_historial").select("tag,antes,despues,editado_por,creado_en")
+    if tag:
+        q = q.eq("tag", tag.strip().upper()[:100])
+    try:
+        filas = _ejecutar(q.order("creado_en", desc=True).limit(200)).data or []
+    except Exception as e:
+        print(f"WARN limites_alarma_historial: {type(e).__name__}: {e}")
+        filas = []
+    return {"cambios": filas}
+
+
 @app.get("/api/calidad")
 def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
@@ -1752,7 +1905,9 @@ def alarmas_version():
     """Respuesta mínima para que la página sepa si el panel de alarmas cambió (alarmas recalculadas o
     resúmenes nuevos, de donde salen las alarmas por umbral) y lo descargue solo entonces."""
     _alarmas_consulta[0] = time.time()
-    return JSONResponse({"v": f"{int(_alarmas_cache['t'] * 1000)}-{_res_seq[0]}"}, headers={"Cache-Control": "no-store"})
+    _limites_editados()
+    return JSONResponse({"v": f"{int(_alarmas_cache['t'] * 1000)}-{_res_seq[0]}", "l": _limites_seq[0]},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/alarmas_inteligentes")
