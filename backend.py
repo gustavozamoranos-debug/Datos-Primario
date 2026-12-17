@@ -430,7 +430,8 @@ def _procesar_subida(file, files):
 _cola_res = {}
 _cola_lock = threading.Lock()
 _cola_evento = threading.Event()
-RESUMENES_CADA_SEG = 60   # 5 hasta el 16-12: promedios y máximos no cambian en un minuto; la CPU queda para las tendencias en vivo
+RESUMENES_CADA_SEG = 20   # 5 hasta el 16-12, 60 hasta el 17-12: las alarmas por umbral salen de aquí (prioridad del panel de alarmas).
+                          # Solo se recalculan las señales con datos nuevos: un sensor lento no gasta CPU entre medio.
 
 
 def _encolar_resumenes(pendientes):
@@ -1155,6 +1156,8 @@ def guardar_crudos(filas: list):
                 tag = f["tag"].upper()
                 _mem[tag] = _entrada(f, f["puntos"])
                 _sucios.add(tag)
+                if not _alarmas_tags or tag in _alarmas_tags:
+                    _alarmas_nuevo[0] = True
 
 
 def _escribir_respaldo(solo_vencidos: bool, maximo: int = None):
@@ -1205,6 +1208,7 @@ def _al_iniciar():
     if supabase:
         threading.Thread(target=_cargar_al_iniciar, daemon=True).start()
         threading.Thread(target=_trabajador_resumenes, daemon=True).start()
+        threading.Thread(target=_trabajador_alarmas, daemon=True).start()
 
 
 def _al_apagar():
@@ -1305,9 +1309,17 @@ _calidad_cache = {"t": 0.0, "data": None}
 _alarmas_cache = {"t": 0.0, "data": None}
 # La calidad de señal recorre todos los crudos en memoria con todas sus reglas (lo más pesado) y se
 # revisa poco: cada 10 min. Las alarmas inteligentes y el chancador primario usan pocas señales y deben
-# avisar a tiempo: cada 1 min, aparte. (16-12: prioridad a las tendencias en vivo.)
+# avisar a tiempo. (16-12: prioridad a las tendencias en vivo. 17-12: prioridad al panel de alarmas.)
+# Las alarmas siguen la llegada de datos: se recalculan cuando llega un dato nuevo de alguna señal que usan,
+# con a lo más un cálculo cada ALARMAS_MIN_SEG, y al menos cada ALARMAS_CADA_SEG aunque no llegue nada (las
+# alarmas «en curso» y los avisos SAP cambian con el tiempo). Solo mientras alguien tiene la página abierta.
 CALIDAD_CADA_SEG = 600   # 120 hasta el 16-12 (calidad + alarmas juntas)
 ALARMAS_CADA_SEG = 60
+ALARMAS_MIN_SEG = 20     # los sensores entregan cada 5-20 s y las alarmas trabajan con medianas por minuto
+ALARMAS_ACTIVA_SEG = 120 # se sigue calculando mientras la página preguntó hace menos de esto
+_alarmas_tags = set()    # señales cuyos puntos leyó el último cálculo de alarmas
+_alarmas_nuevo = [True]  # llegó un dato nuevo de esas señales desde el último cálculo
+_alarmas_consulta = [0.0]
 _limites_cache = {"t": 0.0, "data": None}
 
 
@@ -1404,11 +1416,34 @@ def _calcular_calidad():
     return data
 
 
+class _FilaLeida(dict):
+    """Fila de crudos que anota en `usados` las señales cuyos puntos leyó el cálculo de alarmas."""
+    __slots__ = ("usados",)
+
+    def get(self, k, d=None):
+        if k == "puntos":
+            self.usados.add((dict.get(self, "tag") or "").upper())
+        return dict.get(self, k, d)
+
+    def __getitem__(self, k):
+        if k == "puntos":
+            self.usados.add((dict.get(self, "tag") or "").upper())
+        return dict.__getitem__(self, k)
+
+
+def _leida(f: dict, usados: set) -> dict:
+    x = _FilaLeida(f)
+    x.usados = usados
+    return x
+
+
 def _calcular_alarmas():
     """Alarmas inteligentes y chancador primario (detenciones, estándares y riesgo mecánico)."""
+    _alarmas_nuevo[0] = False   # lo que llegue desde ahora vuelve a marcarlo
     filas = _crudos_mem(compactar=True)
     con_aviso = _con_aviso_sap()
-    filas_al = [f for f in filas if (f.get("tag") or "").upper() not in con_aviso] if con_aviso else filas
+    usados = set()
+    filas_al = [_leida(f, usados) for f in filas if not con_aviso or (f.get("tag") or "").upper() not in con_aviso]
     data = {"generado": datetime.now(timezone.utc).isoformat()}
     try:
         data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas_al, _historial_setting() if supabase else None, con_aviso)
@@ -1423,6 +1458,9 @@ def _calcular_alarmas():
         print(f"WARN primario: {type(e).__name__}: {e}")
         data["primario"] = dict(disponible=False, motivo=f"Error al evaluar: {type(e).__name__}")
     del filas, filas_al
+    if usados:
+        _alarmas_tags.clear()
+        _alarmas_tags.update(usados)
     _alarmas_cache.update(t=time.time(), data=data)
     _liberar_memoria()
     return data
@@ -1448,6 +1486,21 @@ def _refrescar_alarmas():
 
 _calidad_lock = threading.Lock()
 _alarmas_lock = threading.Lock()
+
+
+def _trabajador_alarmas():
+    """Recalcula las alarmas cuando llegan datos nuevos de sus señales (cada ALARMAS_MIN_SEG como mucho), solo
+    mientras alguien tiene la página abierta: la página pregunta cada 5 s por /api/alarmas_version."""
+    while True:
+        time.sleep(2)
+        ahora = time.time()
+        if ahora - _alarmas_consulta[0] > ALARMAS_ACTIVA_SEG:
+            continue
+        edad = ahora - _alarmas_cache["t"]
+        if edad < ALARMAS_MIN_SEG or (not _alarmas_nuevo[0] and edad < ALARMAS_CADA_SEG):
+            continue
+        if _alarmas_lock.acquire(blocking=False):
+            _refrescar_alarmas()   # suelta el lock
 
 
 # ===== Retroalimentación del usuario sobre los problemas de señal =====
@@ -1694,12 +1747,22 @@ def api_calidad():
     return JSONResponse(content=_aplicar_feedback(data))
 
 
+@app.get("/api/alarmas_version")
+def alarmas_version():
+    """Respuesta mínima para que la página sepa si el panel de alarmas cambió (alarmas recalculadas o
+    resúmenes nuevos, de donde salen las alarmas por umbral) y lo descargue solo entonces."""
+    _alarmas_consulta[0] = time.time()
+    return JSONResponse({"v": f"{int(_alarmas_cache['t'] * 1000)}-{_res_seq[0]}"}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/alarmas_inteligentes")
 def api_alarmas_inteligentes():
-    """Alarmas que combinan varios sensores (ej. saturación de filtros de chancadores). Se calculan
-    cada minuto, aparte de la calidad de señal, sobre los crudos en memoria."""
+    """Alarmas que combinan varios sensores (ej. saturación de filtros de chancadores). Se recalculan al
+    llegar datos nuevos de sus señales (cada 20 s como mucho), aparte de la calidad de señal, sobre los
+    crudos en memoria."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
+    _alarmas_consulta[0] = time.time()
     data = _alarmas_cache["data"]
     if data is None:
         with _alarmas_lock:
@@ -1715,9 +1778,10 @@ def api_alarmas_inteligentes():
 def api_primario():
     """Chancador primario: detenciones con su firma (atollo, sobrecarga, con/sin carga), cumplimiento de los
     estándares STD-015/017/019/020 y trabamiento del poste, y riesgo mecánico indicativo frente a la línea
-    base histórica. Se calcula con las alarmas inteligentes (cada minuto), sobre los crudos en memoria."""
+    base histórica. Se calcula con las alarmas inteligentes, sobre los crudos en memoria."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
+    _alarmas_consulta[0] = time.time()
     data = _alarmas_cache["data"]
     if data is None:
         with _alarmas_lock:

@@ -2271,6 +2271,9 @@ def _eventos_vib(pts: List[list], operando, h: float, rpm_f=None, esp_fn=None):
         return [], [], {}
     med = {m: _mediana(por_min[m]) for m in mins}
     vel = {m: rpm_f(m * 60 + 59) for m in mins} if rpm_f else {}
+    # vibración esperada de cada minuto, una sola vez (antes se recalculaba 11 veces por minuto en la ventana ±5 min)
+    esp_min = ({x: esp_fn(rpm_f(x * 60 + 59)) for x in range(mins[0] - VIB_TB_VENTANA_MIN, mins[-1] + VIB_TB_VENTANA_MIN + 1)}
+               if esp_fn else {})
     # Sin 1 h de datos previos (inicio de los datos o tras reiniciar el servidor), el nivel habitual es la
     # mediana de todo el periodo con el tambor operando
     base_global = _mediana(list(med.values())) if len(mins) >= VIB_TB_BASE_MIN else None
@@ -2282,7 +2285,7 @@ def _eventos_vib(pts: List[list], operando, h: float, rpm_f=None, esp_fn=None):
         if esp_fn:
             # esperada: la mayor con la velocidad de ±VIB_TB_VENTANA_MIN min (la vibración no sigue a la velocidad
             # en el mismo minuto y la velocidad se registra por excepción)
-            esps = [e for e in (esp_fn(rpm_f(x * 60 + 59)) for x in range(m - VIB_TB_VENTANA_MIN, m + VIB_TB_VENTANA_MIN + 1))
+            esps = [e for e in (esp_min[x] for x in range(m - VIB_TB_VENTANA_MIN, m + VIB_TB_VENTANA_MIN + 1))
                     if e is not None]
             if esps:
                 ref, tipo = max(esps), "esperado"
