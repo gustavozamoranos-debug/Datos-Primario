@@ -511,7 +511,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
-    <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Editar límites</button>
+    <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Modo edición</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
     <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
@@ -2023,13 +2023,13 @@ function actualizarBotonEdicion() {
   const b = document.getElementById('btnEditar');
   if (!b) return;
   b.classList.toggle('on', modoEdicion);
-  b.textContent = modoEdicion ? '✏️ Salir de edición' : '🔒 Editar límites';
+  b.textContent = modoEdicion ? '✏️ Salir de edición' : '🔒 Modo edición';
 }
 function botonEdicion() {
   if (modoEdicion) { salirEdicion(); return; }
   const m = document.createElement('div');
   m.className = 'lim-modal';
-  m.innerHTML = `<div><h3>Editar límites de alarma</h3>
+  m.innerHTML = `<div><h3>Modo edición</h3>
     <p style="margin:0 0 6px;color:#64748b;">Con la clave, cada sensor de la lista muestra sus límites H, HH, L y LL para crearlos o cambiarlos.</p>
     <form id="limForm">
       <label>Clave<input type="password" id="limClave" autocomplete="current-password" required></label>

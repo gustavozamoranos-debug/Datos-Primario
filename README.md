@@ -19,7 +19,7 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 | `SUPABASE_URL` | La Project URL de Supabase |
 | `SUPABASE_KEY` | La service_role key de Supabase |
 | `CLAVE_CARGA` | Clave de las cargas automáticas (script de carga PI y señales forzadas). Opcional: sin ella las cargas quedan abiertas |
-| `CLAVE_EDICION` | Clave del modo edición de límites de alarma (botón «Editar límites» de la página). Sin ella el modo edición queda apagado |
+| `CLAVE_EDICION` | Clave del modo edición de límites de alarma (botón «Modo edición» de la página). Sin ella el modo edición queda apagado |
 
 Con `CLAVE_CARGA` definida, `POST /api/upload` y `POST /api/avisos/forzados` exigen la cabecera
 `X-Clave-Carga` con ese valor (el script de carga PI la lee de `clave_carga.txt`, que debe tener el mismo valor).
@@ -120,7 +120,7 @@ En el **Panel de alarmas** se elige el turno (día 07:00–18:59 o noche 19:00�
 
 ## Modo edición de límites de alarma
 
-El botón «🔒 Editar límites» pide la clave (`CLAVE_EDICION`, la revisa solo el servidor) y un nombre. Con eso, cada
+El botón «🔒 Modo edición» pide la clave (`CLAVE_EDICION`, la revisa solo el servidor) y un nombre. Con eso, cada
 sensor de la lista de la izquierda muestra sus límites LL, L, H y HH para cambiarlos, crearlos o volver al original.
 Los editados se guardan en la tabla `limites_alarma` (migración `migraciones/2026-12-17_limites_alarma.sql`) y mandan
 sobre los del código; cada cambio queda en `limites_alarma_historial` con el nombre, la hora, antes y después.
