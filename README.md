@@ -19,6 +19,7 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 | `SUPABASE_URL` | La Project URL de Supabase |
 | `SUPABASE_KEY` | La service_role key de Supabase |
 | `CLAVE_CARGA` | Clave de las cargas automáticas (script de carga PI y señales forzadas). Opcional: sin ella las cargas quedan abiertas |
+| `CLAVE_EDICION` | Clave del modo edición de límites de alarma (botón «Editar límites» de la página). Sin ella el modo edición queda apagado |
 
 Con `CLAVE_CARGA` definida, `POST /api/upload` y `POST /api/avisos/forzados` exigen la cabecera
 `X-Clave-Carga` con ese valor (el script de carga PI la lee de `clave_carga.txt`, que debe tener el mismo valor).
@@ -116,3 +117,12 @@ Cada vez que se sube un TXT, también se guardan sus puntos crudos de las últim
 ### Reporte de traspaso de turno (PDF)
 
 En el **Panel de alarmas** se elige el turno (día 07:00–18:59 o noche 19:00–06:59, hora de Chile; el en curso, parcial, y el recién terminado solo durante la primera hora después del cambio de turno, de 07:00 a 07:59 y de 19:00 a 19:59) y se descarga un PDF por zona: **Chancado (CH-A-AA)**, que incluye los tambores, y **Ripios**. Antes de generar se abre un formulario con los hallazgos del turno precargados para llenar a mano el flujo de comunicación (Operaciones, Ingeniero de turno e Ingeniero MONCON: «Informado a» y «Comentarios»); las filas marcadas van al PDF y lo escrito se guarda en el navegador por zona y turno. Los equipos van en orden de importancia. El chancador primario abre el de Chancado con los eventos y estándares del turno (de `/api/primario`) y sus parámetros hora a hora; la Rotopala abre el de Ripios con sus tendencias y parámetros. Después vienen las alarmas del turno por equipo, el mapa hora a hora, los avisos SAP abiertos de la zona, el detalle por equipo y las alarmas inteligentes. No hace lecturas nuevas a Supabase: usa `/api/alarmas_base`, `/api/alarmas_inteligentes`, `/api/primario`, `/api/avisos` y `/api/crudos`, que el servidor ya tiene en memoria. Los eventos del primario salen de los crudos de las últimas 12 h, así que solo cubren el turno en curso o el recién terminado. Por lo mismo el informe de un turno terminado se genera al cierre: más tarde los gráficos ya no tienen los crudos de todo el turno y quedan con el promedio horario.
+
+## Modo edición de límites de alarma
+
+El botón «🔒 Editar límites» pide la clave (`CLAVE_EDICION`, la revisa solo el servidor) y un nombre. Con eso, cada
+sensor de la lista de la izquierda muestra sus límites LL, L, H y HH para cambiarlos, crearlos o volver al original.
+Los editados se guardan en la tabla `limites_alarma` (migración `migraciones/2026-12-17_limites_alarma.sql`) y mandan
+sobre los del código; cada cambio queda en `limites_alarma_historial` con el nombre, la hora, antes y después.
+Las alarmas inteligentes que usan el H o HH de un sensor (vibración de tambores, filtro de chancadores, vibración
+del anillo) toman el valor editado. Con 5 claves incorrectas en 10 minutos, esa IP queda bloqueada 10 minutos.

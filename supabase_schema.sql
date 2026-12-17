@@ -73,3 +73,16 @@ CREATE INDEX IF NOT EXISTS idx_avisos_sap_tag ON avisos_sap(tag);
 ALTER TABLE avisos_sap ENABLE ROW LEVEL SECURITY;
 CREATE POLICY avisos_sap_select ON avisos_sap FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY avisos_sap_insert ON avisos_sap FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+-- Límites de alarma editados desde la página (ver migraciones/2026-12-17_limites_alarma.sql)
+CREATE TABLE IF NOT EXISTS limites_alarma (
+  tag TEXT PRIMARY KEY, ll DOUBLE PRECISION, l DOUBLE PRECISION, h DOUBLE PRECISION, hh DOUBLE PRECISION,
+  editado_por TEXT NOT NULL, editado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE limites_alarma ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS limites_alarma_historial (
+  id BIGSERIAL PRIMARY KEY, tag TEXT NOT NULL, antes JSONB, despues JSONB,
+  editado_por TEXT NOT NULL, ip TEXT, creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_limites_hist_tag ON limites_alarma_historial (tag, creado_en DESC);
+ALTER TABLE limites_alarma_historial ENABLE ROW LEVEL SECURITY;

@@ -467,6 +467,27 @@ body.modo-movil .hours-table.resumen-auto thead th { font-size: 0.7rem; color: v
 body.modo-movil .hours-table.resumen-auto td:nth-child(2) { font-size: 1.05rem; font-weight: 600; text-align: right; }
 body.modo-movil .hours-table.resumen-auto td:nth-child(3) { font-size: 0.75rem; color: var(--muted); text-align: right; }
 body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
+/* Modo edición de límites de alarma */
+#btnEditar.on { background: #f97316; color: #fff; }
+.lim-banner { background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; font-size: 0.78rem; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.lim-edit { margin-top: 6px; padding: 6px; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 6px; cursor: default; font-size: 0.75rem; }
+.lim-campos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.lim-campos label { display: flex; flex-direction: column; font-weight: 600; color: #9a3412; }
+.lim-campos input { width: 100%; box-sizing: border-box; padding: 2px 4px; font-size: 0.8rem; }
+.lim-campos input.editado { border-color: #f97316; background: #ffedd5; }
+.lim-acc { display: flex; gap: 6px; align-items: center; margin-top: 5px; flex-wrap: wrap; }
+.lim-acc button { font-size: 0.72rem; padding: 2px 8px; }
+.lim-acc button.sec { background: #64748b; }
+.lim-info { color: #78716c; margin-top: 4px; }
+.lim-info.err { color: #dc2626; font-weight: 600; }
+.lim-info.ok { color: #15803d; font-weight: 600; }
+.lim-modal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 10000; display: flex; align-items: center; justify-content: center; }
+.lim-modal > div { background: #fff; border-radius: 10px; padding: 18px; width: min(560px, 92vw); max-height: 80vh; overflow: auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.85rem; }
+.lim-modal h3 { margin: 0 0 10px; font-size: 1rem; }
+.lim-modal label { display: block; margin: 8px 0; }
+.lim-modal input { width: 100%; box-sizing: border-box; padding: 6px; margin-top: 3px; }
+.lim-modal table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.lim-modal td, .lim-modal th { border-bottom: 1px solid #e2e8f0; padding: 4px; text-align: left; vertical-align: top; }
 </style>
 </head>
 <body>
@@ -490,6 +511,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
+    <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Editar límites</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
     <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
   </div>
@@ -1948,6 +1970,180 @@ PLANTA_SENSORES.forEach(r => { TAG_CANON[normTag(r[0])] = r[0]; });
 HUMEDA_SENSORES.forEach(r => { if (!TAG_CANON[normTag(r[0])]) TAG_CANON[normTag(r[0])] = r[0]; });
 function canonTag(t) { return TAG_CANON[normTag(t)] || t; }
 
+// ===== Modo edición de límites de alarma (17-12) =====
+// Los límites H, HH, L y LL editados desde la página se guardan en Supabase (/api/limites) y mandan sobre
+// los del código. La clave la revisa el servidor (variable CLAVE_EDICION en Render); la página la guarda
+// solo en esta pestaña (sessionStorage). Cada cambio queda en el historial con el nombre escrito al entrar.
+const LIM_CAMPOS = [['ll', 'alarma_bajo_bajo', 'LL'], ['l', 'alarma_baja', 'L'], ['h', 'alarma_alta', 'H'], ['hh', 'alarma_alta_alta', 'HH']];
+const UMBRALES_ORIG = {};   // TAG en mayúsculas -> {clave en UMBRALES, copia de los límites del código}
+Object.entries(UMBRALES).forEach(([k, u]) => { UMBRALES_ORIG[k.toUpperCase()] = { clave: k, u: { ...u } }; });
+let LIMITES_EDITADOS = {}, limitesVer = null, edicionDisponible = false;
+let edicionClave = sessionStorage.getItem('claveEdicion') || '';
+let edicionNombre = localStorage.getItem('nombreEdicion') || '';
+let modoEdicion = !!edicionClave;
+const limMensaje = {};      // TAG -> mensaje breve tras guardar
+function claveUmbral(T) { const o = UMBRALES_ORIG[T]; return o ? o.clave : canonTag(T); }
+function aplicarLimites(nuevos) {
+  Object.keys(LIMITES_EDITADOS).forEach(T => {
+    if (nuevos[T]) return;
+    const k = claveUmbral(T), o = UMBRALES_ORIG[T];
+    if (o) UMBRALES[k] = { ...o.u }; else delete UMBRALES[k];
+  });
+  Object.entries(nuevos).forEach(([T, e]) => {
+    const o = UMBRALES_ORIG[T], u = { ...(o ? o.u : {}) };
+    LIM_CAMPOS.forEach(([c, n]) => { if (e[c] == null) delete u[n]; else u[n] = e[c]; });
+    UMBRALES[claveUmbral(T)] = u;
+  });
+  LIMITES_EDITADOS = nuevos;
+}
+// Lee los límites editados; si cambiaron, vuelve a evaluar las alarmas y a dibujar
+async function cargarLimites(primera) {
+  try {
+    const r = await fetch('/api/limites', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    edicionDisponible = !!d.edicion;
+    if (!primera && d.v === limitesVer) return;
+    limitesVer = d.v;
+    aplicarLimites(d.limites || {});
+    if (primera) return;
+    if (!MODO_MOVIL) { renderSensorList(); try { renderCurrentView(); } catch (e) { /* aún sin datos */ } }
+    cargarAlarmasGlobal();
+  } catch (e) { /* sin conexión: se usan los límites que ya hay */ }
+}
+// Alarma inteligente que también usa los límites de la señal (backend: alarmas_inteligentes.limite)
+function inteligenteQueUsa(tag) {
+  const T = tag.toUpperCase();
+  if (VIB_TAMBOR_INTELIGENTE.has(T)) return 'la alarma inteligente de vibración del tambor (H y HH)';
+  if (/:PDIT\d+$/.test(T) && CHANCADORES_UMBRALES[tag]) return 'la alarma inteligente del filtro de aceite (H y HH)';
+  if (/:VIT\d+[A-D]$/.test(T) && CHANCADORES_UMBRALES[tag]) return 'la alarma inteligente de rebote del anillo (H)';
+  return '';
+}
+function actualizarBotonEdicion() {
+  const b = document.getElementById('btnEditar');
+  if (!b) return;
+  b.classList.toggle('on', modoEdicion);
+  b.textContent = modoEdicion ? '✏️ Salir de edición' : '🔒 Editar límites';
+}
+function botonEdicion() {
+  if (modoEdicion) { salirEdicion(); return; }
+  const m = document.createElement('div');
+  m.className = 'lim-modal';
+  m.innerHTML = `<div><h3>Editar límites de alarma</h3>
+    <p style="margin:0 0 6px;color:#64748b;">Con la clave, cada sensor de la lista muestra sus límites H, HH, L y LL para crearlos o cambiarlos.</p>
+    <form id="limForm">
+      <label>Clave<input type="password" id="limClave" autocomplete="current-password" required></label>
+      <label>Tu nombre (queda en el registro de cambios)<input type="text" id="limNombre" maxlength="60" required value="${escHtml(edicionNombre)}"></label>
+      <div id="limErr" class="lim-info err"></div>
+      <div class="lim-acc"><button type="submit">Entrar</button><button type="button" class="sec" id="limCancelar">Cancelar</button></div>
+    </form></div>`;
+  document.body.appendChild(m);
+  const cerrar = () => m.remove();
+  m.querySelector('#limCancelar').onclick = cerrar;
+  m.addEventListener('click', ev => { if (ev.target === m) cerrar(); });
+  m.querySelector('#limClave').focus();
+  m.querySelector('#limForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const clave = m.querySelector('#limClave').value, nombre = m.querySelector('#limNombre').value.trim();
+    const err = m.querySelector('#limErr');
+    if (!nombre) { err.textContent = 'Escribe tu nombre.'; return; }
+    err.textContent = 'Revisando…';
+    try {
+      const r = await fetch('/api/limites/entrar', { method: 'POST', headers: { 'X-Clave-Edicion': clave } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { err.textContent = d.detail || 'No se pudo entrar.'; return; }
+    } catch (e) { err.textContent = 'Sin conexión.'; return; }
+    edicionClave = clave; edicionNombre = nombre; modoEdicion = true;
+    sessionStorage.setItem('claveEdicion', clave);
+    localStorage.setItem('nombreEdicion', nombre);
+    cerrar();
+    actualizarBotonEdicion();
+    renderSensorList();
+  };
+}
+function salirEdicion() {
+  modoEdicion = false; edicionClave = '';
+  sessionStorage.removeItem('claveEdicion');
+  actualizarBotonEdicion();
+  renderSensorList();
+}
+function htmlBannerEdicion() {
+  return `<div class="lim-banner"><b>✏️ Modo edición</b><span>${escHtml(edicionNombre)}</span>
+    <span style="color:#78716c;">Abre una categoría para editar los límites de cada sensor.</span>
+    <button class="link-btn" onclick="verHistorialLimites('')">Historial de cambios</button>
+    <button class="link-btn" onclick="salirEdicion()">Salir</button></div>`;
+}
+function textoLimites(u) {
+  const p = LIM_CAMPOS.filter(([, n]) => u && u[n] != null).map(([, n, et]) => `${et} ${fmtValor(u[n])}`);
+  return p.length ? p.join(' · ') : 'sin límites';
+}
+function htmlEdicionLimites(tag) {
+  const T = tag.toUpperCase(), id = 'lim' + normTag(tag);
+  const o = (UMBRALES_ORIG[T] || {}).u || {}, e = LIMITES_EDITADOS[T], u = UMBRALES[claveUmbral(T)] || {};
+  const parar = 'onclick="event.stopPropagation()"';
+  if (u.activacion) return `<div class="lim-edit" ${parar}><div class="lim-info">Digital de falla: alarma con cualquier activación (no se edita).</div></div>`;
+  const campos = LIM_CAMPOS.map(([c, n, et]) => `<label>${et}<input type="number" step="any" id="${id}-${c}" value="${u[n] ?? ''}"
+    placeholder="—" class="${e ? 'editado' : ''}" onkeydown="if(event.key==='Enter')guardarLimites('${tag}')"></label>`).join('');
+  const intel = inteligenteQueUsa(tag);
+  let info = e ? `Editado por ${escHtml(e.editado_por)} · ${horaActualizado(new Date(e.editado_en))}. Original: ${textoLimites(o)}`
+               : (Object.keys(o).length ? 'Límites del código' : 'Sin límites: escribe los que quieras crear');
+  if (u.trip != null) info += ` · Trip ${fmtValor(u.trip)} (no se edita)`;
+  if (intel) info += `. También los usa ${intel}.`;
+  const msg = limMensaje[T];
+  return `<div class="lim-edit" ${parar}><div class="lim-campos">${campos}</div>
+    <div class="lim-acc"><button type="button" onclick="guardarLimites('${tag}')">Guardar</button>
+      ${e ? `<button type="button" class="sec" onclick="guardarLimites('${tag}', true)">Volver al original</button>` : ''}
+      <button type="button" class="link-btn" onclick="verHistorialLimites('${tag}')">Historial</button></div>
+    <div class="lim-info ${msg ? msg.cls : ''}" id="${id}-msg">${msg ? msg.txt : info}</div></div>`;
+}
+async function guardarLimites(tag, original) {
+  const T = tag.toUpperCase(), id = 'lim' + normTag(tag);
+  const msg = document.getElementById(`${id}-msg`);
+  const aviso = (txt, cls) => { if (msg) { msg.textContent = txt; msg.className = 'lim-info ' + (cls || ''); } };
+  const body = { tag, nombre: edicionNombre };
+  if (original) {
+    if (!confirm(`¿Volver a los límites originales de ${tag}? (${textoLimites((UMBRALES_ORIG[T] || {}).u)})`)) return;
+    body.original = true;
+  } else {
+    LIM_CAMPOS.forEach(([c]) => { const el = document.getElementById(`${id}-${c}`); body[c] = el && el.value.trim() !== '' ? Number(el.value) : null; });
+    if (LIM_CAMPOS.every(([c]) => body[c] == null)) {
+      if (!confirm(`¿Dejar ${tag} sin alarmas H, HH, L ni LL?`)) return;
+      body.sin_alarma = true;
+    }
+  }
+  aviso('Guardando…');
+  try {
+    const r = await fetch('/api/limites', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Clave-Edicion': edicionClave }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 503) { salirEdicion(); alert((d.detail || 'Clave incorrecta') + '. Vuelve a entrar al modo edición.'); return; }
+    if (!r.ok) { aviso(d.detail || 'No se pudo guardar.', 'err'); return; }
+    limMensaje[T] = { txt: d.sin_cambio ? 'Sin cambios.' : (original ? '✓ Volvió a los límites originales.' : '✓ Guardado. El panel de alarmas ya usa estos límites.'), cls: 'ok' };
+    setTimeout(() => { delete limMensaje[T]; }, 8000);
+    LIM_CAMPOS.forEach(([c]) => { const el = document.getElementById(`${id}-${c}`); if (el) el.defaultValue = el.value; });
+    if (d.sin_cambio) { aviso(limMensaje[T].txt, 'ok'); return; }
+    await cargarLimites();
+  } catch (e) { aviso('Sin conexión: no se guardó.', 'err'); }
+}
+async function verHistorialLimites(tag) {
+  const m = document.createElement('div');
+  m.className = 'lim-modal';
+  m.innerHTML = `<div><h3>Historial de cambios${tag ? ' · ' + escHtml(tag) : ''}</h3><div id="limHist">Cargando…</div>
+    <div class="lim-acc" style="margin-top:10px;"><button type="button" class="sec">Cerrar</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('button').onclick = () => m.remove();
+  m.addEventListener('click', ev => { if (ev.target === m) m.remove(); });
+  try {
+    const r = await fetch('/api/limites/historial' + (tag ? '?tag=' + encodeURIComponent(tag) : ''), { cache: 'no-store' });
+    const d = await r.json();
+    const fmt = x => x ? textoLimites(Object.fromEntries(LIM_CAMPOS.map(([c, n]) => [n, x[c]]))) : 'los del código';
+    const filas = (d.cambios || []).map(c => `<tr><td>${horaActualizado(new Date(c.creado_en))}</td>${tag ? '' : `<td>${escHtml(c.tag)}</td>`}
+      <td>${escHtml(fmt(c.antes))} → <b>${escHtml(fmt(c.despues))}</b></td><td>${escHtml(c.editado_por)}</td></tr>`).join('');
+    m.querySelector('#limHist').innerHTML = filas
+      ? `<table><tr><th>Cuándo</th>${tag ? '' : '<th>Señal</th>'}<th>Cambio</th><th>Quién</th></tr>${filas}</table>`
+      : 'Sin cambios registrados.';
+  } catch (e) { m.querySelector('#limHist').textContent = 'No se pudo leer el historial.'; }
+}
+
 let STRUCTURE = construirStructure(equipoActual());
 
 // Deja en la selección solo sensores del equipo actual (la selección antigua era compartida).
@@ -2244,11 +2440,14 @@ async function cargar() {
 
 function renderSensorList() {
   const list = document.getElementById('sensorList');
+  // Modo edición: lo que se está escribiendo no se pierde cuando la lista se vuelve a dibujar
+  const escrito = {}, foco = document.activeElement && list.contains(document.activeElement) ? document.activeElement.id : null;
+  list.querySelectorAll('.lim-edit input').forEach(el => { if (el.value !== el.defaultValue) escrito[el.id] = el.value; });
   const stats = computeSensorStats();
   const alerts = stats.filter(s => s.st !== 'ok');
   const alertCount = alerts.length;
 
-  let html = '';
+  let html = modoEdicion ? htmlBannerEdicion() : '';
 
   // Contador de alarmas
   const alarmClass = alertCount === 0 ? 'alarm-counter zero' : 'alarm-counter';
@@ -2351,6 +2550,7 @@ function renderSensorList() {
             <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeRun(s.tag)}${badgeCalidad(s.tag)}</div>
             <div class="sensor-meta">${s.desc}</div>
           </div>${avisoDe(s.tag) ? '' : botonAvisoManual(s.tag)}
+          ${modoEdicion ? htmlEdicionLimites(s.tag) : ''}
         </div>`;
       });
       html += `</div>`;
@@ -2373,6 +2573,8 @@ function renderSensorList() {
   document.getElementById('chipCalidad').classList.toggle('on', filtroCalidad);
 
   list.innerHTML = html;
+  Object.entries(escrito).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
+  if (foco && document.getElementById(foco)) document.getElementById(foco).focus();
 }
 
 function toggleAlerts() {
@@ -6967,7 +7169,7 @@ function iniciarMovil() {
   renderMovil();
   if (mvPantalla === 'resumen') mvIniciarResumen();
   cargarAvisos();
-  cargarFeedback().finally(() => cargarAlarmasGlobal());
+  Promise.all([cargarFeedback(), cargarLimites(true)]).finally(() => cargarAlarmasGlobal());
   cargarCalidad();
   setInterval(() => { if (!document.hidden) cargarCalidad(); }, 60000);
   setInterval(vigilarAlarmas, 5000);
@@ -6985,7 +7187,8 @@ async function vigilarAlarmas() {
   try {
     const r = await fetch('/api/alarmas_version', { cache: 'no-store' });
     if (!r.ok) return;
-    const { v } = await r.json();
+    const { v, l } = await r.json();
+    if (l != null && limitesVer != null && l !== limitesVer) cargarLimites();   // otro usuario editó límites
     if (!v || v === alarmasVer) return;
     const primera = alarmasVer === null;
     alarmasVer = v;
@@ -7046,7 +7249,11 @@ if (MODO_MOVIL) {
   cargarAvisos();
   initPiTrend();
   cargarFechas();
-  cargarAlarmasGlobal();
+  actualizarBotonEdicion();
+  cargarLimites(true).finally(() => {
+    if (Object.keys(LIMITES_EDITADOS).length) { renderSensorList(); try { renderCurrentView(); } catch (e) { /* aún sin datos */ } }
+    cargarAlarmasGlobal();
+  });
 }
 </script>
 </body>
