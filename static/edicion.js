@@ -39,7 +39,7 @@ async function cargarCorazas() {
     CORAZAS = d.corazas || []; corazasError = ''; corazasEn = Date.now();
   } catch (e) { corazasError = e.message; }
   const b = document.getElementById('btnCorazas'), n = corazasPorCambiar().length;
-  if (b) { b.textContent = n ? `Corazas (${n})` : 'Corazas'; b.classList.toggle('con-alarmas', corazasPorCambiar().some(c => c.dias <= 2)); }
+  if (b) { b.classList.toggle('con-alarmas', corazasPorCambiar().some(c => c.dias <= 2)); btnTexto(b, n ? `Corazas (${n})` : 'Corazas'); }
   if (viewMode === 'corazas') renderCorazas();
   renderMovil();
 }
@@ -98,7 +98,7 @@ async function cargarCintas() {
     CINTAS = d.cintas || []; cintasError = ''; cintasEn = Date.now();
   } catch (e) { cintasError = e.message; }
   const n = listaCintas().filter(c => c.falta != null && c.falta <= 0).length, b = document.getElementById('btnCintas');
-  if (b) b.textContent = n ? `Cintas (${n})` : 'Cintas';
+  if (b) btnTexto(b, n ? `Cintas (${n})` : 'Cintas');
   if (viewMode === 'cintas') renderCintas();
   renderMovil();
 }
@@ -159,7 +159,7 @@ async function cargarPolines() {
     POLINES = d; polinesError = ''; polinesEn = Date.now();
   } catch (e) { polinesError = e.message; }
   const b = document.getElementById('btnPolines'), n = POLINES ? (POLINES.criticos || []).length : 0;
-  if (b) b.textContent = n ? `Polines (${n})` : 'Polines';
+  if (b) btnTexto(b, n ? `Polines (${n})` : 'Polines');
   if (viewMode === 'polines') renderPolines();
   renderMovil();
 }
@@ -614,7 +614,7 @@ function filaAgregar(tag, fields, cols) {
     const ops = getFieldsForTag(s.tag).filter(([campo]) => !usadas.has(s.tag.toUpperCase() + '|' + campo));
     return ops.length ? `<optgroup label="${escHtml(s.short + ' · ' + s.desc)}">${ops.map(([campo, l]) => `<option value="${escHtml(s.tag + '|' + campo + '|' + s.short + ' · ' + l)}">${escHtml(s.short + ' · ' + l)}</option>`).join('')}</optgroup>` : '';
   }).join('');
-  return `<tr class="ed-agregar"><td colspan="${cols}" style="text-align:left;background:#fff7ed;"><select class="ed-sel" onclick="event.stopPropagation()" onchange="tablaAgregar('${escHtml(jsStr(tag))}', this.value)">
+  return `<tr class="ed-agregar"><td colspan="${cols}" style="text-align:left;background:#eef6fc;"><select class="ed-sel" onclick="event.stopPropagation()" onchange="tablaAgregar('${escHtml(jsStr(tag))}', this.value)">
       <option value="">+ Agregar fila…</option>${propias.length ? `<optgroup label="Variables de esta señal">${propias.map(([, l]) => `<option value="${escHtml('=' + l)}">${escHtml(l)}</option>`).join('')}</optgroup>` : ''}${otras}</select>
     ${configTabla(tag) ? `<button type="button" class="link-btn" onclick="tablaOriginal('${escHtml(jsStr(tag))}')">Volver a la tabla original</button>` : ''}</td></tr>`;
 }

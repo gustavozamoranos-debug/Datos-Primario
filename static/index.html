@@ -6,32 +6,40 @@
 <title>Monitoreo Chancado Primario</title>
 <style>
   :root {
-    --bg: #f1f5f9;
+    --bg: #f7f9f9;
+    --panel: #ffffff;
     --card: #ffffff;
-    --border: #e2e8f0;
-    --primary: #f97316;
-    --text: #1e293b;
-    --muted: #64748b;
+    --border: #dfe5e8;
+    --primary: #1672b8;      /* texto, bordes y casillas */
+    --primary-f: #1672b8;    /* fondos con texto blanco */
+    --text: #0f1419;
+    --muted: #536471;
     --ok: #22c55e;
     --warn: #f59e0b;
     --crit: #ef4444;
   }
+  /* Modo oscuro, paleta de Twitter: «Dim» (azul) y «Lights out» (negro). Los demás colores los adapta el script TEMA */
+  :root[data-tema="dim"] { color-scheme: dark; --bg: #15202b; --panel: #15202b; --card: #1c2938; --border: #38444d; --primary: #1d9bf0; --text: #f7f9f9; --muted: #8b98a5; }
+  :root[data-tema="negro"] { color-scheme: dark; --bg: #000000; --panel: #000000; --card: #101214; --border: #2f3336; --primary: #1d9bf0; --text: #e7e9ea; --muted: #8b9096; }
   * { box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); margin: 0; color: var(--text); }
-  header { background: white; border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 16px; position: relative; z-index: 1200; }
   header h1 { margin: 0; font-size: 1.25rem; }
   .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   select, button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: white; font-size: 0.9rem; }
-  button { background: var(--primary); color: white; border: none; cursor: pointer; }
+  button { background: var(--primary-f); color: white; border: none; cursor: pointer; }
   button:hover { opacity: 0.9; }
   .info { font-size: 0.85rem; color: var(--muted); }
-  .layout { display: flex; height: calc(100vh - 70px); }
-  .sidebar { width: 280px; background: white; border-right: 1px solid var(--border); overflow-y: auto; padding: 12px; }
-  .main { flex: 1; overflow-y: auto; padding: 16px; }
+  body:not(.modo-movil) { height: 100vh; display: flex; flex-direction: column; }
+  header, #status { flex: none; }
+  .layout { display: flex; flex: 1; min-height: 0; }
+  .sidebar { width: 280px; flex: none; background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 12px; }
+  .main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px; }
+  #titulo { margin: 0 0 14px; font-size: 1.4rem; font-weight: 600; letter-spacing: -0.01em; }
   .sensor-item { padding: 10px 12px; border-radius: 8px; margin-bottom: 6px; cursor: pointer; border: 1px solid transparent; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .sensor-item { border-width: 2px; }
-  .sensor-item:hover { background: #fff7ed; }
-  .sensor-item.active { background: #fff7ed; border-color: var(--primary); }
+  .sensor-item:hover { background: #eef6fc; }
+  .sensor-item.active { background: #eef6fc; border-color: var(--primary); }
   .si-aviso { flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid #93c5fd; border-radius: 6px; background: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; opacity: .45; }
   .si-aviso svg { width: 16px; height: 16px; }
   .sensor-item:hover .si-aviso, .si-aviso:focus-visible { opacity: 1; }
@@ -79,7 +87,7 @@
   .metric .value { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
   .hours-table { table-layout: auto; }
   .hours-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 12px; table-layout: fixed; }
-  .hours-table td[onclick]:hover { outline: 1px solid #f97316; }
+  .hours-table td[onclick]:hover { outline: 1px solid #1672b8; }
   .hours-table th, .hours-table td { border: 1px solid var(--border); padding: 6px 4px; text-align: center; }
   .hours-table th:first-child, .hours-table td:first-child { overflow: visible; }
   .hours-table th { background: #f8fafc; position: relative; }
@@ -107,25 +115,25 @@
   .excel-dropdown-item input { accent-color: var(--primary); }
   .excel-dropdown-sep { border-top: 1px solid var(--border); margin: 4px 0; }
   .spark { height: 40px; display: flex; align-items: end; gap: 2px; margin-top: 8px; }
-  .spark div { flex: 1; background: var(--primary); border-radius: 2px 2px 0 0; opacity: 0.7; }
+  .spark div { flex: 1; background: var(--primary-f); border-radius: 2px 2px 0 0; opacity: 0.7; }
   #status:empty { display: none; }
   #status { padding: 8px 20px; background: #fffbeb; color: #92400e; font-size: 0.85rem; text-align: center; }
 
 .resumen-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .resumen-table th, .resumen-table td { border: 1px solid var(--border); padding: 6px 10px; }
-.resumen-table th { background: #f97316; color: #fff; font-weight: 600; }
+.resumen-table th { background: #f8fafc; color: var(--muted); font-weight: 600; }
 .resumen-table td:first-child { text-align: left; width: 40%; }
 .resumen-table td:nth-child(2) { text-align: right; width: 25%; }
 .resumen-table td:nth-child(3) { text-align: left; width: 35%; color: var(--muted); }
 
 /* Filtros del panel izquierdo */
-.sidebar-filters { position: sticky; top: -12px; background: white; z-index: 5; padding: 0 0 8px 0; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.sidebar-filters { position: sticky; top: -12px; background: var(--panel); z-index: 5; padding: 0 0 8px 0; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
 .sidebar-filters input[type=search] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem; }
-.sidebar-filters input[type=search]:focus { outline: 2px solid #fed7aa; border-color: var(--primary); }
+.sidebar-filters input[type=search]:focus { outline: 2px solid #9ccbee; border-color: var(--primary); }
 .filter-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; user-select: none; color: var(--muted); }
 .chip input { accent-color: var(--primary); margin: 0; }
-.chip.on { background: #fff7ed; border-color: var(--primary); color: var(--text); }
+.chip.on { background: #eef6fc; border-color: var(--primary); color: var(--text); }
 .sel-info { font-size: 0.75rem; color: var(--muted); margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .link-btn { background: none; color: var(--primary); border: none; padding: 0; font-size: 0.75rem; cursor: pointer; text-decoration: underline; }
 .category-header { flex-wrap: wrap; row-gap: 4px; }
@@ -141,7 +149,7 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .run-on { background: #dcfce7; color: #166534; } .run-on .run-dot { background: #22c55e; }
 .run-off { background: #fee2e2; color: #991b1b; } .run-off .run-dot { background: #ef4444; }
 .run-nd { background: #f1f5f9; color: #64748b; } .run-nd .run-dot { background: #94a3b8; }
-.card-enfocada { box-shadow: 0 0 0 3px #f97316; transition: box-shadow .3s; }
+.card-enfocada { box-shadow: 0 0 0 3px #1672b8; transition: box-shadow .3s; }
 .panel-alarmas tbody tr:hover td { filter: brightness(0.95); }
 .pa-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .pa-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -154,8 +162,8 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .pa-eq-head .pa-warn { background: #FFEB9C; color: #9C5700; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
 .pa-eq-head button { margin-left: auto; font-size: 0.75rem; padding: 3px 8px; }
 .pa-eq table.hours-table { margin-top: 6px; font-size: 0.8rem; table-layout: auto; width: 100%; }
-.pa-eq table.hours-table th:first-child, .pa-eq table.hours-table td:first-child { width: 1%; white-space: nowrap; padding: 4px 6px; }
-.pa-eq table.hours-table td, .pa-eq table.hours-table th { padding: 4px 6px; }
+.pa-eq table.hours-table th:first-child, .pa-eq table.hours-table td:first-child { width: 1%; white-space: nowrap; padding: 4px; }
+.pa-eq table.hours-table td, .pa-eq table.hours-table th { padding: 4px; }
 .pa-eq table.hours-table td:nth-child(2) { white-space: nowrap; }
 .pa-eq table.hours-table td:nth-child(5), .pa-eq table.hours-table td:nth-child(6) { white-space: nowrap; width: 1%; }
 .panel-alarmas.alarmas td:nth-child(4) { white-space: nowrap; width: 1%; }
@@ -371,10 +379,10 @@ button.av-inf { font-size: 0.78rem; padding: 3px 8px; background: #eff6ff; color
 .btn-vista-movil { display: none; }
 @media (max-width: 760px) { .btn-vista-movil { display: inline-block; } }
 body.es-celular .btn-vista-movil { display: inline-block; }
-body.modo-movil { background: #f1f5f9; }
+body.modo-movil { background: var(--bg); }
 body.modo-movil > header, body.modo-movil > #status, body.modo-movil > .layout { display: none !important; }
 body.modo-movil #movilApp { display: block; max-width: 640px; margin: 0 auto; padding: 0 10px 40px; font-size: 15px; }
-.mv-head { position: sticky; top: 0; z-index: 5; background: #f1f5f9; display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 8px; gap: 8px; }
+.mv-head { position: sticky; top: 0; z-index: 5; background: var(--bg); display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 8px; gap: 8px; }
 .mv-titulo { font-size: 1.15rem; font-weight: 700; }
 .mv-acciones { display: flex; gap: 6px; }
 .mv-acciones button { padding: 8px 12px; font-size: 0.9rem; }
@@ -416,7 +424,7 @@ body.modo-movil #movilApp { display: block; max-width: 640px; margin: 0 auto; pa
 .mv-error { color: #b91c1c; margin: 4px 12px 12px; }
 .mv-tabs { display: flex; gap: 6px; margin: 2px 0 4px; }
 .mv-tabs button { flex: 1; background: #fff; color: var(--text); border: 1px solid var(--border); padding: 9px; font-size: 0.95rem; font-weight: 600; }
-.mv-tabs button.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+.mv-tabs button.activo { background: var(--primary-f); color: #fff; border-color: var(--primary); }
 #mvResumen { display: none; }
 body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEstado { display: none; }
 .mv-res-ctl { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -434,25 +442,53 @@ body.mv-pant-resumen #mvResumen { display: block; } body.mv-pant-resumen #mvEsta
 #mvResumen .hours-table.resumen-auto td:nth-child(2), #mvResumen .hours-table.resumen-auto td:nth-child(3) { white-space: nowrap; }
 #mvResumen .resumen-con-peaks { display: block; }
 #mvResumen .resumen-con-peaks > div { min-width: 0; }
-/* Encabezado: una sola acción destacada (Panel de alarmas); las demás vistas como botones secundarios.
-   La vista abierta se marca con el color principal. */
-header .controls button { background: #fff; color: var(--text, #1e293b); border: 1px solid var(--border); }
-header .controls button:hover { background: #fff7ed; opacity: 1; }
-header .controls button.view-active { background: var(--primary); color: #fff; border-color: var(--primary); outline: none; }
-/* Pestañas de paneles: todas iguales en reposo. Con pendientes toman un tinte suave de su color
-   (alarmas críticas rojo, problemas de señal índigo, avisos azul) y la pestaña abierta va rellena. */
-header .controls button.con-alarmas { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; font-weight: 600; }
-header .controls button.con-problemas { background: #eef2ff; color: #4338ca; border-color: #a5b4fc; }
-header .controls button.con-avisos { background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; }
-header .controls #btnAlarmas.view-active { background: #dc2626; border-color: #dc2626; color: #fff; }
-header .controls #btnSenal.view-active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
-header .controls #btnAvisos.view-active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+/* Encabezado en una línea: filtros, último dato, alarmas y un menú con las demás secciones */
+header .controls { gap: 8px 16px; }
+.ctl { display: flex; flex-direction: column; gap: 1px; font-size: 0.72rem; color: var(--muted); }
+.ctl select { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text); font-size: 0.9rem; font-weight: 500; padding: 4px 2px; }
+.ctl #area { width: 130px; } .ctl #equipo { width: 200px; }
+.ctl select option { background: var(--card); color: var(--text); }
+.ctl-aire { flex: 1; }
+header button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 8px; font-weight: 500; white-space: nowrap; }
+header button:hover { background: #f1f5f9; opacity: 1; }
+header button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+header button .cnt { font-weight: 600; font-variant-numeric: tabular-nums; }
+header #btnAlarmas.con-alarmas { color: #b91c1c; }
+header #btnAlarmas.view-active { border-color: currentColor; }
+header #btnMenu { border-color: var(--border); }
+header #btnMenu.en-seccion { border-color: var(--primary); color: var(--primary); }
+header #btnMenu .punto { width: 8px; height: 8px; border-radius: 50%; background: #dc2626; display: none; }
+header #btnMenu.con-alarmas .punto { display: inline-block; }
+.menu-caja { position: relative; }
+#menuPanel { display: none; position: absolute; right: 0; top: calc(100% + 8px); width: min(600px, calc(100vw - 32px)); max-height: calc(100vh - 90px); overflow-y: auto; padding: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.22); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 8px; align-items: start; }
+#menuPanel.abierto { display: grid; }
+#menuPanel h2 { margin: 10px 12px 2px; font-size: 0.74rem; font-weight: 500; color: var(--muted); }
+#menuPanel button { width: 100%; min-height: 42px; gap: 12px; text-align: left; font-weight: 400; }
+#menuPanel button > svg { color: var(--muted); }
+#menuPanel button .txt { flex: 1; }
+#menuPanel button .cnt { color: var(--muted); font-size: 0.82rem; }
+#menuPanel button.con-alarmas .cnt { color: #dc2626; }
+#menuPanel button.view-active { background: #f1f5f9; font-weight: 600; outline: none; }
+.menu-tema { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); margin-top: 8px; padding: 12px 12px 6px; font-size: 0.9rem; }
+.tema-op { display: grid; grid-template-columns: repeat(3, minmax(84px, 1fr)); gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; }
+#menuPanel .tema-op button, .tema-op button { justify-content: center; text-align: center; min-height: 34px; padding: 4px 8px; background: transparent; color: var(--text); border: 0; border-radius: 7px; font-weight: 500; }
+#menuPanel .tema-op button[aria-pressed="true"], .tema-op button[aria-pressed="true"] { background: var(--primary-f); color: #fff; }
+.mv-tema { margin: 22px 4px 0; } .mv-tema .tema-op { margin-top: 6px; background: var(--card); } .mv-tema button { min-height: 44px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+:where(:root[data-tema]) :where(input:not([type=checkbox]):not([type=radio]), textarea) { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+/* Tablas: solo líneas horizontales */
+.hours-table th, .hours-table td, .resumen-table th, .resumen-table td { border-left: 0; border-right: 0; }
+.hours-table thead th { font-weight: 600; }
+.hours-table { font-variant-numeric: tabular-nums; }
+:root[data-tema] .cz-crit .pa-sub, :root[data-tema] .cz-warn .pa-sub, :root[data-tema] .mv-senal .mv-al-sub, :root[data-tema] .mv-alarma .mv-al-sub { color: var(--text); }
+:root[data-tema] .panel-alarmas tbody tr:hover td { filter: brightness(1.15); }
+#piLimBtn.on { background: #fee2e2; }
 /* Frescura del último dato */
-.frescura { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; }
+.frescura { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 0.82rem; }
 .frescura::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
-.frescura-verde { background: #dcfce7; color: #166534; } .frescura-verde::before { background: #16a34a; }
-.frescura-naranja { background: #ffedd5; color: #9a3412; } .frescura-naranja::before { background: #f97316; }
-.frescura-rojo { background: #fee2e2; color: #991b1b; font-weight: 600; } .frescura-rojo::before { background: #dc2626; }
+.frescura-verde { color: var(--muted); } .frescura-verde::before { background: #16a34a; }
+.frescura-naranja { color: #9a3412; font-weight: 600; } .frescura-naranja::before { background: #f97316; }
+.frescura-rojo { color: #b91c1c; font-weight: 600; } .frescura-rojo::before { background: #dc2626; }
 /* Resumen de turno compacto */
 .sin-datos-turno { margin: 16px 0 4px; color: var(--muted); font-size: 0.85rem; line-height: 1.5; }
 .sin-datos-turno span { white-space: nowrap; }
@@ -468,14 +504,14 @@ body.modo-movil .hours-table.resumen-auto td:nth-child(2) { font-size: 1.05rem; 
 body.modo-movil .hours-table.resumen-auto td:nth-child(3) { font-size: 0.75rem; color: var(--muted); text-align: right; }
 body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 /* Modo edición de límites de alarma */
-#btnEditar.on { background: #f97316; color: #fff; }
-.lim-banner { background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; font-size: 0.78rem; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+header #btnEditar.on { background: #1672b8; color: #fff; }
+.lim-banner { background: #eef6fc; border: 1px solid #9ccbee; border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; font-size: 0.78rem; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .sensor-item:has(.lim-edit) { flex-wrap: wrap; }
-.lim-edit { flex: 1 1 100%; order: 9; box-sizing: border-box; margin-top: 6px; padding: 6px; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 6px; cursor: default; font-size: 0.75rem; }
+.lim-edit { flex: 1 1 100%; order: 9; box-sizing: border-box; margin-top: 6px; padding: 6px; background: #eef6fc; border: 1px dashed #9ccbee; border-radius: 6px; cursor: default; font-size: 0.75rem; }
 .lim-campos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-.lim-campos label { display: flex; flex-direction: column; font-weight: 600; color: #9a3412; }
+.lim-campos label { display: flex; flex-direction: column; font-weight: 600; color: #0f5c96; }
 .lim-campos input { width: 100%; box-sizing: border-box; padding: 4px; font-size: 0.85rem; }
-.lim-campos input.editado { border-color: #f97316; background: #ffedd5; }
+.lim-campos input.editado { border-color: #1672b8; background: #dceefb; }
 .lim-acc { display: flex; gap: 6px; align-items: center; margin-top: 5px; flex-wrap: wrap; }
 .lim-acc button { font-size: 0.72rem; padding: 2px 8px; }
 .lim-acc button.sec { background: #64748b; }
@@ -519,35 +555,140 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 .rg-fila input[type=text] { width: 62px !important; margin: 0 !important; }
 @media (max-width: 640px) { .rg-cond { grid-template-columns: 1fr 80px 30px; } .rg-cond > :first-child { grid-column: 1 / -1; } }
 </style>
+<script>
+/* TEMA: apariencia clara, «dim» (azul oscuro) o «negro». Adapta los colores de la hoja de estilos según su papel (fondo, texto
+   o borde), así una regla nueva con un color fijo también sirve en modo oscuro. Los colores escritos dentro de las plantillas
+   se cubren con la lista EN_LINEA. No cambia los gráficos PI ni los informes; las capturas se generan siempre en claro. */
+const TEMA = (() => {
+  const NOMBRES = { claro: 'Claro', dim: 'Azul', negro: 'Negro' };
+  const P = { dim: { card: [28, 41, 56], alto: '#22303c', mas: '#2c3b49', linea: '#38444d', texto: '#f7f9f9', suave: '#8b98a5' },
+              negro: { card: [16, 18, 20], alto: '#16181c', mas: '#202327', linea: '#2f3336', texto: '#e7e9ea', suave: '#8b9096' } };
+  const EN_LINEA = '#FFC7CE #FFEB9C #9C0006 #9C5700 #fffbeb #b91c1c #64748b #fff #f8fafc #b45309 #15803d #78716c #9ca3af #6b7280 #2563eb #1e293b #f1f5f9 #cbd5e1 #475569 #334155 #dcfce7 #166534 #e2e8f0 #fee2e2 #eef6fc #1e3a8a #16a34a #9333ea #ea580c #0f766e #db2777 #a16207 #0891b2 #dc2626 #8b5cf6 #3b82f6 #ef4444'.split(' ');
+  let originales = null, actual = 'claro';
+  const rgb = t => {
+    if (t === 'white') return [255, 255, 255, 1];
+    if (t === 'black') return [0, 0, 0, 1];
+    let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(t);
+    if (m) { const h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1]; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)).concat(1); }
+    m = /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/.exec(t);
+    return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null;
+  };
+  const hsl = ([r, g, b]) => {
+    r /= 255; g /= 255; b /= 255;
+    const M = Math.max(r, g, b), m = Math.min(r, g, b), c = M - m, l = (M + m) / 2;
+    const h = !c ? 0 : 60 * (M === r ? ((g - b) / c + 6) % 6 : M === g ? (b - r) / c + 2 : (r - g) / c + 4);
+    return { h, l, c, s: c ? c / (1 - Math.abs(2 * l - 1)) : 0 };
+  };
+  const deHsl = (h, s, l) => [0, 8, 4].map(n => { const k = (n + h / 30) % 12; return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))); });
+  const txt = v => `rgb(${v.map(Math.round).join(', ')})`;
+  const mezcla = (a, b, f) => txt(a.map((x, i) => x + (b[i] - x) * f));
+  const gris = x => x.c < 0.02 || (x.h > 195 && x.h < 235 && x.c < 0.17 && !(x.l > 0.95 && x.c > 0.05));
+  function color(t, papel, tema) {
+    const v = rgb(t), p = P[tema];
+    if (!v || !p || v[3] < 1) return t;
+    const x = hsl(v), g = gris(x);
+    if (papel === 'fondo') {
+      if (x.l < 0.62) return g && x.l > 0 && x.l < 0.2 ? p.linea : t;       // ya es oscuro o de acento
+      if (g) return x.l > 0.995 ? txt(p.card) : x.l > 0.955 ? p.alto : x.l > 0.8 ? p.mas : p.linea;
+      return x.l > 0.75 ? mezcla(p.card, deHsl(x.h, 0.75, 0.5), Math.min(0.24, 0.08 + (1 - x.l) * 1.1)) : t;
+    }
+    if (papel === 'borde') {
+      if (g) return x.l > 0.7 ? p.linea : '#536471';
+      return x.l > 0.6 ? mezcla(p.card, deHsl(x.h, 0.75, 0.5), 0.45) : t;
+    }
+    if (papel === 'linea' && g && x.l > 0.7) return p.linea;
+    if (g) return x.l < 0.42 ? p.texto : x.l < 0.68 ? p.suave : t;          // texto
+    return x.l < 0.68 ? txt(deHsl(x.h, Math.min(x.s, 0.9), 0.73)) : t;
+  }
+  const papelDe = k => k === 'color' || k === 'fill' ? 'texto' : k === 'background-color' ? 'fondo' : k === 'stroke' ? 'linea' : /^(border|outline).*color$/.test(k) ? 'borde' : '';
+  function leerHoja() {
+    originales = [];
+    const ver = reglas => { for (const r of reglas) {
+      if (r.style) for (const k of r.style) {
+        const papel = papelDe(k), v = papel && r.style.getPropertyValue(k);
+        if (v && rgb(v)) originales.push([r.style, k, v, r.style.getPropertyPriority(k), papel]);
+      }
+      if (r.cssRules && r.cssRules.length) ver(r.cssRules);
+    } };
+    ver(document.querySelector('style').sheet.cssRules);
+  }
+  function enLinea(tema) {
+    const con = (k, c) => [`[style^="${k}:${c};" i]`, `[style*=";${k}:${c};" i]`, `[style$=";${k}:${c}" i]`, `[style="${k}:${c}" i]`];
+    const svg = 'svg[style*="background:#fff;" i]';   // gráficos de las alarmas inteligentes y del primario
+    return EN_LINEA.map(c => {
+      const regla = (sel, prop, papel) => { const n = color(c, papel, tema); return n === c ? '' : `${sel}{${prop}:${n}!important}`; };
+      return regla(con('background', c).join(), 'background-color', 'fondo') + regla(con('color', c).join(), 'color', 'texto') + regla(con('border-color', c).join(), 'border-color', 'borde')
+        + regla(`[style*="border:1px solid ${c};" i]`, 'border-color', 'borde') + regla(`${svg} [fill="${c}" i]`, 'fill', 'texto') + regla(`${svg} [stroke="${c}" i]`, 'stroke', 'linea');
+    }).join('\n');
+  }
+  function aplicar(tema) {
+    actual = P[tema] ? tema : 'claro';
+    const raiz = document.documentElement;
+    if (actual === 'claro') raiz.removeAttribute('data-tema'); else raiz.setAttribute('data-tema', actual);
+    if (!originales) { if (actual === 'claro') return; leerHoja(); }
+    originales.forEach(([st, k, v, prio, papel]) => st.setProperty(k, color(v, papel, actual), prio));
+    let h = document.getElementById('temaEnLinea');
+    if (!h) { h = document.createElement('style'); h.id = 'temaEnLinea'; document.head.appendChild(h); }
+    h.textContent = actual === 'claro' ? '' : enLinea(actual);
+  }
+  const marcar = () => document.querySelectorAll('.tema-op button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tema === actual));
+  try { aplicar(localStorage.getItem('tema') || 'claro'); } catch (e) { aplicar('claro'); }
+  return {
+    botones: () => `<div class="tema-op" role="group" aria-label="Apariencia">${Object.entries(NOMBRES).map(([k, n]) => `<button type="button" data-tema="${k}" aria-pressed="${k === actual}" onclick="TEMA.elegir('${k}')">${n}</button>`).join('')}</div>`,
+    elegir(t) { try { localStorage.setItem('tema', t); } catch (e) { /* sin almacenamiento: dura hasta recargar */ } aplicar(t); marcar(); if (typeof mvTrend !== 'undefined' && mvTrend) mvDibujarTrend(); },
+    color: (c, papel) => color(c, papel, actual),
+    // Ejecuta f con la apariencia clara (capturas) y vuelve a la elegida; una cortina evita el destello
+    async enClaro(f) {
+      const t = actual;
+      if (t === 'claro') return f();
+      const tapa = document.createElement('div');
+      tapa.style.cssText = `position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;font-size:1rem;background-color:${txt(P[t].card)};color:${P[t].texto}`;
+      tapa.textContent = 'Generando imagen…';
+      document.body.appendChild(tapa);
+      try { aplicar('claro'); return await f(); } finally { aplicar(t); tapa.remove(); }
+    },
+  };
+})();
+</script>
 </head>
 <body>
 <div id="movilApp"><div id="mvTop"></div><div id="mvEstado"></div><div id="mvResumen"><div id="mvResCtl"></div></div></div>
 <header>
-  <div>
-    <h1 id="titulo">Monitoreo Chancado Primario</h1>
-  </div>
   <div class="controls">
-    <label>Sección: <select id="area" onchange="setArea(this.value)"></select></label>
-    <label>Equipo: <select id="equipo" onchange="setEquipo(this.value)"></select></label>
-    <label>Fecha: <select id="fecha"><option value="">-- Selecciona --</option></select></label>
-    <label>Turno: 
-      <select id="turno">
+    <label class="ctl">Sección<select id="area" onchange="setArea(this.value)"></select></label>
+    <label class="ctl">Equipo<select id="equipo" onchange="setEquipo(this.value)"></select></label>
+    <label class="ctl">Fecha<select id="fecha"><option value="">-- Selecciona --</option></select></label>
+    <label class="ctl">Turno<select id="turno">
         <option value="TA">TA (07:00-19:00)</option>
         <option value="TB" selected>TB (19:00-07:00)</option>
-      </select>
-    </label>
-    <button id="btnResumen" type="button">Ver Resumen Turno</button>
-    <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas">Panel de alarmas</button>
-    <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
-    <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
-    <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
-    <button id="btnCorazas" type="button" title="Desgaste de corazas de los chancadores secundarios y terciarios y fecha proyectada de cambio">Corazas</button>
-    <button id="btnCintas" type="button" title="Plan de cambio de cintas: mes, meses de uso frente a su frecuencia y horas que toma">Cintas</button>
-    <button id="btnPolines" type="button" title="Monitoreo semanal de polines: resumen por zona y polines críticos (P1) por correa">Polines</button>
-    <button id="btnReglas" type="button" title="Alarmas que combinan variables y se aplican a varios equipos, y ajustes de las alarmas inteligentes">Alarmas inteligentes</button>
-    <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Modo edición</button>
-    <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
-    <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
+      </select></label>
+    <span class="ctl-aire"></span>
+    <span class="info frescura" id="frescura" title="Hora del último dato recibido"><span>Último dato: <span id="ultimo">-</span></span></span>
+    <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span class="txt">Panel de alarmas</span></button>
+    <span id="edicionFuera"></span>
+    <div class="menu-caja">
+      <button type="button" id="btnMenu" aria-expanded="false" aria-controls="menuPanel" onclick="menuAbrir()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg><span class="txt">Menú</span><span class="punto" title="Hay corazas por cambiar"></span></button>
+      <div id="menuPanel">
+        <div><h2>Operación</h2>
+          <button id="btnEquipos" type="button" title="Gráfico y tablas por hora de los sensores" onclick="setView('tabla')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5M3 19h18M7 15l4-5 3 3 5-7"/></svg><span class="txt">Equipos y tendencias</span></button>
+          <button id="btnResumen" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg><span class="txt">Resumen de turno</span></button>
+          <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-5 8v8H9v-8z"/></svg><span class="txt">Primario: eventos y estándares</span></button>
+          <h2>Señales</h2>
+          <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg><span class="txt">Problemas de señal</span></button>
+          <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h5"/></svg><span class="txt">Avisos abiertos</span></button>
+        </div>
+        <div><h2>Mantenimiento</h2>
+          <button id="btnCorazas" type="button" title="Desgaste de corazas de los chancadores secundarios y terciarios y fecha proyectada de cambio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6z"/></svg><span class="txt">Corazas</span></button>
+          <button id="btnCintas" type="button" title="Plan de cambio de cintas: mes, meses de uso frente a su frecuencia y horas que toma"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12a4 4 0 0 1 0 8H6a4 4 0 0 1 0-8zM6 12h.01M18 12h.01"/></svg><span class="txt">Cintas</span></button>
+          <button id="btnPolines" type="button" title="Monitoreo semanal de polines: resumen por zona y polines críticos (P1) por correa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg><span class="txt">Polines</span></button>
+          <h2>Configuración</h2>
+          <button id="btnReglas" type="button" title="Alarmas que combinan variables y se aplican a varios equipos, y ajustes de las alarmas inteligentes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.5 1 2.5h6c0-1 .3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span class="txt">Alarmas inteligentes</span></button>
+          <span id="edicionMenu"><button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span class="txt">Modo edición</span></button></span>
+          <button type="button" class="btn-vista-movil" onclick="irVistaMovil()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v18H8zM11 18h2"/></svg><span class="txt">Vista celular</span></button>
+        </div>
+        <div class="menu-tema"><span>Apariencia</span><span id="menuTema"></span></div>
+      </div>
+    </div>
   </div>
 </header>
 <div id="status">Selecciona una fecha para comenzar.</div>
@@ -565,6 +706,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <div id="sensorList"></div>
   </div>
   <div class="main" id="mainWrap">
+    <h1 id="titulo">Monitoreo Chancado Primario</h1>
     <div id="turnoComp"></div>
     <div id="piTrend" class="pi-card"></div>
     <div id="main">
@@ -686,6 +828,37 @@ function saveSelection() {
   localStorage.setItem(claveSeleccion(equipoId), JSON.stringify([...selectedTags]));
 }
 
+// Botón del encabezado: conserva su ícono y separa el contador «Corazas (1)»
+function btnTexto(b, txt) {
+  const m = /^(.*) \((\d+)\)$/.exec(txt), t = b.querySelector('.txt');
+  let c = b.querySelector('.cnt');
+  t.textContent = m ? m[1] : txt;
+  if (m && !c) { c = document.createElement('span'); c.className = 'cnt'; b.appendChild(c); }
+  if (c) { if (m) c.textContent = m[2]; else c.remove(); }
+  menuActualizar();
+}
+// El botón «Menú» dice la sección abierta y avisa con un punto rojo si algo dentro lo requiere
+function menuActualizar() {
+  const b = document.getElementById('btnMenu'), act = document.querySelector('#menuPanel button.view-active:not(#btnEquipos)');
+  b.querySelector('.txt').textContent = act ? act.querySelector('.txt').textContent : 'Menú';
+  b.classList.toggle('en-seccion', !!act);
+  b.classList.toggle('con-alarmas', !!document.querySelector('#menuPanel button.con-alarmas'));
+}
+function menuAbrir(abrir) {
+  const p = document.getElementById('menuPanel'), si = abrir == null ? !p.classList.contains('abierto') : abrir;
+  p.classList.toggle('abierto', si);
+  document.getElementById('btnMenu').setAttribute('aria-expanded', si);
+}
+document.getElementById('menuTema').innerHTML = TEMA.botones();
+document.addEventListener('click', ev => {
+  if (!ev.target.closest('.menu-caja')) menuAbrir(false);
+  else if (ev.target.closest('#menuPanel button') && !ev.target.closest('.tema-op')) menuAbrir(false);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape' || !document.getElementById('menuPanel').classList.contains('abierto')) return;
+  menuAbrir(false); document.getElementById('btnMenu').focus();
+});
+
 function setView(mode) {
   viewMode = mode;
   summaryMode = mode === 'resumen';
@@ -698,6 +871,8 @@ function setView(mode) {
   document.getElementById('btnCintas').classList.toggle('view-active', mode === 'cintas');
   document.getElementById('btnPolines').classList.toggle('view-active', mode === 'polines');
   document.getElementById('btnReglas').classList.toggle('view-active', mode === 'reglas');
+  document.getElementById('btnEquipos').classList.toggle('view-active', mode === 'tabla');
+  menuActualizar();
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
   renderSensorList();
@@ -2069,7 +2244,8 @@ function actualizarBotonEdicion() {
   const b = document.getElementById('btnEditar');
   if (!b) return;
   b.classList.toggle('on', modoEdicion);
-  b.textContent = modoEdicion ? '✏️ Salir de edición' : '🔒 Modo edición';
+  btnTexto(b, modoEdicion ? 'Salir de edición' : 'Modo edición');
+  document.getElementById(modoEdicion ? 'edicionFuera' : 'edicionMenu').appendChild(b);   // en edición queda a la vista
 }
 function botonEdicion() {
   if (modoEdicion) { salirEdicion(); return; }
@@ -3121,7 +3297,7 @@ function piPintarBotonLimites() {
   const b = document.getElementById('piLimBtn');
   if (!b) return;
   b.textContent = piLimites ? 'Ocultar alarmas/trip' : 'Mostrar alarmas/trip';
-  b.style.background = piLimites ? '#fee2e2' : '#e5e7eb';
+  b.classList.toggle('on', piLimites);
 }
 function piToggleLimites() { piLimites = !piLimites; piGuardar(); piPintarBotonLimites(); dibujarPI(); }
 
@@ -3268,7 +3444,7 @@ async function capturarVistaEquipo() {
   if (capOcupado) return;
   const btn = document.getElementById('piCamBtn');
   capOcupado = true; if (btn) btn.classList.add('ocupado');
-  const promesa = capGenerarImagen();
+  const promesa = TEMA.enClaro(capGenerarImagen);
   try {
     const tactil = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (!tactil && navigator.clipboard && window.ClipboardItem) {
@@ -3934,7 +4110,7 @@ async function cargarAlarmasGlobal() {
   }
   const b = document.getElementById('btnAlarmas');
   if (b) {
-    b.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+    btnTexto(b, alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas');
     b.classList.toggle('con-alarmas', alarmasGlobal.some(a => a.st === 'crit'));
   }
   if (viewMode === 'alarmas') renderPanelAlarmas();
@@ -5795,7 +5971,7 @@ function actualizarBotonSenal() {
   const b = document.getElementById('btnSenal');
   if (!b) return;
   const l = senalGlobal().filter(a => a.st !== 'hist');   // activos ahora
-  b.textContent = l.length ? `Problemas de señal (${l.length})` : 'Problemas de señal';
+  btnTexto(b, l.length ? `Problemas de señal (${l.length})` : 'Problemas de señal');
   b.classList.toggle('con-problemas', l.length > 0);
 }
 function renderPanelSenal() {
@@ -5959,7 +6135,7 @@ function aplicarFeedbackLocal(f) {
   }
   alarmasGlobal = alarmasGlobal.filter(a => a.desdeSenal ? !(String(a.tagFb).toUpperCase() === T && f.regla === 'a_alarmas' && f.veredicto === 'reactivar') : !alarmaDescartada(a));
   const b = document.getElementById('btnAlarmas');
-  if (b) b.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+  if (b) btnTexto(b, alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas');
   actualizarBotonSenal();
   renderSensorList();
   if (viewMode === 'senal') renderPanelSenal();
@@ -6071,13 +6247,13 @@ async function cargarAvisos() {
 function avisosRefrescar() {
   const b = document.getElementById('btnAvisos');
   if (b) {
-    b.textContent = avisosAbiertos.length ? `Avisos abiertos (${avisosAbiertos.length})` : 'Avisos abiertos';
+    btnTexto(b, avisosAbiertos.length ? `Avisos abiertos (${avisosAbiertos.length})` : 'Avisos abiertos');
     b.classList.toggle('con-avisos', avisosAbiertos.length > 0);
   }
   const antes = alarmasGlobal.length;
   alarmasGlobal = alarmasGlobal.filter(a => !alarmaConAviso(a));
   const ba = document.getElementById('btnAlarmas');
-  if (ba && antes !== alarmasGlobal.length) ba.textContent = alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas';
+  if (ba && antes !== alarmasGlobal.length) btnTexto(ba, alarmasGlobal.length ? `Panel de alarmas (${alarmasGlobal.length})` : 'Panel de alarmas');
   actualizarBotonSenal();
   renderSensorList();
   if (['senal', 'alarmas', 'avisos'].includes(viewMode)) renderCurrentView();
@@ -7117,7 +7293,7 @@ function mvDibujarTrend() {
   const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
   const L = 40, R = 8, Tp = 8, B = 20, w = W - L - R, h = H - Tp - B;
   const x = t => L + (t - desde) / (hasta - desde) * w, y = v => Tp + (hi - v) / (hi - lo) * h;
-  g.font = '10px system-ui, sans-serif'; g.fillStyle = '#64748b'; g.strokeStyle = '#e2e8f0'; g.lineWidth = 1;
+  g.font = '10px system-ui, sans-serif'; g.fillStyle = TEMA.color('#64748b', 'texto'); g.strokeStyle = TEMA.color('#e2e8f0', 'linea'); g.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const v = lo + (hi - lo) * i / 4, yy = y(v);
     g.beginPath(); g.moveTo(L, yy); g.lineTo(W - R, yy); g.stroke();
@@ -7129,11 +7305,11 @@ function mvDibujarTrend() {
     g.fillText(`${pad2(d.getHours())}:${pad2(d.getMinutes())}`, Math.min(Math.max(x(t), L + 12), W - R - 14), H - 6);
   }
   lims.forEach(l => { if (l.v < lo || l.v > hi) return; g.strokeStyle = l.col; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(L, y(l.v)); g.lineTo(W - R, y(l.v)); g.stroke(); });
-  g.setLineDash([]); g.strokeStyle = '#f97316'; g.lineWidth = 1.6; g.beginPath();
+  g.setLineDash([]); g.strokeStyle = TEMA.color('#1672b8', 'texto'); g.lineWidth = 1.6; g.beginPath();
   pts.forEach((p, i) => { const xx = x(p.t), yy = y(p.v); if (i && p.t - pts[i - 1].t > 15 * 60e3) g.moveTo(xx, yy); else if (i) g.lineTo(xx, yy); else g.moveTo(xx, yy); });
   g.stroke();
   const ult = pts[pts.length - 1];
-  g.fillStyle = '#1e293b'; g.textAlign = 'right'; g.font = 'bold 11px system-ui, sans-serif';
+  g.fillStyle = TEMA.color('#1e293b', 'texto'); g.textAlign = 'right'; g.font = 'bold 11px system-ui, sans-serif';
   g.fillText(`Último ${fmtValor(ult.v)}`, W - R - 2, Tp + 11);
 }
 
@@ -7158,7 +7334,8 @@ function renderMovil() {
       ${mvHtmlCorazas()}
       ${mvHtmlCintas()}
       ${mvHtmlPolines()}
-      ${mvHtmlSenal()}`;
+      ${mvHtmlSenal()}
+      <div class="mv-tema"><div class="mv-nota">Apariencia</div>${TEMA.botones()}</div>`;
   window.scrollTo(0, sc);
   if (mvTrend) mvDibujarTrend();
 }
