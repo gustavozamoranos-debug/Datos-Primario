@@ -148,6 +148,73 @@ function mvHtmlCintas() {
   return h + '</section>';
 }
 
+// ===== Polines =====
+let POLINES = null, polinesError = '', polinesEn = 0;
+async function cargarPolines() {
+  if (Date.now() - polinesEn < 10 * 60000 && POLINES) return;
+  try {
+    const r = await fetch('/api/polines', { cache: 'no-store' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'Error ' + r.status);
+    POLINES = d; polinesError = ''; polinesEn = Date.now();
+  } catch (e) { polinesError = e.message; }
+  const b = document.getElementById('btnPolines'), n = POLINES ? (POLINES.criticos || []).length : 0;
+  if (b) b.textContent = n ? `Polines (${n})` : 'Polines';
+  if (viewMode === 'polines') renderPolines();
+  renderMovil();
+}
+const POL_POS = { LD: 'lado derecho', LI: 'lado izquierdo', CC: 'central', COLLER: 'coller', ESTAC: 'estación completa' };
+// Correas con polines críticos, de más a menos: [{equipo, area, filas, est: [{donde, pos: [...]}]}]
+function polinesPorCorrea() {
+  const por = {};
+  (POLINES.criticos || []).forEach(f => { (por[f.equipo] = por[f.equipo] || { equipo: f.equipo, area: f.area, filas: [] }).filas.push(f); });
+  return Object.values(por).map(g => {
+    const est = {};
+    g.filas.forEach(f => {
+      const k = (f.mesa || '') + '|' + f.estacion;
+      (est[k] = est[k] || { mesa: f.mesa, n: Number(f.estacion), donde: `${f.mesa ? (/^\d+$/.test(f.mesa) ? 'mesa ' : '') + f.mesa.toLowerCase() + ', ' : ''}est. ${f.estacion}`, pos: [], alta: false }).pos.push(f.posicion);
+      if (f.criticidad === 'ALTA') est[k].alta = true;
+    });
+    return { ...g, est: Object.values(est).sort((a, b) => String(a.mesa || '').localeCompare(String(b.mesa || ''), 'es', { numeric: true }) || a.n - b.n) };
+  }).sort((a, b) => b.filas.length - a.filas.length || a.equipo.localeCompare(b.equipo));
+}
+function notaPolines() {
+  if (!POLINES || !POLINES.semana) return '';
+  const edad = -diasDesdeHoy(POLINES.emitido);
+  return `Semana ${POLINES.semana} de ${POLINES.anio}, emitido el ${fechaCorta(POLINES.emitido)}` + (edad > 10 ? ` (hace ${edad} días: falta cargar el de esta semana)` : '');
+}
+function chipsPolines(g) {
+  return `<div class="pol-chips">${g.est.map(e => `<span class="pol-chip${e.alta ? ' alta' : ''}" title="${escHtml(e.pos.map(p => POL_POS[p] || p).join(', '))}">${escHtml(e.donde)} <b>${escHtml(e.pos.join('+'))}</b></span>`).join('')}</div>`;
+}
+const POL_LEYENDA = 'LD y LI: lado derecho e izquierdo · CC: central · ESTAC: estación completa · En rojo, criticidad alta.';
+function renderPolines() {
+  cargarPolines();
+  let h = `<div class="card"><h2>Monitoreo de polines</h2><div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
+    <span style="color:var(--muted);">${notaPolines()}</span></div>`;
+  if (polinesError) h += `<p style="color:#b91c1c;">No se pudo cargar: ${escHtml(polinesError)}</p>`;
+  if (!POLINES) return setMainHTML(h + (polinesError ? '' : '<p>Cargando…</p>') + '</div>');
+  if (!POLINES.semana) return setMainHTML(h + '<p>Todavía no hay reportes cargados.</p></div>');
+  const z = [...POLINES.zonas].sort((a, b) => b.con_falla / b.cantidad - a.con_falla / a.cantidad), s = k => z.reduce((t, x) => t + (x[k] || 0), 0);
+  const crit = a => POLINES.criticos.filter(f => f.area === a).length, num = v => Number(v).toLocaleString('es-CL'), pct = (a, b) => fmtValor(a / b * 100) + ' %';
+  const fila = (n, x, c) => `<tr><td><b>${escHtml(n)}</b></td><td class="num">${num(x.cantidad)}</td><td class="num">${num(x.con_falla)}</td><td class="num">${pct(x.con_falla, x.cantidad)}</td><td class="num">${c || '—'}</td><td class="num">${x.agregados}</td><td class="num">${x.normalizados}</td></tr>`;
+  const tot = { cantidad: s('cantidad'), con_falla: s('con_falla'), agregados: s('agregados'), normalizados: s('normalizados') };
+  h += `<h3 style="margin:10px 0 4px;">Críticos (P1) por correa: ${POLINES.criticos.length}</h3><p style="color:var(--muted);font-size:0.8rem;margin:0 0 6px;">${POL_LEYENDA}</p>
+    <table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Correa</th><th class="num">P1</th><th>Estaciones</th></tr></thead><tbody>`
+    + polinesPorCorrea().map(g => `<tr><td style="white-space:nowrap;"><b>${escHtml(g.equipo)}</b><div class="pa-sub" style="text-align:left;">${escHtml(g.area)}</div></td><td class="num">${g.filas.length}</td><td>${chipsPolines(g)}</td></tr>`).join('')
+    + `</tbody></table><h3 style="margin:20px 0 4px;">Resumen por zona</h3>
+    <table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Zona</th><th class="num">Polines</th><th class="num">Con falla</th><th class="num">% con falla</th><th class="num">P1</th><th class="num">Nuevos</th><th class="num">Normalizados</th></tr></thead><tbody>`
+    + z.map(x => fila(x.zona, x, crit(x.zona))).join('') + fila('Total', tot, POLINES.criticos.length)
+    + `</tbody></table><p style="color:var(--muted);font-size:0.8rem;">Copiado del reporte semanal de Power BI y de su PDF de prioridad 1: no se actualiza solo. «Nuevos» y «Normalizados» son respecto de la semana anterior. Los P1 son los del PDF; el tablero puede mostrar una cantidad distinta.</p></div>`;
+  setMainHTML(h);
+}
+function mvHtmlPolines() {
+  if (!POLINES || !POLINES.semana) return '';
+  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('polines')"><span>${mvAbierto.polines ? '▼' : '▶'} Polines críticos</span>
+    <span class="mv-cuenta ${POLINES.criticos.length ? 'warn' : 'ok'}">${POLINES.criticos.length}</span></button>`;
+  if (!mvAbierto.polines) return h + '</section>';
+  return h + `<p class="mv-nota">${notaPolines()}. ${POL_LEYENDA}</p>` + polinesPorCorrea().map(g => `<div class="mv-senal warn"><div><b>${escHtml(g.equipo)}</b> · ${g.filas.length} P1</div>${chipsPolines(g)}</div>`).join('') + '</section>';
+}
+
 // ===== Variables equivalentes entre equipos =====
 // Las descripciones cambian de un equipo a otro («Pres dif filtro sist lubric» / «Presion Diferencial Filtro sist.
 // lubricación»): se quitan los códigos de equipo y se completan las abreviaturas para que calcen.

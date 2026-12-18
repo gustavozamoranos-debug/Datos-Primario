@@ -490,6 +490,9 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 .lim-modal table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
 .lim-modal td, .lim-modal th { border-bottom: 1px solid #e2e8f0; padding: 4px; text-align: left; vertical-align: top; }
 /* Corazas, reglas de alarma y filas de las tablas (edicion.js) */
+.pol-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
+.pol-chip { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-size: 0.75rem; white-space: nowrap; }
+.pol-chip.alta { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
 .ed-tabla td, .ed-tabla th { text-align: left !important; white-space: normal; }
 .ed-tabla .num { text-align: right !important; white-space: nowrap; }
 .cz-crit { background: #FFC7CE; color: #9C0006; font-weight: 700; }
@@ -535,6 +538,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
     <button id="btnCorazas" type="button" title="Desgaste de corazas de los chancadores secundarios y terciarios y fecha proyectada de cambio">Corazas</button>
     <button id="btnCintas" type="button" title="Plan de cambio de cintas: mes, meses de uso frente a su frecuencia y horas que toma">Cintas</button>
+    <button id="btnPolines" type="button" title="Monitoreo semanal de polines: resumen por zona y polines críticos (P1) por correa">Polines</button>
     <button id="btnReglas" type="button" title="Alarmas que combinan variables y se aplican a varios equipos, y ajustes de las alarmas inteligentes">Alarmas inteligentes</button>
     <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Modo edición</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
@@ -687,6 +691,7 @@ function setView(mode) {
   document.getElementById('btnPrimario').classList.toggle('view-active', mode === 'primario');
   document.getElementById('btnCorazas').classList.toggle('view-active', mode === 'corazas');
   document.getElementById('btnCintas').classList.toggle('view-active', mode === 'cintas');
+  document.getElementById('btnPolines').classList.toggle('view-active', mode === 'polines');
   document.getElementById('btnReglas').classList.toggle('view-active', mode === 'reglas');
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
@@ -728,6 +733,7 @@ function renderCurrentView() {
   else if (viewMode === 'primario') renderPanelPrimario();
   else if (viewMode === 'corazas') renderCorazas();
   else if (viewMode === 'cintas') renderCintas();
+  else if (viewMode === 'polines') renderPolines();
   else if (viewMode === 'reglas') renderReglas();
   else renderMultiDetail();
 }
@@ -7146,6 +7152,7 @@ function renderMovil() {
       ${mvHtmlHumeda()}
       ${mvHtmlCorazas()}
       ${mvHtmlCintas()}
+      ${mvHtmlPolines()}
       ${mvHtmlSenal()}`;
   window.scrollTo(0, sc);
   if (mvTrend) mvDibujarTrend();
@@ -7289,6 +7296,7 @@ if (MODO_MOVIL) {
   cargarConfig(false);
   cargarCorazas();
   cargarCintas();
+  cargarPolines();
   setInterval(revisarVersion, 3 * 60000);
 } else {
   document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
@@ -7296,6 +7304,7 @@ if (MODO_MOVIL) {
   document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
   document.getElementById('btnCorazas').addEventListener('click', () => setView(viewMode === 'corazas' ? 'tabla' : 'corazas'));
   document.getElementById('btnCintas').addEventListener('click', () => setView(viewMode === 'cintas' ? 'tabla' : 'cintas'));
+  document.getElementById('btnPolines').addEventListener('click', () => setView(viewMode === 'polines' ? 'tabla' : 'polines'));
   document.getElementById('btnReglas').addEventListener('click', () => setView(viewMode === 'reglas' ? 'tabla' : 'reglas'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
   setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 10 * 60000);
@@ -7320,7 +7329,8 @@ if (MODO_MOVIL) {
   cargarConfig();
   cargarCorazas();
   cargarCintas();
-  setInterval(() => { if (!document.hidden) { cargarCorazas(); cargarCintas(); } }, 15 * 60000);
+  cargarPolines();
+  setInterval(() => { if (!document.hidden) { cargarCorazas(); cargarCintas(); cargarPolines(); } }, 15 * 60000);
   cargarFeedback();
   cargarAvisos();
   initPiTrend();
