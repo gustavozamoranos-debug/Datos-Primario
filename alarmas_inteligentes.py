@@ -658,8 +658,8 @@ PIT_ENTRADA = {"S140CR002": "S140CR002:PIT010", "S140CR003": "S140CR003:PIT060",
 PESOMETRO_LINEA = {"S140CR002": ("S130CV002:WIT076", "130-CV-002", 1), "S145CR006": ("S130CV002:WIT076", "130-CV-002", 1),
                    "S145CR007": ("S130CV002:WIT076", "130-CV-002", 1), "S140CR003": ("S130CV003:WIT026", "130-CV-003", 2),
                    "S145CR008": ("S130CV003:WIT026", "130-CV-003", 2), "S145CR009": ("S130CV003:WIT026", "130-CV-003", 2),
-                   "S140CR004": ("S140CV004:WIT126", "140-CV-004", 3), "S145CR010": ("S140CV004:WIT126", "140-CV-004", 3),
-                   "S145CR011": ("S140CV004:WIT126", "140-CV-004", 3)}
+                   "S140CR004": ("S140CV004:WIT126", "130-CV-004", 3), "S145CR010": ("S140CV004:WIT126", "130-CV-004", 3),
+                   "S145CR011": ("S140CV004:WIT126", "130-CV-004", 3)}
 SETTING_CAMBIO_MM = 0.2    # mm: cambio de setting que se informa
 # Temperaturas de cada chancador (nombre corto, límite H): excéntrica 75 °C; contraeje, socket liner, retorno y entrada 54 °C
 _T = lambda exc, ctr, soc, ret, ent: [(exc, "excéntrica", 75.0), (ctr, "contraeje", 54.0), (soc, "socket liner", 54.0),
