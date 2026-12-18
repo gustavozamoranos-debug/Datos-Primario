@@ -626,7 +626,7 @@ const PLANTA_SENSORES = [
   ["S140FE005:HSS013A", "FE005 Pull cord A", "", "130FE005", "estado"],
   ["S140FE005:HSS013B", "FE005 Pull cord B", "", "130FE005", "estado"],
   ["S130:FE006011_AI", "CORRIENTE MOTOR FE006011", "%", "130FE006", "corriente"],
-  ["S140CV006:LSHH041", "CV006 ATOLLO", "", "130FE006", "estado"],
+  ["S140CV006:LSHH041", "CV006 ATOLLO", "", "140CV006", "estado"],
   ["S130:TIT101", "TEMP TK ACEITE MTR FE006", "°C", "130FE006", "temperaturas"],
   ["S140FE006:HSS103A", "FE006 Pull cord A", "", "130FE006", "estado"],
   ["S140FE006:HSS103B", "FE006 Pull cord B", "", "130FE006", "estado"],

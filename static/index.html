@@ -1710,10 +1710,10 @@ PLANTA_SENSORES.push(
   ["C140CH_SEC:L123_WIT", "Tonelaje de L1 - L2 y L3 validado", "", "145CV022", "flujo"],
   ["S140:CV008_II", "CORRIENTE MOTOR CV008", "%", "140CV008", "corriente"],
   ["S140CV008:SIT145", "CV008 Velocidad cero de Alimentador", "%", "140CV008", "velocidad"],
-  ["S140CV004:WIT126", "CV004 Pesometro", "t/h", "140CV008", "flujo"],
+  ["S140CV004:WIT126", "CV004 Pesometro", "t/h", "130CV004", "flujo"],
   ["S140CV007:II", "CV007 corriente motor", "%", "140CV007", "corriente"],
   ["S140CV007:SIT095", "CV007 Velocidad cero de Alimentador", "%", "140CV007", "velocidad"],
-  ["S130CV003:WIT026", "CV003 Pesometro Mineral", "t/h", "140CV007", "flujo"],
+  ["S130CV003:WIT026", "CV003 Pesometro Mineral", "t/h", "130CV003", "flujo"],
   ["S145CV011:II", "CV011 corriente motor", "%", "145CV011", "corriente"],
   ["S145CV011:WIT490", "CV011 WIT490 Pesometro Mineral", "t/h", "145CV011", "flujo"],
   ["S147CV023:II", "CV023 corriente motor Correa", "%", "147CV023", "corriente"],
@@ -1925,7 +1925,7 @@ const PLANTA_GRUPOS = {
   chancSec: { label: 'Chancadores secundarios', eqs: Object.keys(CHANCADORES_SEC), tipo: 'Chancador secundario' },
   chancTer: { label: 'Chancadores terciarios', eqs: Object.keys(CHANCADORES_TER), tipo: 'Chancador terciario' },
   correasChanc: { label: 'Correas', tipo: 'Correa',
-    eqs: ['120CV001', '130CV002', '140CV007', '140CV008', '145CV010', '145CV011', '145CV012', '145CV022', '147CV013', '147CV014', '147CV015',
+    eqs: ['120CV001', '130CV002', '130CV003', '130CV004', '140CV006', '140CV007', '140CV008', '145CV010', '145CV011', '145CV012', '145CV022', '147CV013', '147CV014', '147CV015',
           '147CV023', '150CV017', '150CV018', '160CV019', '160CV020', '160CV021', '160TB02'] },
   alimentadores: { label: 'Alimentadores', tipo: 'Alimentador',
     eqs: ['120FE001', '130FE002', '130FE003', '130FE004', '130FE005', '130FE006', '130FE007', '145FE010', '145FE011', '145FE012', '145FE013', '145FE014', '145FE015', '147FE018', '147FE019', '147FE020'] },
@@ -1935,7 +1935,7 @@ const PLANTA_GRUPOS = {
 // separadores como '_' (en la búsqueda '_' calza con cualquier carácter: "S140_CV008" -> "S140:CV008_II")
 // Sensores que también se muestran en otros equipos: las correas 160 comparten el pesómetro del
 // apilador C150APIL:WIT (Gustavo, 02-12-2026)
-const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021', '160TB02'], 'S130CV003:WIT026': ['S140CR003'], 'S140CV004:WIT126': ['S140CR004'],
+const PLANTA_COMPARTIDOS = { 'C150APIL:WIT': ['160CV019', '160CV020', '160CV021', '160TB02'], 'S130CV003:WIT026': ['140CV007', 'S140CR003'], 'S140CV004:WIT126': ['140CV008', 'S140CR004'], 'S140CV006:LSHH041': ['130FE006'],
   // Velocidades de los alimentadores: siguen en su chancador y también se ven en el alimentador
   'S130FE002:SIT081': ['130FE002'], 'S130FE003:SIT091': ['130FE003'], 'S130FE004011:FE004011_AI': ['130FE004'], 'S130FE004:SIT001': ['130FE004'], 'S130FE005011:FE005011_AI': ['130FE005'], 'S130FE005:SIT011': ['130FE005'], 'S145FE010:SIT021': ['145FE010'], 'S145FE011:SIT041': ['145FE011'], 'S145FE012:SIT061': ['145FE012'], 'S145FE013:SIT081': ['145FE013'], 'S145FE014:SIT101': ['145FE014'], 'S145FE015:SIT121': ['145FE015'], 'S120FE001:SIT040': ['120FE001'] };
 function esDeEquipo(r, eq, conCompartidos = true) {
