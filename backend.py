@@ -2022,6 +2022,25 @@ def reglas_probar(request: Request, datos: dict = Body(...)):
     return {"equipos": reglas_alarma.probar_regla(filas, regla)}
 
 
+# ===== Plan de cambio de cintas (reportes Power BI «Dashboard_MedicionEspesores» y «Estandares») =====
+_cintas = {"t": 0.0, "filas": None}
+
+
+@app.get("/api/cintas")
+def api_cintas():
+    """Plan de cambio de cada cinta (cache 10 min)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    if _cintas["filas"] is None or time.time() - _cintas["t"] > 600:
+        try:
+            _cintas.update(t=time.time(), filas=_ejecutar(supabase.table("cintas_plan").select("*").order("equipo")).data or [])
+        except Exception as e:
+            print(f"WARN cintas: {type(e).__name__}: {e}")
+            if _cintas["filas"] is None:
+                raise HTTPException(status_code=503, detail="No se pudo leer el plan de cintas")
+    return JSONResponse({"cintas": _cintas["filas"]}, headers={"Cache-Control": "no-store"})
+
+
 # ===== Desgaste de corazas (reporte Power BI «Analisis_Altura_Taza») =====
 _corazas = {"t": 0.0, "filas": None}
 

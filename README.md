@@ -141,3 +141,8 @@ Todo queda en `config_pagina` y cada cambio en `config_pagina_historial` (migrac
 
 El botón «Corazas» muestra la última lectura de desgaste por chancador (tabla `corazas_lecturas`), copiada del reporte Power BI
 «Analisis_Altura_Taza», y avisa cuando el cambio proyectado está a 7 días o menos. No se actualiza sola: se agregan filas a la tabla.
+
+## Cintas
+
+El botón «Cintas» muestra el plan de cambio (tabla `cintas_plan`, migración `migraciones/2026-12-18_cintas.sql`), copiado una vez al mes de los
+reportes Power BI «Dashboard_MedicionEspesores» y «Estandares».

@@ -534,6 +534,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
     <button id="btnCorazas" type="button" title="Desgaste de corazas de los chancadores secundarios y terciarios y fecha proyectada de cambio">Corazas</button>
+    <button id="btnCintas" type="button" title="Plan de cambio de cintas: mes, meses de uso frente a su frecuencia y horas que toma">Cintas</button>
     <button id="btnReglas" type="button" title="Alarmas que combinan variables y se aplican a varios equipos, y ajustes de las alarmas inteligentes">Alarmas inteligentes</button>
     <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Modo edición</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
@@ -685,6 +686,7 @@ function setView(mode) {
   document.getElementById('btnAvisos').classList.toggle('view-active', mode === 'avisos');
   document.getElementById('btnPrimario').classList.toggle('view-active', mode === 'primario');
   document.getElementById('btnCorazas').classList.toggle('view-active', mode === 'corazas');
+  document.getElementById('btnCintas').classList.toggle('view-active', mode === 'cintas');
   document.getElementById('btnReglas').classList.toggle('view-active', mode === 'reglas');
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
@@ -725,6 +727,7 @@ function renderCurrentView() {
   else if (viewMode === 'avisos') renderPanelAvisos();
   else if (viewMode === 'primario') renderPanelPrimario();
   else if (viewMode === 'corazas') renderCorazas();
+  else if (viewMode === 'cintas') renderCintas();
   else if (viewMode === 'reglas') renderReglas();
   else renderMultiDetail();
 }
@@ -7142,6 +7145,7 @@ function renderMovil() {
       ${mvHtmlEquipos()}
       ${mvHtmlHumeda()}
       ${mvHtmlCorazas()}
+      ${mvHtmlCintas()}
       ${mvHtmlSenal()}`;
   window.scrollTo(0, sc);
   if (mvTrend) mvDibujarTrend();
@@ -7284,12 +7288,14 @@ if (MODO_MOVIL) {
   iniciarMovil();
   cargarConfig(false);
   cargarCorazas();
+  cargarCintas();
   setInterval(revisarVersion, 3 * 60000);
 } else {
   document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
   document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
   document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
   document.getElementById('btnCorazas').addEventListener('click', () => setView(viewMode === 'corazas' ? 'tabla' : 'corazas'));
+  document.getElementById('btnCintas').addEventListener('click', () => setView(viewMode === 'cintas' ? 'tabla' : 'cintas'));
   document.getElementById('btnReglas').addEventListener('click', () => setView(viewMode === 'reglas' ? 'tabla' : 'reglas'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
   setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 10 * 60000);
@@ -7313,7 +7319,8 @@ if (MODO_MOVIL) {
   });
   cargarConfig();
   cargarCorazas();
-  setInterval(() => { if (!document.hidden) cargarCorazas(); }, 15 * 60000);
+  cargarCintas();
+  setInterval(() => { if (!document.hidden) { cargarCorazas(); cargarCintas(); } }, 15 * 60000);
   cargarFeedback();
   cargarAvisos();
   initPiTrend();
