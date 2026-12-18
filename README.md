@@ -38,7 +38,7 @@ PC de trabajo y lee PI con el AF SDK ya instalado ahí. Reemplaza a la macro VBA
 
 El script manda los mismos 1.078 tags, con el mismo POST a `https://datos-primario.onrender.com/api/upload` y
 el mismo formato de archivo TXT que la macro, así que el servidor y la web no cambiaron. El tag
-`140_CH2_L1:CR00201_AI` no existe en PI y se omite. En los comentarios del código, «la macro» se refiere a
+`140_CH2_L1:CR00201_AI` se omite: en PI existe con un espacio al final del nombre. En los comentarios del código, «la macro» se refiere a
 esta carga.
 
 **Archivos** (carpeta `D:\DatosPrimario` del PC de trabajo):
@@ -126,3 +126,18 @@ Los editados se guardan en la tabla `limites_alarma` (migración `migraciones/20
 sobre los del código; cada cambio queda en `limites_alarma_historial` con el nombre, la hora, antes y después.
 Las alarmas inteligentes que usan el H o HH de un sensor (vibración de tambores, filtro de chancadores, vibración
 del anillo) toman el valor editado. Con 5 claves incorrectas en 10 minutos, esa IP queda bloqueada 10 minutos.
+
+En modo edición también se puede:
+
+- **Alarmas para varios equipos** (botón «Alarmas inteligentes»): un criterio de 1 a 6 condiciones (mayor, menor, sube o baja
+  frente a la hora previa) aplicado igual a los equipos elegidos. «Probar» muestra qué habría avisado en las últimas 12 h. Las
+  evalúa `reglas_alarma.py` junto con las demás alarmas inteligentes.
+- **Ajustes de las alarmas inteligentes del código**: los de `reglas_alarma.PARAMETROS`, con rango permitido y vuelta al original.
+- **Filas de las tablas**: quitar variables o agregar las de otra señal del equipo en la tabla y el resumen, para todos.
+
+Todo queda en `config_pagina` y cada cambio en `config_pagina_historial` (migración `migraciones/2026-12-18_corazas_y_config.sql`).
+
+## Corazas
+
+El botón «Corazas» muestra la última lectura de desgaste por chancador (tabla `corazas_lecturas`), copiada del reporte Power BI
+«Analisis_Altura_Taza», y avisa cuando el cambio proyectado está a 7 días o menos. No se actualiza sola: se agregan filas a la tabla.
