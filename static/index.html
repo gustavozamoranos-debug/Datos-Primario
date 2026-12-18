@@ -448,7 +448,7 @@ header .controls { gap: 8px 16px; }
 .ctl select { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text); font-size: 0.9rem; font-weight: 500; padding: 4px 2px; }
 .ctl #area { width: 130px; } .ctl #equipo { width: 200px; }
 .ctl select option { background: var(--card); color: var(--text); }
-.ctl-aire { flex: 1; }
+.ctl-der { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; margin-left: auto; }
 header button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 8px; font-weight: 500; white-space: nowrap; }
 header button:hover { background: #f1f5f9; opacity: 1; }
 header button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -662,7 +662,7 @@ const TEMA = (() => {
         <option value="TA">TA (07:00-19:00)</option>
         <option value="TB" selected>TB (19:00-07:00)</option>
       </select></label>
-    <span class="ctl-aire"></span>
+    <div class="ctl-der">
     <span class="info frescura" id="frescura" title="Hora del último dato recibido"><span>Último dato: <span id="ultimo">-</span></span></span>
     <button id="btnAlarmas" type="button" title="Alarmas presentes en todas las áreas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span class="txt">Panel de alarmas</span></button>
     <span id="edicionFuera"></span>
@@ -688,6 +688,7 @@ const TEMA = (() => {
         </div>
         <div class="menu-tema"><span>Apariencia</span><span id="menuTema"></span></div>
       </div>
+    </div>
     </div>
   </div>
 </header>
