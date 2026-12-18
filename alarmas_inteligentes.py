@@ -11,6 +11,8 @@ señal, y se muestran en el panel de alarmas.
    cuánto tiempo llegaría a la alarma H y HH, para programar la detención y el cambio de filtros.
    Se informan además la corriente del chancador, las bombas de lubricación y la temperatura del
    aceite del tanque.
+   En los secundarios (CR002/003/004) el aviso se mantiene también sin tendencia clara si el PDIT lleva
+   media hora sobre FILTRO_PREV con el chancador operando: así no desaparece en las horas previas al cambio.
 
 2. Anillo de rebote de chancadores secundarios y terciarios (CR002 ... CR011)
    Un golpe en el anillo de rebote (material no chancable, levante del anillo) se ve como un peak
@@ -83,6 +85,11 @@ R2_MIN = 0.6                           # ajuste mínimo para confiar en la tende
 ETA_CRIT_H, ETA_WARN_H = 4.0, 12.0     # h hasta H: crítico / advertencia
 PDIT_MIN_WARN = 150.0                  # kPa: bajo esto la extrapolación es poco confiable (solo se avisa si es crítico)
 ACEITE_FRIO = 30.0                     # °C: aceite frío, la presión diferencial sube por viscosidad
+# Filtro alto sin tendencia clara, solo secundarios. Historia 2023-2026 (docs/secundarios_analisis.md): 150
+# detenciones por filtro; con la tendencia sola el aviso estaba visible 49-64 % de las 3 h previas, con esto 78-85 %.
+FILTRO_PREV = 250.0                    # kPa: mediana sostenida que avisa aunque no haya tendencia
+FILTRO_PREV_MIN = 30                   # min: ventana de la mediana (toda con el chancador operando)
+FILTRO_PREV_EQUIPOS = ("S140CR002", "S140CR003", "S140CR004")
 
 
 def _iso(seg: float) -> str:
@@ -133,6 +140,19 @@ def _r2(ys: List[float], pred: List[float]) -> float:
     return (1 - sse / sst) if sst else 0.0
 
 
+def _filtro_sostenido(eq: str, pdit: List[list], corr, inicio: float, t_fin: float) -> Optional[float]:
+    """Mediana del PDIT en los últimos FILTRO_PREV_MIN min si llega a FILTRO_PREV con el chancador operando
+    (pasada la partida) durante toda la ventana; si no, None. Solo chancadores secundarios."""
+    a = t_fin - FILTRO_PREV_MIN * 60
+    if eq not in FILTRO_PREV_EQUIPOS or inicio + PARTIDA_MIN * 60 > a:
+        return None
+    # Un valor por minuto: PI guarda el dato solo al cambiar
+    f = _valor_fn(pdit)
+    vs = [v for v in (f(a + 60 * k) for k in range(FILTRO_PREV_MIN + 1)) if v is not None]
+    med = _mediana(vs) if len(vs) >= FILTRO_PREV_MIN * 2 // 3 else None
+    return med if med is not None and med >= FILTRO_PREV else None
+
+
 def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dict]:
     pdit = (por_tag.get(cfg["pdit"].upper()) or {}).get("puntos") or []
     motor = (por_tag.get(cfg["motor"].upper()) or {}).get("puntos") or []
@@ -177,15 +197,21 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
         p_ahora = al
         tasa = bl
         eta = lambda lim: (lim - p_ahora) / bl if bl > 0 and lim > p_ahora else (0.0 if lim <= p_ahora else None)
-    if tasa < TASA_MIN or r2 < R2_MIN:
-        return None
     lim_h, lim_hh = limite(cfg["pdit"], "h", FILTRO_H), limite(cfg["pdit"], "hh", FILTRO_HH)
-    eta_h, eta_hh = eta(lim_h), eta(lim_hh)
-    if eta_h is None or eta_h > ETA_WARN_H:
-        return None
-    if eta_h > ETA_CRIT_H and p_fin < PDIT_MIN_WARN:
-        return None
-    nivel = "crit" if eta_h <= ETA_CRIT_H else "warn"
+    eta_h = eta_hh = None
+    con_tendencia = tasa >= TASA_MIN and r2 >= R2_MIN
+    if con_tendencia:
+        eta_h, eta_hh = eta(lim_h), eta(lim_hh)
+        con_tendencia = eta_h is not None and eta_h <= ETA_WARN_H and (eta_h <= ETA_CRIT_H or p_fin >= PDIT_MIN_WARN)
+    sostenido = None
+    if not con_tendencia:
+        eta_h = eta_hh = None
+        sostenido = _filtro_sostenido(eq, pdit, corr, inicio, t_fin)
+        if sostenido is None:
+            return None
+        nivel = "crit" if sostenido >= lim_h else "warn"
+    else:
+        nivel = "crit" if eta_h <= ETA_CRIT_H else "warn"
     # Contexto: chancador, bombas de lubricación y aceite del tanque
     bombas = []
     for i, tb in enumerate(cfg["bombas"], 1):
@@ -195,6 +221,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
     tanque = None
     if cfg.get("tanque"):
         _, tanque = _ultimo((por_tag.get(cfg["tanque"].upper()) or {}).get("puntos") or [])
+    if sostenido is not None and sostenido < lim_h and tanque is not None and tanque < ACEITE_FRIO:
+        return None   # aceite frío: la presión alta es por viscosidad, no por el filtro
     notas = []
     if bombas and not any(b["on"] for b in bombas):
         notas.append("ninguna bomba de lubricación funcionando")
@@ -209,13 +237,19 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
     fmt = lambda v: f"{v:.1f}".replace(".", ",")
     a_las = lambda h: f" (≈ {_iso(t_fin + h * 3600)[11:16]})" if h and h > 0 else ""
     dur = lambda h: "ya superado" if h <= 0 else (f"{max(1, round(h * 60))} min" if h < 1 else f"{fmt(h)} h")
-    texto = (f"{n_cr}: Sensor {sensor} de presión diferencial de filtro presenta tendencia en alza "
-             f"({fmt(tasa)} kPa/h), actualmente en {fmt(p_fin)} [kPa] con el chancador en operación ({fmt(m_fin)} %). "
+    if con_tendencia:
+        cabeza = (f"presenta tendencia en alza ({fmt(tasa)} kPa/h), actualmente en {fmt(p_fin)} [kPa] "
+                  f"con el chancador en operación ({fmt(m_fin)} %). ")
+    else:
+        cabeza = (f"se mantiene alto: mediana de {fmt(sostenido)} [kPa] en los últimos {FILTRO_PREV_MIN} min "
+                  f"(aviso desde {FILTRO_PREV:.0f}) con el chancador en operación ({fmt(m_fin)} %), sin tendencia clara. ")
+    texto = (f"{n_cr}: Sensor {sensor} de presión diferencial de filtro {cabeza}"
              f"Corriente de {txt_bombas}"
-             + (f"; aceite del tanque en {fmt(tanque)} [°C]" if tanque is not None else "") + ". "
-             f"Alcanzaría H ({lim_h:.0f} kPa) en {dur(eta_h)}{a_las(eta_h)}"
-             + (f" y HH ({lim_hh:.0f} kPa) en {dur(eta_hh)}{a_las(eta_hh)}" if eta_hh is not None else "")
-             + ". Programar detención para cambio de filtros.")
+             + (f"; aceite del tanque en {fmt(tanque)} [°C]" if tanque is not None else "") + ". ")
+    if con_tendencia:
+        texto += (f"Alcanzaría H ({lim_h:.0f} kPa) en {dur(eta_h)}{a_las(eta_h)}"
+                  + (f" y HH ({lim_hh:.0f} kPa) en {dur(eta_hh)}{a_las(eta_hh)}" if eta_hh is not None else "") + ". ")
+    texto += "Programar detención para cambio de filtros."
     if notas:
         texto += " Ojo: " + "; ".join(notas) + "."
     hallazgos, _, ctx = _cruce_senales(eq, por_tag, t_fin - 3600, t_fin, t_fin, t_fin, senales=("presion", "temperaturas"))
@@ -236,7 +270,8 @@ def evaluar_filtro(eq: str, cfg: dict, por_tag: Dict[str, dict]) -> Optional[dic
         series.append(dict(tag=cfg["tanque"], nombre=f"{cfg['tanque'].split(':')[-1]} aceite tanque [°C]", eje="otro", puntos=serie_5min(cfg["tanque"])))
     return dict(texto=texto, series=series, t_seg=t_fin, tipo="filtro_saturacion", equipo=eq, tag=cfg["pdit"], nivel=nivel, valor=round(p_fin, 1), t=_iso(t_fin),
                 tasa=round(tasa, 1), modelo=modelo, r2=round(r2, 2), desde=_iso(serie[0][0]),
-                eta_h=round(eta_h, 2), eta_hh=round(eta_hh, 2) if eta_hh is not None else None,
+                sostenido=round(sostenido, 1) if sostenido is not None else None,
+                eta_h=round(eta_h, 2) if eta_h is not None else None, eta_hh=round(eta_hh, 2) if eta_hh is not None else None,
                 hora_h=hora(eta_h), hora_hh=hora(eta_hh), limite_h=lim_h, limite_hh=lim_hh,
                 motor=round(m_fin, 1), bombas=bombas, tanque=round(tanque, 1) if tanque is not None else None, notas=notas)
 
@@ -904,6 +939,10 @@ UPH_AJUSTE_MM = 0.2        # mm: cambio de setting que indica ajuste
 UPH_AJUSTE_POST_SEG = 120  # s: el cambio de setting puede quedar en PI hasta esto después de la activación
 UPH_PARTIDA_SEG = 600      # s: el chancador debe venir operando al menos esto
 UPH_CRIT = 3
+# Historia 2023-2026 de CR003 y CR004: 6 o más partidas en 12 h operando y sin ajuste de setting -> 12 de 29
+# episodios terminaron en falla de UPH dentro de 4 días (docs/secundarios_analisis.md).
+UPH_REITERADA = 6
+UPH_REITERADA_EQUIPOS = ("S140CR003", "S140CR004")
 UPH_VACIO_SEG = 120      # s: alimentador detenido hasta esto antes o después de la activación = en vacío
 
 
@@ -967,6 +1006,9 @@ def evaluar_uph(eq: str, motor_tag: str, por_tag: Dict[str, dict]) -> List[dict]
     if n >= 2:
         lista = ", ".join(_iso(x[0])[11:16] for x in anormales[-8:])
         texto += f" {n} activaciones anormales en las últimas {fmt(horas, 0)} h ({'…, ' if n > 8 else ''}{lista})."
+    if n >= UPH_REITERADA and eq in UPH_REITERADA_EQUIPOS:
+        texto += (" Partidas reiteradas: en 2023-2026, 4 de cada 10 casos así terminaron en falla de la UPH antes de 4 días. "
+                  "Revisar fugas, nivel de aceite, presostatos y válvulas de clamping y release.")
     g_a, g_b = max(anormales[0][0] - 600, b - 6 * 3600), b + GRAF_SEG
     hallazgos, extra, ctx = _cruce_senales(eq, por_tag, a - CRUCE_EVENTO_SEG, b + CRUCE_EVENTO_SEG, g_a, g_b)
     texto += _texto_cruce(hallazgos)

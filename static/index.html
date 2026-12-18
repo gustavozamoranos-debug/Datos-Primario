@@ -5357,7 +5357,7 @@ function filaAlarmaInteligente(a) {
   const color = a.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;' : 'background:#FFEB9C;color:#9C5700;';
   const fl = v => Math.round(v);
   const eta = (lim, h, iso) => `${lim} en ${durTexto(h)}${h > 0 ? ` (${horaPrevista(iso, h)})` : ''}`;
-  const desc = `<b>Saturación de filtro</b><div class="pa-sub" style="text-align:left;">${eta('H', x.eta_h, x.hora_h)} · ${eta('HH', x.eta_hh, x.hora_hh)}</div>`;
+  const desc = `<b>Saturación de filtro</b><div class="pa-sub" style="text-align:left;">${x.sostenido != null ? `mediana de ${fmtValor(x.sostenido)} kPa en 30 min, sin tendencia clara` : `${eta('H', x.eta_h, x.hora_h)} · ${eta('HH', x.eta_hh, x.hora_hh)}`}</div>`;
   const abierto = alarmaIntAbierta[a.tag] !== false ? 'open' : '';
   const detalle = `<details ${abierto} ontoggle="alarmaIntAbierta['${jsStr(a.tag)}']=this.open" onclick="event.stopPropagation()">
       <summary style="cursor:pointer;">${escHtml(x.texto)}</summary>
