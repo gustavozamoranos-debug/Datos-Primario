@@ -33,6 +33,7 @@ from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
 import alarmas_inteligentes
 import reglas_alarma
+import polines
 import primario_eventos
 import time
 from supabase import create_client, Client
@@ -1493,6 +1494,12 @@ def _calcular_alarmas():
     except Exception as e:
         print(f"WARN reglas de alarma: {type(e).__name__}: {e}")
     try:
+        p = _polines_vigentes()
+        polines.agregar_a_alarmas(data["alarmas_inteligentes"], p["criticos"], p["semana"], p.get("emitido"),
+                                  datetime.now(ZoneInfo("America/Santiago")).date())
+    except Exception as e:
+        print(f"WARN polines en alarmas: {type(e).__name__}: {e}")
+    try:
         prim = primario_eventos.evaluar_primario(filas_al, _historial_primario() if supabase else None)
         data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
         data["primario"] = prim
@@ -2020,6 +2027,41 @@ def reglas_probar(request: Request, datos: dict = Body(...)):
     aviso = _con_aviso_sap()
     filas = [f for f in _crudos_mem(compactar=True) if not aviso or (f.get("tag") or "").upper() not in aviso]
     return {"equipos": reglas_alarma.probar_regla(filas, regla)}
+
+
+# ===== Monitoreo semanal de polines (reporte Power BI «Dashboard_MonitoreoPolines») =====
+_polines = {"t": 0.0, "data": None}
+
+
+def _polines_vigentes() -> dict:
+    """Última semana cargada: {anio, semana, emitido, zonas, criticos} (cache 10 min)."""
+    if _polines["data"] is not None and time.time() - _polines["t"] < 600:
+        return _polines["data"]
+    vacio = {"semana": None, "zonas": [], "criticos": []}
+    if not supabase:
+        return _polines["data"] or vacio
+    try:
+        z = _ejecutar(supabase.table("polines_resumen").select("*").order("anio", desc=True).order("semana", desc=True).limit(20)).data or []
+        if not z:
+            data = vacio
+        else:
+            a, s = z[0]["anio"], z[0]["semana"]
+            c = _ejecutar(supabase.table("polines_criticos").select("area,equipo,mesa,estacion,posicion,criticidad")
+                          .eq("anio", a).eq("semana", s).order("id").limit(1000)).data or []
+            data = {"anio": a, "semana": s, "emitido": z[0]["emitido"], "criticos": c,
+                    "zonas": [f for f in z if f["anio"] == a and f["semana"] == s]}
+        _polines.update(t=time.time(), data=data)
+    except Exception as e:
+        print(f"WARN polines: {type(e).__name__}: {e}")
+        _polines["t"] = time.time() - 540   # reintenta en 1 min
+        _polines["data"] = _polines["data"] or vacio
+    return _polines["data"]
+
+
+@app.get("/api/polines")
+def api_polines():
+    """Resumen por zona y polines críticos (P1) de la última semana cargada."""
+    return JSONResponse(_polines_vigentes(), headers={"Cache-Control": "no-store"})
 
 
 # ===== Plan de cambio de cintas (reportes Power BI «Dashboard_MedicionEspesores» y «Estandares») =====

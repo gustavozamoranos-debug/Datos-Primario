@@ -146,3 +146,9 @@ El botón «Corazas» muestra la última lectura de desgaste por chancador (tabl
 
 El botón «Cintas» muestra el plan de cambio (tabla `cintas_plan`, migración `migraciones/2026-12-18_cintas.sql`), copiado una vez al mes de los
 reportes Power BI «Dashboard_MedicionEspesores» y «Estandares».
+
+## Polines
+
+El botón «Polines» muestra la última semana del monitoreo (tablas `polines_resumen` y `polines_criticos`, migración
+`migraciones/2026-12-18_polines.sql`), copiada del reporte Power BI «Dashboard_MonitoreoPolines» y de su PDF de prioridad 1. Cada semana
+se agrega sin borrar las anteriores. `polines.py` suma los P1 de la correa al texto de sus alarmas inteligentes (reporte de 21 días o menos).
