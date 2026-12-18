@@ -86,6 +86,68 @@ function mvHtmlCorazas() {
   return h + '</section>';
 }
 
+// ===== Cintas =====
+let CINTAS = null, cintasError = '', cintasEn = 0;
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+async function cargarCintas() {
+  if (Date.now() - cintasEn < 10 * 60000 && CINTAS) return;
+  try {
+    const r = await fetch('/api/cintas', { cache: 'no-store' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'Error ' + r.status);
+    CINTAS = d.cintas || []; cintasError = ''; cintasEn = Date.now();
+  } catch (e) { cintasError = e.message; }
+  const n = listaCintas().filter(c => c.falta != null && c.falta <= 0).length, b = document.getElementById('btnCintas');
+  if (b) b.textContent = n ? `Cintas (${n})` : 'Cintas';
+  if (viewMode === 'cintas') renderCintas();
+  renderMovil();
+}
+// Meses entre el mes de una fecha y el mes actual (0 = este mes, 1 = el próximo)
+function mesesDesdeHoy(txt) { const d = fechaDia(txt), h = new Date(); return (d.getFullYear() - h.getFullYear()) * 12 + d.getMonth() - h.getMonth(); }
+function mesTexto(txt) { const d = fechaDia(txt); return `${MESES[d.getMonth()]} ${d.getFullYear()}`; }
+function listaCintas() {
+  return (CINTAS || []).map(c => ({ ...c, falta: c.mes_cambio ? mesesDesdeHoy(c.mes_cambio) : null,
+    exceso: c.meses_uso != null && c.frecuencia_meses != null && c.meses_uso > c.frecuencia_meses ? c.meses_uso - c.frecuencia_meses : 0 }))
+    .sort((a, b) => (a.falta ?? 0.5) - (b.falta ?? 0.5) || b.exceso - a.exceso || a.equipo.localeCompare(b.equipo));
+}
+function textoFaltaCinta(c) {
+  if (c.falta == null) return 'el reporte no trae fecha';
+  return c.falta < 0 ? `hace ${-c.falta} mes${c.falta === -1 ? '' : 'es'}: confirmar si se cambió` : c.falta === 0 ? 'este mes' : c.falta === 1 ? 'el próximo mes' : `en ${c.falta} meses`;
+}
+function claseCinta(c) { return c.falta == null ? 'cz-warn' : c.falta <= 0 ? 'cz-crit' : c.falta === 1 ? 'cz-warn' : ''; }
+function notaCintas() {
+  if (!CINTAS || !CINTAS.length) return '';
+  const r = CINTAS.map(c => c.actualizado_reporte).sort()[0], m = CINTAS[0].mes_ref;
+  return `Reporte del ${fechaCorta(r)}, meses de uso a ${mesTexto(m)}` + (mesesDesdeHoy(m) < 0 ? ' (falta actualizar este mes)' : '');
+}
+function renderCintas() {
+  cargarCintas();
+  const l = listaCintas();
+  let h = `<div class="card"><h2>Plan de cambio de cintas</h2><div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
+    <span style="color:var(--muted);">${notaCintas()}</span></div>`;
+  if (cintasError) h += `<p style="color:#b91c1c;">No se pudo cargar: ${escHtml(cintasError)}</p>`;
+  if (!CINTAS) return setMainHTML(h + (cintasError ? '' : '<p>Cargando…</p>') + '</div>');
+  if (!l.length) return setMainHTML(h + '<p>Todavía no hay plan cargado.</p></div>');
+  const nombres = x => x.map(c => escHtml(c.equipo)).join(', '), hoy = l.filter(c => c.falta != null && c.falta <= 0), prox = l.filter(c => c.falta === 1), pas = l.filter(c => c.exceso);
+  h += `<div class="ed-aviso">${hoy.length ? `<div><b>Cambio este mes:</b> ${nombres(hoy)}</div>` : ''}${prox.length ? `<div><b>El próximo mes:</b> ${nombres(prox)}</div>` : ''}${pas.length ? `<div><b>Con más uso que su frecuencia:</b> ${nombres(pas)}</div>` : ''}</div>
+    <table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Cinta</th><th>Cambio planificado</th><th class="num">Meses de uso</th><th class="num">Frecuencia</th><th class="num">Horas del cambio</th></tr></thead><tbody>`
+    + l.map(c => `<tr><td style="white-space:nowrap;"><b>${escHtml(c.equipo)}</b></td><td class="${claseCinta(c)}">${c.mes_cambio ? mesTexto(c.mes_cambio) : 'Sin fecha'}<div class="pa-sub" style="text-align:left;">${textoFaltaCinta(c)}${c.marcado_en_mes && c.falta > 0 ? ` · el reporte también marca un cambio en ${mesTexto(c.mes_ref)}` : ''}</div></td>
+      <td class="num ${c.exceso ? 'cz-warn' : ''}">${c.meses_uso ?? '—'}${c.exceso ? `<div class="pa-sub">${c.exceso} más</div>` : ''}</td><td class="num">${c.frecuencia_meses ?? '—'} meses</td>
+      <td class="num">${c.horas_cambio != null ? fmtValor(c.horas_cambio) + ' h' : '—'}</td></tr>`).join('')
+    + `</tbody></table><p style="color:var(--muted);font-size:0.8rem;">Copiado de los reportes Power BI «Proyección cambio cinta» y «Estándares»: no se actualiza solo. El plan es por mes, no por día, y no indica si el cambio ya se hizo.</p></div>`;
+  setMainHTML(h);
+}
+function mvHtmlCintas() {
+  if (!CINTAS || !CINTAS.length) return '';
+  const l = listaCintas().filter(c => c.falta == null || c.falta <= 1 || c.exceso), n = l.filter(c => c.falta != null && c.falta <= 0).length;
+  let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('cintas')"><span>${mvAbierto.cintas ? '▼' : '▶'} Cintas por cambiar este mes</span>
+    <span class="mv-cuenta ${n ? 'warn' : 'ok'}">${n}</span></button>`;
+  if (!mvAbierto.cintas) return h + '</section>';
+  h += `<p class="mv-nota">Este mes, el próximo y las pasadas de frecuencia. ${notaCintas()}</p>` + l.map(c => `<div class="mv-senal ${c.falta != null && c.falta <= 0 ? 'crit' : 'warn'}"><div><b>${escHtml(c.equipo)}</b> · ${c.mes_cambio ? mesTexto(c.mes_cambio) : 'sin fecha'}</div>
+      <div class="mv-al-sub">${c.meses_uso} meses de uso, frecuencia ${c.frecuencia_meses}${c.horas_cambio != null ? ` · cambio de ${fmtValor(c.horas_cambio)} h` : ''}</div></div>`).join('');
+  return h + '</section>';
+}
+
 // ===== Variables equivalentes entre equipos =====
 // Las descripciones cambian de un equipo a otro («Pres dif filtro sist lubric» / «Presion Diferencial Filtro sist.
 // lubricación»): se quitan los códigos de equipo y se completan las abreviaturas para que calcen.
