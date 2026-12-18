@@ -470,10 +470,11 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 /* Modo edición de límites de alarma */
 #btnEditar.on { background: #f97316; color: #fff; }
 .lim-banner { background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; font-size: 0.78rem; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-.lim-edit { margin-top: 6px; padding: 6px; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 6px; cursor: default; font-size: 0.75rem; }
+.sensor-item:has(.lim-edit) { flex-wrap: wrap; }
+.lim-edit { flex: 1 1 100%; order: 9; box-sizing: border-box; margin-top: 6px; padding: 6px; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 6px; cursor: default; font-size: 0.75rem; }
 .lim-campos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .lim-campos label { display: flex; flex-direction: column; font-weight: 600; color: #9a3412; }
-.lim-campos input { width: 100%; box-sizing: border-box; padding: 2px 4px; font-size: 0.8rem; }
+.lim-campos input { width: 100%; box-sizing: border-box; padding: 4px; font-size: 0.85rem; }
 .lim-campos input.editado { border-color: #f97316; background: #ffedd5; }
 .lim-acc { display: flex; gap: 6px; align-items: center; margin-top: 5px; flex-wrap: wrap; }
 .lim-acc button { font-size: 0.72rem; padding: 2px 8px; }
@@ -488,6 +489,27 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 .lim-modal input { width: 100%; box-sizing: border-box; padding: 6px; margin-top: 3px; }
 .lim-modal table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
 .lim-modal td, .lim-modal th { border-bottom: 1px solid #e2e8f0; padding: 4px; text-align: left; vertical-align: top; }
+/* Corazas, reglas de alarma y filas de las tablas (edicion.js) */
+.ed-tabla td, .ed-tabla th { text-align: left !important; white-space: normal; }
+.ed-tabla .num { text-align: right !important; white-space: nowrap; }
+.cz-crit { background: #FFC7CE; color: #9C0006; font-weight: 700; }
+.cz-warn { background: #FFEB9C; color: #9C5700; font-weight: 700; }
+.ed-aviso { border-radius: 6px; padding: 8px 10px; margin: 0 0 10px; font-size: 0.88rem; background: #FFEB9C; color: #7a4400; }
+.ed-quitar { background: #fee2e2; color: #b91c1c; border: 0; border-radius: 4px; padding: 2px 7px; margin-right: 6px; cursor: pointer; font-size: 0.75rem; line-height: 1.3; }
+.ed-sel { max-width: 100%; padding: 4px; font-size: 0.82rem; }
+.rg-modal > div { width: min(760px, 96vw); max-height: 92vh; }
+.rg-modal select, .rg-modal input[type=text] { padding: 6px; font-size: 0.85rem; box-sizing: border-box; }
+.rg-modal input[type=checkbox] { width: auto; margin: 0 5px 0 0; padding: 0; }
+.rg-modal h4 { margin: 14px 0 4px; font-size: 0.88rem; }
+.rg-eqs { max-height: 190px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; }
+.rg-eqs .g { margin: 2px 0 6px; } .rg-eqs .g > b { display: block; font-size: 0.78rem; }
+.rg-eqs label { display: inline-block !important; margin: 3px 12px 3px 0 !important; white-space: nowrap; }
+.rg-cond { display: grid; grid-template-columns: minmax(0, 1fr) 150px 90px 30px; gap: 6px; align-items: center; margin: 6px 0; }
+.rg-cond .cob { grid-column: 1 / -1; font-size: 0.75rem; color: #78716c; }
+.rg-fila { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.rg-fila label { display: inline-flex !important; align-items: center; gap: 5px; margin: 4px 0 !important; }
+.rg-fila input[type=text] { width: 62px !important; margin: 0 !important; }
+@media (max-width: 640px) { .rg-cond { grid-template-columns: 1fr 80px 30px; } .rg-cond > :first-child { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
@@ -511,6 +533,8 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
     <button id="btnSenal" type="button" title="Problemas de señal en todas las áreas">Problemas de señal</button>
     <button id="btnAvisos" type="button" title="Avisos SAP abiertos por problemas de sensores (Chancado y Ripios)">Avisos abiertos</button>
     <button id="btnPrimario" type="button" title="Chancador primario: detenciones, firma de atollo, cumplimiento de estándares y riesgo mecánico">Primario: eventos y estándares</button>
+    <button id="btnCorazas" type="button" title="Desgaste de corazas de los chancadores secundarios y terciarios y fecha proyectada de cambio">Corazas</button>
+    <button id="btnReglas" type="button" title="Alarmas que combinan variables y se aplican a varios equipos, y ajustes de las alarmas inteligentes">Alarmas inteligentes</button>
     <button id="btnEditar" type="button" title="Crear y editar los límites de alarma H, HH, L y LL de cada sensor (pide clave)" onclick="botonEdicion()">🔒 Modo edición</button>
     <button type="button" class="btn-vista-movil" onclick="irVistaMovil()">📱 Vista celular</button>
     <span class="info frescura" id="frescura" title="Hora del último dato recibido">Último dato: <span id="ultimo">-</span></span>
@@ -543,6 +567,7 @@ body.modo-movil .hours-table.resumen-auto td[colspan] { grid-column: 1 / -1; }
 </div>
 
 <script src="/static/sensores.js?v=__VERSION_SENSORES__"></script>
+<script src="/static/edicion.js?v=__VERSION_EDICION__"></script>
 <script>
 
 window.mostrarTimestamp = function(ts, label) {
@@ -659,6 +684,8 @@ function setView(mode) {
   document.getElementById('btnSenal').classList.toggle('view-active', mode === 'senal');
   document.getElementById('btnAvisos').classList.toggle('view-active', mode === 'avisos');
   document.getElementById('btnPrimario').classList.toggle('view-active', mode === 'primario');
+  document.getElementById('btnCorazas').classList.toggle('view-active', mode === 'corazas');
+  document.getElementById('btnReglas').classList.toggle('view-active', mode === 'reglas');
   const pt = document.getElementById('piTrend');
   if (pt) pt.style.display = mode === 'tabla' ? '' : 'none';
   renderSensorList();
@@ -697,6 +724,8 @@ function renderCurrentView() {
   else if (viewMode === 'senal') renderPanelSenal();
   else if (viewMode === 'avisos') renderPanelAvisos();
   else if (viewMode === 'primario') renderPanelPrimario();
+  else if (viewMode === 'corazas') renderCorazas();
+  else if (viewMode === 'reglas') renderReglas();
   else renderMultiDetail();
 }
 
@@ -823,7 +852,7 @@ function textoAlarma(s) {
 const TIPOS_CORREA = ['sobreconsumo_correa', 'peaks_correa'];
 // Nivel de tolvas, buzones y silos (casi vacío o lleno): el tag es el sensor de nivel; equipo_tag ubica el equipo afectado
 const TIPOS_NIVEL = ['nivel_vacio', 'nivel_lleno'];
-const claveAviso = s => s.tag + '-' + s.st + (s.intel && (TIPOS_CORREA.includes(s.intel.tipo) || TIPOS_NIVEL.includes(s.intel.tipo)) ? '-' + s.intel.tipo + '-' + s.intel.inicio : '');
+const claveAviso = s => s.tag + '-' + s.st + (s.intel && (s.intel.regla || TIPOS_CORREA.includes(s.intel.tipo) || TIPOS_NIVEL.includes(s.intel.tipo)) ? '-' + s.intel.tipo + '-' + s.intel.inicio : '');
 function checkAndNotify(alerts) {
   if (notifPermission !== 'granted') return;
   const nuevas = alerts.filter(s => !lastNotified.has(claveAviso(s)));
@@ -1063,7 +1092,8 @@ function camposBase(tag) {
 function ensureVisibleVars(tag) {
   if (!visibleVarsByTag[tag]) {
     const fields = getFieldsForTag(tag);
-    visibleVarsByTag[tag] = new Set(fields.map(([, l]) => l));
+    const quitadas = new Set((configTabla(tag) || {}).ocultas || []);   // filas quitadas en modo edición
+    visibleVarsByTag[tag] = new Set(fields.map(([, l]) => l).filter(l => !quitadas.has(l)));
   }
   return visibleVarsByTag[tag];
 }
@@ -1108,6 +1138,9 @@ function nombreEquipoDeTag(tag) {
   const h = t.match(/^S(14[05])SN0*(\d+)/);
   if (h) return `Harnero ${h[1] === '140' ? 'secundario' : 'terciario'} ${h[1]}-SN-${h[2].padStart(3, '0')}`;
   if (t.startsWith('S110') || t.startsWith('C120')) return 'Chancador primario';
+  // Señales que no están en la página (ej. forzadas en DGM): el equipo sale del nombre
+  const o = t.match(/^S(\d{3})(CR|CV|FE|AD)0*(\d+)/);
+  if (o) return `${{ CR: 'Chancador', CV: 'Correa', FE: 'Alimentador', AD: 'Tambor' }[o[2]]} ${o[1]}-${o[2]}-${o[3].padStart(3, '0')}`;
   return equipoActual().label;
 }
 
@@ -2029,7 +2062,7 @@ function botonEdicion() {
   const m = document.createElement('div');
   m.className = 'lim-modal';
   m.innerHTML = `<div><h3>Modo edición</h3>
-    <p style="margin:0 0 6px;color:#64748b;">Con la clave, cada sensor de la lista muestra sus límites H, HH, L y LL para crearlos o cambiarlos.</p>
+    <p style="margin:0 0 6px;color:#64748b;">Con la clave, puedes cambiar los límites H, HH, L y LL de cada sensor, crear alarmas para varios equipos y agregar o quitar filas de las tablas.</p>
     <form id="limForm">
       <label>Clave<input type="password" id="limClave" autocomplete="current-password" required></label>
       <label>Tu nombre (queda en el registro de cambios)<input type="text" id="limNombre" maxlength="60" required value="${escHtml(edicionNombre)}"></label>
@@ -2053,6 +2086,7 @@ function botonEdicion() {
       if (!r.ok) { err.textContent = d.detail || 'No se pudo entrar.'; return; }
     } catch (e) { err.textContent = 'Sin conexión.'; return; }
     edicionClave = clave; edicionNombre = nombre; modoEdicion = true;
+    setTimeout(() => { if (['tabla', 'reglas', 'resumen'].includes(viewMode)) renderCurrentView(); }, 0);
     sessionStorage.setItem('claveEdicion', clave);
     localStorage.setItem('nombreEdicion', nombre);
     cerrar();
@@ -2065,10 +2099,12 @@ function salirEdicion() {
   sessionStorage.removeItem('claveEdicion');
   actualizarBotonEdicion();
   renderSensorList();
+  if (['tabla', 'reglas', 'resumen'].includes(viewMode)) renderCurrentView();
 }
 function htmlBannerEdicion() {
   return `<div class="lim-banner"><b>✏️ Modo edición</b><span>${escHtml(edicionNombre)}</span>
     <span style="color:#78716c;">Abre una categoría para editar los límites de cada sensor.</span>
+    <button class="link-btn" onclick="setView('reglas')">Alarmas para varios equipos</button>
     <button class="link-btn" onclick="verHistorialLimites('')">Historial de cambios</button>
     <button class="link-btn" onclick="salirEdicion()">Salir</button></div>`;
 }
@@ -2081,7 +2117,7 @@ function htmlEdicionLimites(tag) {
   const o = (UMBRALES_ORIG[T] || {}).u || {}, e = LIMITES_EDITADOS[T], u = UMBRALES[claveUmbral(T)] || {};
   const parar = 'onclick="event.stopPropagation()"';
   if (u.activacion) return `<div class="lim-edit" ${parar}><div class="lim-info">Digital de falla: alarma con cualquier activación (no se edita).</div></div>`;
-  const campos = LIM_CAMPOS.map(([c, n, et]) => `<label>${et}<input type="number" step="any" id="${id}-${c}" value="${u[n] ?? ''}"
+  const campos = LIM_CAMPOS.map(([c, n, et]) => `<label>${et}<input type="text" inputmode="decimal" autocomplete="off" id="${id}-${c}" value="${u[n] != null ? String(u[n]).replace('.', ',') : ''}"
     placeholder="—" class="${e ? 'editado' : ''}" onkeydown="if(event.key==='Enter')guardarLimites('${tag}')"></label>`).join('');
   const intel = inteligenteQueUsa(tag);
   let info = e ? `Editado por ${escHtml(e.editado_por)} · ${horaActualizado(new Date(e.editado_en))}. Original: ${textoLimites(o)}`
@@ -2104,7 +2140,11 @@ async function guardarLimites(tag, original) {
     if (!confirm(`¿Volver a los límites originales de ${tag}? (${textoLimites((UMBRALES_ORIG[T] || {}).u)})`)) return;
     body.original = true;
   } else {
-    LIM_CAMPOS.forEach(([c]) => { const el = document.getElementById(`${id}-${c}`); body[c] = el && el.value.trim() !== '' ? Number(el.value) : null; });
+    for (const [c, , et] of LIM_CAMPOS) {   // acepta coma o punto decimal
+      const el = document.getElementById(`${id}-${c}`), txt = el ? el.value.trim().replace(',', '.') : '';
+      body[c] = txt === '' ? null : Number(txt);
+      if (body[c] != null && !isFinite(body[c])) { aviso(`${et}: escribe solo un número.`, 'err'); return; }
+    }
     if (LIM_CAMPOS.every(([c]) => body[c] == null)) {
       if (!confirm(`¿Dejar ${tag} sin alarmas H, HH, L ni LL?`)) return;
       body.sin_alarma = true;
@@ -2437,10 +2477,20 @@ async function cargar() {
   }
 }
 
+// La lista se redibuja con cada dato nuevo. Si eso pasa con el botón del mouse apretado sobre ella, el clic se
+// pierde (ej. «Guardar» límites): se espera a que lo suelte.
+let listaPresionada = false, listaPendiente = false;
+document.getElementById('sensorList').addEventListener('pointerdown', () => { listaPresionada = true; });
+['pointerup', 'pointercancel'].forEach(ev => window.addEventListener(ev, () => {
+  if (!listaPresionada) return;
+  setTimeout(() => { listaPresionada = false; if (listaPendiente) { listaPendiente = false; renderSensorList(); } }, 60);
+}));
 function renderSensorList() {
+  if (listaPresionada && modoEdicion) { listaPendiente = true; return; }
   const list = document.getElementById('sensorList');
   // Modo edición: lo que se está escribiendo no se pierde cuando la lista se vuelve a dibujar
   const escrito = {}, foco = document.activeElement && list.contains(document.activeElement) ? document.activeElement.id : null;
+  const cursor = foco && document.activeElement.setSelectionRange ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   list.querySelectorAll('.lim-edit input').forEach(el => { if (el.value !== el.defaultValue) escrito[el.id] = el.value; });
   const stats = computeSensorStats();
   const alerts = stats.filter(s => s.st !== 'ok');
@@ -2543,7 +2593,7 @@ function renderSensorList() {
         const checked = selectedTags.has(s.tag) ? 'checked' : '';
         const active = selectedTags.has(s.tag) ? 'active' : '';
         const dotClass = s.st === 'crit' ? 'status-crit' : s.st === 'warn' ? 'status-warn' : 'status-ok';
-        const opacity = s.hasData ? '1' : '0.55';
+        const opacity = s.hasData || modoEdicion ? '1' : '0.55';
         html += `<div class="sensor-item ${active}" style="opacity:${opacity}" onclick="toggleSelect('${s.tag}', event)">
           <div class="sensor-info">
             <div class="sensor-name"><span class="status-dot ${dotClass}"></span>${s.short}${badgeRun(s.tag)}${badgeCalidad(s.tag)}</div>
@@ -2573,7 +2623,11 @@ function renderSensorList() {
 
   list.innerHTML = html;
   Object.entries(escrito).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
-  if (foco && document.getElementById(foco)) document.getElementById(foco).focus();
+  if (foco && document.getElementById(foco)) {
+    const el = document.getElementById(foco);
+    el.focus({ preventScroll: true });
+    if (cursor && cursor[0] != null && el.setSelectionRange) el.setSelectionRange(...cursor);
+  }
 }
 
 function toggleAlerts() {
@@ -2656,7 +2710,10 @@ function renderMultiDetail() {
     }).join('');
 
     let body = '';
-    fields.forEach(([campo, label]) => {
+    const byHourPropio = byHour;
+    filasConExtras(tag, fields).forEach(([campo, label, extra]) => {
+      const tagSel = tag;
+      const tag_ = extra ? extra.tag : tagSel, byHour = extra ? horasDeTag(extra.tag) : byHourPropio;
       const cells = horasObj.map(ho => {
         const h = ho.hora;
         const fechaKey = ho.diaOffset === 0 ? fechaBase : addDays(fechaBase, 1);
@@ -2683,7 +2740,7 @@ function renderMultiDetail() {
         }
 
         const isValueField = !campo.startsWith('tiempo_') && !esConteo(campo);
-        const st = isValueField ? estadoCampo(tag, campo, Number(v)) : 'ok';
+        const st = isValueField ? estadoCampo(tag_, campo, Number(v)) : 'ok';
         let style = '';
         if (st === 'crit') {
           style = 'background:#FFC7CE;color:#9C0006;font-weight:600;';
@@ -2698,8 +2755,9 @@ function renderMultiDetail() {
         }
         return `<td style="${style}"${click}>${display}</td>`;
       }).join('');
-      body += `<tr><td style="text-align:left;font-weight:500;">${label}</td>${cells}</tr>`;
+      body += `<tr><td style="text-align:left;font-weight:500;">${botonQuitarFila(tag, label, extra)}${escHtml(label)}</td>${cells}</tr>`;
     });
+    body += filaAgregar(tag, fields, horas.length + 1);
 
     html += `
       <div class="card" id="card-${normTag(tag)}">
@@ -2922,7 +2980,7 @@ function htmlResumenTurno(paraImagen = false) {
     const tag = s.tag.toUpperCase();
     const fields = getFieldsForTag(tag);
     const summaryVisible = ensureSummaryVisible(tag);
-    const visibleFields = fields.filter(([, label]) => summaryVisible.has(label));
+    const visibleFields = filasConExtras(s.tag, fields.filter(([, label]) => summaryVisible.has(label)));
     const safeTag = tag.replace(/[^a-zA-Z0-9]/g, '_');
     const dot = s.st === 'crit' ? 'status-crit' : s.st === 'warn' ? 'status-warn' : 'status-ok';
     dibujados++;
@@ -2937,17 +2995,18 @@ function htmlResumenTurno(paraImagen = false) {
       html += `<tr><td colspan="3" style="text-align:center;color:var(--muted);">Todas las variables ocultas (usa ▼)</td></tr>`;
     }
     const enCero = [];
-    visibleFields.forEach(([campo, label]) => {
-      const ag = agregarCampo(campo, rows);
+    visibleFields.forEach(([campo, label, extra]) => {
+      const ag = agregarCampo(campo, extra ? currentData.filter(r => normTag(r.tag) === normTag(extra.tag) && clavesTurno.has(r.fecha + '_' + r.hora)) : rows);
       // Variables auxiliares sin ningún valor en el turno (ej. máximo de partida sin partidas, 0 arranques):
       // no ocupan una fila; se nombran en una línea al pie de la tabla.
       if (ag.raw == null && !CAMPOS_SIEMPRE_VISIBLES.has(campo)) { enCero.push(label); return; }
       const isValueField = !ag.suma && ag.raw != null;
-      const st = isValueField ? estadoCampo(s.tag, campo, ag.raw) : 'ok';
+      const st = isValueField ? estadoCampo(extra ? extra.tag : s.tag, campo, ag.raw) : 'ok';
       const style = st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : '';
-      html += `<tr><td style="text-align:left;">${label}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
+      html += `<tr><td style="text-align:left;">${paraImagen ? '' : botonQuitarFila(s.tag, label, extra)}${escHtml(label)}</td><td style="${style}">${ag.valor}</td><td>${ag.horaStr || ''}</td></tr>`;
     });
     if (enCero.length) html += `<tr class="fila-en-cero"><td colspan="3">En cero: ${enCero.join(', ')}</td></tr>`;
+    if (!paraImagen) html += filaAgregar(s.tag, visibleFields.filter(f => !f[2]), 3);
     html += '</tbody></table>';
     if (conPeaks) peaksHtml = tablaPeaksTurno(clavesTurno);
   });
@@ -3820,14 +3879,15 @@ async function cargarAlarmasGlobal() {
              'sobreconsumo_correa', 'peaks_correa', 'nivel_vacio', 'nivel_lleno',
              'primario_detencion', 'primario_poste', 'primario_atollo_curso', 'primario_altas_corrientes'].includes(x.tipo)
             && (tbr && x.fin ? x.fin : x.t) < desdeEv) return;
+        if (x.regla) { if (x.fin < desdeEv) return; INF_TIPOS[x.tipo] = x.titulo; }   // alarma creada desde la página
         const tag = canonTag(x.tag);
-        const eqId = equipoIdDeTag(x.equipo_tag ? canonTag(x.equipo_tag) : tag);
+        const eqId = x.regla && EQUIPOS.some(e => e.id === x.equipo) ? x.equipo : equipoIdDeTag(x.equipo_tag ? canonTag(x.equipo_tag) : tag);
         if (!eqId) return;
         const info = infoSensorGlobal(tag);
         const eq = EQUIPOS.find(e => e.id === eqId);
         out.push({ tag, st: x.nivel, intel: x, alarma: { nivel: 'Inteligente', valor: x.valor, horaEvento: horaCorta(x.t), limite: x.limite_h },
-          actual: x.valor, actualizado: null, short: x.tipo === 'diferencial_motores' || TIPOS_NIVEL.includes(x.tipo) ? x.nombre : TIPOS_CORREA.includes(x.tipo) ? `${x.nombre} ${x.motor}` : info.short,
-          desc: x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo) || TIPOS_NIVEL.includes(x.tipo) ? x.titulo : info.desc, eqId, area: eq ? eq.area : 'chancado' });
+          actual: x.valor, actualizado: null, short: x.regla || x.tipo === 'diferencial_motores' || TIPOS_NIVEL.includes(x.tipo) ? x.nombre : TIPOS_CORREA.includes(x.tipo) ? `${x.nombre} ${x.motor}` : info.short,
+          desc: x.regla || x.tipo === 'diferencial_motores' || TIPOS_CORREA.includes(x.tipo) || TIPOS_NIVEL.includes(x.tipo) ? x.titulo : info.desc, eqId, area: eq ? eq.area : 'chancado' });
       });
     } catch (e) { console.warn('alarmas inteligentes', e); }
     // Sensores enviados por el usuario desde el panel de problemas de señal
@@ -5345,6 +5405,7 @@ function filaVibTambor(a) {
 }
 function filaAlarmaInteligente(a) {
   const x = a.intel;
+  if (x.regla) return filaRegla(a);
   if (x.tipo === 'vib_tambor' || x.tipo === 'resonancia_tambor' || x.tipo === 'peaks_vib_tambor') return filaVibTambor(a);
   if (x.tipo === 'nivel_harnero') return filaNivelHarnero(a);
   if (x.tipo === 'diferencial_motores') return filaDiferencialMotores(a);
@@ -7080,6 +7141,7 @@ function renderMovil() {
       <h2 class="mv-h2">Equipos</h2>
       ${mvHtmlEquipos()}
       ${mvHtmlHumeda()}
+      ${mvHtmlCorazas()}
       ${mvHtmlSenal()}`;
   window.scrollTo(0, sc);
   if (mvTrend) mvDibujarTrend();
@@ -7186,7 +7248,8 @@ async function vigilarAlarmas() {
   try {
     const r = await fetch('/api/alarmas_version', { cache: 'no-store' });
     if (!r.ok) return;
-    const { v, l } = await r.json();
+    const { v, l, c } = await r.json();
+    if (c != null && configVer != null && c !== configVer) cargarConfig();   // otro usuario editó reglas, ajustes o tablas
     if (l != null && limitesVer != null && l !== limitesVer) cargarLimites();   // otro usuario editó límites
     if (!v || v === alarmasVer) return;
     const primera = alarmasVer === null;
@@ -7219,11 +7282,15 @@ async function revisarVersion() {
 }
 if (MODO_MOVIL) {
   iniciarMovil();
+  cargarConfig(false);
+  cargarCorazas();
   setInterval(revisarVersion, 3 * 60000);
 } else {
   document.getElementById('btnAlarmas').addEventListener('click', () => setView(viewMode === 'alarmas' ? 'tabla' : 'alarmas'));
   document.getElementById('btnSenal').addEventListener('click', () => setView(viewMode === 'senal' ? 'tabla' : 'senal'));
   document.getElementById('btnAvisos').addEventListener('click', () => setView(viewMode === 'avisos' ? 'tabla' : 'avisos'));
+  document.getElementById('btnCorazas').addEventListener('click', () => setView(viewMode === 'corazas' ? 'tabla' : 'corazas'));
+  document.getElementById('btnReglas').addEventListener('click', () => setView(viewMode === 'reglas' ? 'tabla' : 'reglas'));
   document.getElementById('btnPrimario').addEventListener('click', () => setView(viewMode === 'primario' ? 'tabla' : 'primario'));
   setInterval(() => { if (!document.hidden && viewMode === 'primario') cargarPrimario(true).then(renderPanelPrimario); }, 10 * 60000);
   setInterval(vigilarAlarmas, 5000);
@@ -7244,6 +7311,9 @@ if (MODO_MOVIL) {
     else if (seguirTurno && irATurnoActual()) cargar(); else if (fechaInput.value) cargar();
     if (typeof piLive !== 'undefined' && piLive) piSetRango(Date.now() - piDuracion, Date.now(), true);
   });
+  cargarConfig();
+  cargarCorazas();
+  setInterval(() => { if (!document.hidden) cargarCorazas(); }, 15 * 60000);
   cargarFeedback();
   cargarAvisos();
   initPiTrend();

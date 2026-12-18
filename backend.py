@@ -26,11 +26,13 @@ from typing import List, Optional
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 import hmac
+import secrets
 from bisect import bisect_left, bisect_right
 
 from procesador import procesar_tag_completo, parse_pi_txt, umbrales_carga_motor
 import calidad
 import alarmas_inteligentes
+import reglas_alarma
 import primario_eventos
 import time
 from supabase import create_client, Client
@@ -240,7 +242,7 @@ class _StaticConCache(StaticFiles):
         ruta = path.replace("\\", "/")
         if ruta.startswith("vendor/"):
             resp.headers["Cache-Control"] = "public, max-age=86400"
-        elif ruta == "sensores.js" and "v=" in (scope.get("query_string") or b"").decode("latin-1"):
+        elif ruta in ("sensores.js", "edicion.js") and "v=" in (scope.get("query_string") or b"").decode("latin-1"):
             resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
 
@@ -257,8 +259,10 @@ with open("static/index.html", encoding="utf-8") as _f:
 # las guarda un año y solo las vuelve a bajar cuando cambian.
 with open("static/sensores.js", "rb") as _f:
     VERSION_SENSORES = hashlib.sha1(_f.read()).hexdigest()[:12]
-VERSION_PAGINA = hashlib.sha1((_INDEX_HTML + VERSION_SENSORES).encode("utf-8")).hexdigest()[:12]
-_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA).replace("__VERSION_SENSORES__", VERSION_SENSORES)
+with open("static/edicion.js", "rb") as _f:   # corazas, reglas de alarma y filas de las tablas
+    VERSION_EDICION = hashlib.sha1(_f.read()).hexdigest()[:12]
+VERSION_PAGINA = hashlib.sha1((_INDEX_HTML + VERSION_SENSORES + VERSION_EDICION).encode("utf-8")).hexdigest()[:12]
+_INDEX_SERVIDO = _INDEX_HTML.replace("__VERSION_PAGINA__", VERSION_PAGINA).replace("__VERSION_SENSORES__", VERSION_SENSORES).replace("__VERSION_EDICION__", VERSION_EDICION)
 
 
 _ETAG_INDEX = f'"{VERSION_PAGINA}"'
@@ -1478,11 +1482,16 @@ def _calcular_alarmas():
     filas_al = [_leida(f, usados) for f in filas if not con_aviso or (f.get("tag") or "").upper() not in con_aviso]
     data = {"generado": datetime.now(timezone.utc).isoformat()}
     _limites_editados()   # deja en alarmas_inteligentes los límites editados vigentes
+    reglas = _reglas_vigentes()   # y los ajustes editados de las alarmas inteligentes
     try:
         data["alarmas_inteligentes"] = alarmas_inteligentes.evaluar_todo(filas_al, _historial_setting() if supabase else None, con_aviso)
     except Exception as e:   # una falla aquí no debe dejar sin el panel del primario
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
+    try:
+        data["alarmas_inteligentes"].extend(reglas_alarma.evaluar_reglas(filas_al, reglas))
+    except Exception as e:
+        print(f"WARN reglas de alarma: {type(e).__name__}: {e}")
     try:
         prim = primario_eventos.evaluar_primario(filas_al, _historial_primario() if supabase else None)
         data["alarmas_inteligentes"].extend(prim.pop("alarmas", []))
@@ -1881,6 +1890,162 @@ def limites_historial(tag: str = ""):
     return {"cambios": filas}
 
 
+# ===== Configuración editada desde la página: reglas de alarma, ajustes y filas de las tablas =====
+# Tabla config_pagina (tipo, clave) -> datos. tipo: regla (reglas_alarma.py), parametro (ajustes de las alarmas
+# inteligentes) y tabla (variables que se ven en la tabla de cada señal). Todo cambio exige la clave de edición.
+CONFIG_TIPOS = ("regla", "parametro", "tabla")
+_config = {"t": 0.0, "data": None}
+_config_seq = [0]
+_config_lock = threading.Lock()
+
+
+def _config_pagina(forzar: bool = False) -> dict:
+    """{tipo: {clave: {datos, editado_por, editado_en}}} (cache 5 min; se vacía al guardar)."""
+    if not forzar and _config["data"] is not None and time.time() - _config["t"] < 300:
+        return _config["data"]
+    vacio = {t: {} for t in CONFIG_TIPOS}
+    if not supabase:
+        return _config["data"] or vacio
+    try:
+        filas = _ejecutar(supabase.table("config_pagina").select("*")).data or []
+    except Exception as e:
+        print(f"WARN config_pagina: {type(e).__name__}: {e}")
+        _config["t"] = time.time() - 240   # reintenta en 1 min, no en cada consulta
+        return _config["data"] or vacio
+    data = {t: {} for t in CONFIG_TIPOS}
+    for f in filas:
+        if f.get("tipo") in data:
+            data[f["tipo"]][f["clave"]] = {k: f.get(k) for k in ("datos", "editado_por", "editado_en")}
+    if data != _config["data"]:
+        _config_seq[0] += 1
+        _alarmas_nuevo[0] = True
+    _config.update(t=time.time(), data=data)
+    reglas_alarma.aplicar_parametros({k: (v["datos"] or {}).get("valor") for k, v in data["parametro"].items()})
+    return data
+
+
+def _reglas_vigentes() -> dict:
+    return {k: v["datos"] for k, v in _config_pagina()["regla"].items()}
+
+
+@app.get("/api/config")
+def api_config():
+    c = _config_pagina()
+    return JSONResponse({"v": _config_seq[0], "reglas": [dict(v["datos"], id=k, editado_por=v["editado_por"], editado_en=v["editado_en"])
+                                                        for k, v in c["regla"].items()],
+                         "parametros": reglas_alarma.lista_parametros(
+                             {k: dict(valor=(v["datos"] or {}).get("valor"), editado_por=v["editado_por"], editado_en=v["editado_en"])
+                              for k, v in c["parametro"].items()}),
+                         "tablas": {k: v["datos"] for k, v in c["tabla"].items()}}, headers={"Cache-Control": "no-store"})
+
+
+def _validar_tabla(d: dict) -> dict:
+    """Filas de la tabla de una señal: {ocultas: [variable], extra: [{tag, campo, nombre}]}."""
+    ocultas = [str(x)[:80] for x in (d.get("ocultas") or [])][:60]
+    extra = []
+    for x in (d.get("extra") or [])[:20]:
+        tag, campo = str(x.get("tag") or "").strip()[:100], str(x.get("campo") or "").strip()
+        if tag and re.fullmatch(r"[a-z0-9_]{1,40}", campo):
+            extra.append(dict(tag=tag, campo=campo, nombre=re.sub(r"\s+", " ", str(x.get("nombre") or tag)).strip()[:120]))
+    return dict(ocultas=ocultas, extra=extra)
+
+
+@app.post("/api/config")
+def config_guardar(request: Request, datos: dict = Body(...)):
+    """{tipo, clave?, datos, nombre, borrar?}. Una regla sin clave es nueva. borrar=true elimina la regla, deja el
+    ajuste en su valor original o la tabla con todas sus variables."""
+    _exigir_clave_edicion(request)
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    tipo, clave = str(datos.get("tipo") or ""), str(datos.get("clave") or "").strip()[:100]
+    nombre = re.sub(r"\s+", " ", str(datos.get("nombre") or "")).strip()[:60]
+    if tipo not in CONFIG_TIPOS:
+        raise HTTPException(status_code=400, detail="Tipo de configuración desconocido")
+    if not nombre:
+        raise HTTPException(status_code=400, detail="Escribe tu nombre: queda en el registro de cambios")
+    with _config_lock:
+        vig = _config_pagina(forzar=True)[tipo]
+        if tipo == "tabla":
+            clave = clave.upper()
+        antes = (vig.get(clave) or {}).get("datos")
+        if datos.get("borrar"):
+            if antes is None:
+                return {"ok": True, "sin_cambio": True}
+            despues = None
+            _ejecutar(supabase.table("config_pagina").delete().eq("tipo", tipo).eq("clave", clave))
+        else:
+            d = datos.get("datos") if isinstance(datos.get("datos"), dict) else {}
+            try:
+                if tipo == "regla":
+                    despues = reglas_alarma.validar_regla(d)
+                    if clave and antes is None:
+                        raise HTTPException(status_code=409, detail="Otra persona eliminó esta alarma. Actualiza la lista.")
+                    if not clave:
+                        if len(vig) >= reglas_alarma.REGLAS_MAX:
+                            raise ValueError(f"Máximo {reglas_alarma.REGLAS_MAX} alarmas: elimina alguna antes")
+                        clave = secrets.token_hex(4)
+                elif tipo == "parametro":
+                    otros = {k: v["datos"].get("valor") for k, v in vig.items()}
+                    despues = dict(valor=reglas_alarma.validar_parametro(clave, d.get("valor"), otros))
+                else:
+                    if not clave:
+                        raise ValueError("Falta la señal")
+                    despues = _validar_tabla(d)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            if despues == antes:
+                return {"ok": True, "sin_cambio": True, "clave": clave}
+            _ejecutar(supabase.table("config_pagina").upsert(
+                dict(tipo=tipo, clave=clave, datos=despues, editado_por=nombre, editado_en=datetime.now(timezone.utc).isoformat()),
+                returning=ReturnMethod.minimal))
+        try:
+            _ejecutar(supabase.table("config_pagina_historial").insert(
+                dict(tipo=tipo, clave=clave, antes=antes, despues=despues, editado_por=nombre, ip=_ip(request)[:60]),
+                returning=ReturnMethod.minimal))
+        except Exception as e:
+            print(f"WARN config_pagina_historial: {type(e).__name__}: {e}")
+        print(f"CONFIG {tipo} {clave}: {'borrado' if despues is None else 'guardado'} ({nombre})")
+        _config_pagina(forzar=True)
+    return {"ok": True, "v": _config_seq[0], "clave": clave}
+
+
+@app.post("/api/reglas/probar")
+def reglas_probar(request: Request, datos: dict = Body(...)):
+    """Evalúa una regla con los datos de las últimas ~12 h, sin guardarla."""
+    _exigir_clave_edicion(request)
+    try:
+        regla = reglas_alarma.validar_regla(datos.get("datos"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    aviso = _con_aviso_sap()
+    filas = [f for f in _crudos_mem(compactar=True) if not aviso or (f.get("tag") or "").upper() not in aviso]
+    return {"equipos": reglas_alarma.probar_regla(filas, regla)}
+
+
+# ===== Desgaste de corazas (reporte Power BI «Analisis_Altura_Taza») =====
+_corazas = {"t": 0.0, "filas": None}
+
+
+@app.get("/api/corazas")
+def api_corazas():
+    """Última lectura de cada chancador (cache 10 min)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    if _corazas["filas"] is None or time.time() - _corazas["t"] > 600:
+        try:
+            desde = (date.today() - timedelta(days=90)).isoformat()
+            filas = _ejecutar(supabase.table("corazas_lecturas").select("*").gte("fecha_lectura", desde).order("fecha_lectura", desc=True).limit(900)).data or []
+            ult = {}
+            for f in filas:
+                ult.setdefault(f["equipo"], f)
+            _corazas.update(t=time.time(), filas=[ult[k] for k in sorted(ult)])
+        except Exception as e:
+            print(f"WARN corazas: {type(e).__name__}: {e}")
+            if _corazas["filas"] is None:
+                raise HTTPException(status_code=503, detail="No se pudo leer el desgaste de corazas")
+    return JSONResponse({"corazas": _corazas["filas"]}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/calidad")
 def api_calidad():
     """Detector de problemas de señal sobre los datos crudos del último TXT de cada señal.
@@ -1906,7 +2071,8 @@ def alarmas_version():
     resúmenes nuevos, de donde salen las alarmas por umbral) y lo descargue solo entonces."""
     _alarmas_consulta[0] = time.time()
     _limites_editados()
-    return JSONResponse({"v": f"{int(_alarmas_cache['t'] * 1000)}-{_res_seq[0]}", "l": _limites_seq[0]},
+    _config_pagina()
+    return JSONResponse({"c": _config_seq[0], "v": f"{int(_alarmas_cache['t'] * 1000)}-{_res_seq[0]}", "l": _limites_seq[0]},
                         headers={"Cache-Control": "no-store"})
 
 
