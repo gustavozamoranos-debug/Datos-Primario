@@ -139,7 +139,8 @@ En modo edición también se puede:
 - **Alarmas para varios equipos** (botón «Alarmas inteligentes»): un criterio de 1 a 6 condiciones (mayor, menor, sube o baja
   frente a la hora previa) aplicado igual a los equipos elegidos. Cada condición usa una variable común a los equipos o una señal
   fija elegida por su tag. El tiempo mínimo va en mm:ss desde 00:05 (varias señales de PI llegan cada 15-25 s). «Probar» muestra qué
-  habría avisado en las últimas 12 h. Las evalúa `reglas_alarma.py` junto con las demás alarmas inteligentes.
+  habría avisado en las últimas 12 h. Con «Reemplaza la alarma H» las señales del criterio dejan de avisar por H (o L), no por HH ni LL,
+  mientras la alarma esté activa y tenga datos para evaluarse. Las evalúa `reglas_alarma.py` junto con las demás alarmas inteligentes.
 - **Alarmas incluidas en el código** (`reglas_alarma.INCLUIDAS`): cambiar sus valores (`PARAMETROS`), nivel y equipos, o eliminarlas
   para todos. Las eliminadas se pueden restaurar.
 - **Filas de las tablas**: quitar variables o agregar las de otra señal del equipo en la tabla y el resumen, para todos.
