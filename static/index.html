@@ -170,6 +170,7 @@ button.view-active { outline: 2px solid #1e293b; outline-offset: 1px; }
 .pa-eq-head .pa-nueva-tag { background: #4f46e5; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
 .pa-eq.pa-eq-nueva { border: 2px solid var(--pa-nueva, #4f46e5); border-radius: 8px; padding: 6px 8px; margin: 4px 0; background: #eef2ff; }
 .panel-alarmas tbody tr.pa-fila-nueva { outline: 2px solid var(--pa-nueva, #4f46e5); outline-offset: -2px; }
+.pa-int { background: #eef6fc; color: #0f5c96; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
 .pa-hist { background: #e2e8f0; color: #475569; border-radius: 10px; padding: 0 7px; font-size: 0.75rem; font-weight: 700; }
 .pa-bar button.pa-volver { background: #1e293b; color: white; border-color: #1e293b; }
 .pa-bar button.pa-informe { background: #1e3a5f; color: white; border-color: #1e3a5f; font-weight: 600; }
@@ -1045,7 +1046,7 @@ const TIPOS_NIVEL = ['nivel_vacio', 'nivel_lleno'];
 const claveAviso = s => s.tag + '-' + s.st + (s.intel && (s.intel.regla || TIPOS_CORREA.includes(s.intel.tipo) || TIPOS_NIVEL.includes(s.intel.tipo)) ? '-' + s.intel.tipo + '-' + s.intel.inicio : '');
 function checkAndNotify(alerts) {
   if (notifPermission !== 'granted') return;
-  const nuevas = alerts.filter(s => !lastNotified.has(claveAviso(s)));
+  let nuevas = alerts.filter(s => !lastNotified.has(claveAviso(s)));
   nuevas.forEach(s => lastNotified.add(claveAviso(s)));
   if (!nuevas.length) return;
   const icon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="%23ef4444"/></svg>';
@@ -1056,6 +1057,13 @@ function checkAndNotify(alerts) {
     try { n = new Notification(titulo, { body, icon, requireInteraction: true }); } catch (e) { return; }   // Chrome de Android no lo permite
     n.onclick = () => { window.focus(); alClic(); n.close(); };
   };
+  // Las inteligentes avisan primero y cada una con su texto, aunque lleguen muchas juntas; el resto se agrupa
+  const inteligentes = nuevas.filter(s => s.intel).sort((x, y) => ordenSt(x.st) - ordenSt(y.st));
+  if (inteligentes.length <= 4) {
+    inteligentes.forEach(s => aviso(`💡 ${s.st === 'crit' ? 'Crítica' : 'Alerta'} · ${s.intel.titulo || 'Alarma inteligente'}`,
+      `${s.intel.texto || nombreEquipoDeTag(s.tag)}\nClic para ver el sensor`, () => irASensor(s.tag)));
+    nuevas = nuevas.filter(s => !s.intel);
+  } else nuevas = [...inteligentes, ...nuevas.filter(s => !s.intel)];
   if (nuevas.length > 4) {
     aviso(`${nuevas.length} alarmas nuevas`, nuevas.slice(0, 4).map(s => `${nombreEquipoDeTag(s.tag)} · ${s.short}`).join('\n') + '\n… clic para ver el panel de alarmas',
       () => setView('alarmas'));
@@ -4184,7 +4192,7 @@ function tagReal(t) {
 // Abre el equipo con todos sus sensores afectados seleccionados y graficados
 function verEquipoEnGrafico(panel, eqId) {
   const tags = paLista(panel).filter(a => a.eqId === eqId)
-    .sort((x, y) => (x.st === y.st ? 0 : x.st === 'crit' ? -1 : 1)).map(a => a.tag);
+    .sort((x, y) => ordenAlarma(x) - ordenAlarma(y)).map(a => a.tag);
   if (!tags.length) return;
   if (eqId && eqId !== equipoId) setEquipo(eqId);
   const reales = tags.map(tagReal);
@@ -4236,14 +4244,16 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
     const deArea = lista.filter(a => a.area === area.id);
     html += `<div class="pa-area"><h3>${area.label} <span style="font-weight:normal;color:var(--muted);font-size:0.85rem;">· ${deArea.length} ${palabra[deArea.length === 1 ? 0 : 1]}</span></h3>`;
     if (cargado && !deArea.length) html += `<p style="color:#15803d;font-weight:600;margin:4px 0;">${vacio}</p>`;
-    const eqs = [...new Set(deArea.map(a => a.eqId))].sort((x, y) => ordenEq(x) - ordenEq(y));
+    // Los equipos con alarmas inteligentes van primero (según la más grave); el resto, en el orden del proceso
+    const prio = id => Math.min(3, ...deArea.filter(a => a.eqId === id).map(ordenAlarma));
+    const eqs = [...new Set(deArea.map(a => a.eqId))].sort((x, y) => prio(x) - prio(y) || ordenEq(x) - ordenEq(y));
     eqs.forEach(eqId => {
       const eq = EQUIPOS.find(e => e.id === eqId);
       const items = deArea.filter(a => a.eqId === eqId)
-        .sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
+        .sort((x, y) => ordenAlarma(x) - ordenAlarma(y) || x.short.localeCompare(y.short));
       const nombreEq = !eq ? nombreEquipoDeTag(items[0].tag) : eq.harnero ? eq.titulo : eq.label;
       const nCrit = items.filter(a => a.st === 'crit').length, nHist = items.filter(a => a.st === 'hist').length;
-      const nWarn = items.length - nCrit - nHist;
+      const nWarn = items.length - nCrit - nHist, nInt = items.filter(a => a.intel).length;
       const intens = panel === 'alarmas' ? items.map(intensidadNueva) : items.map(() => 0);
       const nNuevas = intens.filter(f => f > 0).length;
       const abierto = !!paAbiertos[panel + ':' + eqId];   // al llegar una alarma nueva su equipo queda desplegado (registrarAlarmasNuevas)
@@ -4251,6 +4261,7 @@ function htmlPanelAgrupado(panel, lista, cabecera, fila, cargado) {
       const fEq = Math.max(0, ...intens);
       html += `<div class="pa-eq${nNuevas ? ' pa-eq-nueva' : ''}"${nNuevas ? ` style="--pa-nueva:${colorNueva(fEq)};"` : ''}><div class="pa-eq-head" onclick="paToggleEq('${panel}', '${idJs}')">
           <span>${abierto ? '▼' : '▶'}</span><span>${nombreEq}</span>
+          ${nInt ? `<span class="pa-int" title="Alarmas inteligentes: combinan varias señales">${ICO_INTELIGENTE} ${nInt} inteligente${nInt === 1 ? '' : 's'}</span>` : ''}
           ${nCrit ? `<span class="pa-crit">${nCrit} ${etq[0][nCrit === 1 ? 0 : 1]}</span>` : ''}${nWarn ? `<span class="pa-warn">${nWarn} ${etq[1][nWarn === 1 ? 0 : 1]}</span>` : ''}${nHist ? `<span class="pa-hist">${nHist} resuelto${nHist === 1 ? '' : 's'}</span>` : ''}
           ${nNuevas ? `<span class="pa-nueva-tag" title="Alarma${nNuevas === 1 ? '' : 's'} aparecida${nNuevas === 1 ? '' : 's'} recién; el recuadro se quita a los ${PA_NUEVA_MIN} minutos de verla${nNuevas === 1 ? '' : 's'}">${nNuevas} nueva${nNuevas === 1 ? '' : 's'}</span>` : ''}
           <span class="pa-cnt">${items.length} sensor${items.length === 1 ? '' : 'es'}</span>
@@ -4279,6 +4290,8 @@ function colorActual(tag, v) {
   const d = detalleAlarma(tag, v);
   return d.st === 'crit' ? 'background:#FFC7CE;color:#9C0006;font-weight:600;' : d.st === 'warn' ? 'background:#FFEB9C;color:#9C5700;font-weight:600;' : 'font-weight:600;';
 }
+// Orden de las alarmas: primero las inteligentes (críticas y después alertas) y luego las de límite (Gustavo, 18-12-2026)
+function ordenAlarma(a) { return (a.intel ? 0 : 3) + ordenSt(a.st); }
 function ordenSt(st) { return st === 'crit' ? 0 : st === 'warn' ? 1 : 2; }
 function htmlBarraPanel(panel, selector, actualizado) {
   return `<div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>${selector}
@@ -4296,7 +4309,7 @@ function renderPanelAlarmas() {
         </select></label>
       ${htmlSelectorInforme()}`;
   let html = `<div class="card"><h2>Panel general de alarmas</h2>${htmlBarraPanel('alarmas', selector, fmtH(alarmasGlobalEn))}
-    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización.
+    <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Alarmas con el motor del equipo funcionando. «Valor alarma» es el peor valor de la ventana con su hora; «Valor actual» es el último valor recibido y la hora de la última actualización. Las alarmas inteligentes van primero.
     Haz clic en un equipo para desplegar sus alarmas, en «Ver en gráfico» para graficar todos sus sensores afectados, o en una fila para ir a la tabla y gráfico del sensor.</p>`;
   if (alarmasGlobalError) html += `<p style="color:#b91c1c;">No se pudieron cargar las alarmas: ${alarmasGlobalError}</p>`;
   if (!alarmasGlobalEn && !alarmasGlobalError) html += `<p>Cargando…</p>`;
@@ -7123,7 +7136,7 @@ function mvNivelTxt(a) {
 function mvJs(x) { return String(x).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
 
 function mvHtmlAlarmas() {
-  const lista = [...alarmasGlobal].sort((x, y) => ordenSt(x.st) - ordenSt(y.st) || x.short.localeCompare(y.short));
+  const lista = [...alarmasGlobal].sort((x, y) => ordenAlarma(x) - ordenAlarma(y) || x.short.localeCompare(y.short));
   const nCrit = lista.filter(a => a.st === 'crit').length;
   let h = `<section class="mv-sec"><button type="button" class="mv-sec-head" onclick="mvToggle('alarmas')">
       <span>${mvAbierto.alarmas ? '▼' : '▶'} Alarmas activas</span>
