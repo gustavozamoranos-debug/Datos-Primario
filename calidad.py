@@ -118,7 +118,8 @@ _RE_CORREA_PLANTA = re.compile(r"^[SCA](1[2-6]\d)(CV|TB)(\d{2,3})")
 
 def _equipo_correa(tag: str):
     m = _RE_CORREA_PLANTA.match(re.sub(r"[^A-Z0-9]", "", tag.upper()))
-    return f"{m.group(1)}{m.group(2)}{int(m.group(3))}" if m else None
+    eq = f"{m.group(1)}{m.group(2)}{int(m.group(3))}" if m else None
+    return "130CV4" if eq == "140CV4" else eq   # la 130-CV-004 tiene su pesómetro como S140CV004:WIT126
 
 
 # Tambores acidificadores 150-AD-001/002/003. En PI los del 003 vienen como S150:VIT122A o
@@ -743,13 +744,12 @@ LINEA_DE = {
 }
 # Señales que dicen si la correa (o lo que la alimenta) está andando, en orden de preferencia:
 # corriente del motor ("corr", sobre UMBRAL_DETENIDO) o pesómetro ("wit", sobre UMBRAL_LINEA_TPH).
-# Las 130-CV-003/004 no tienen corriente en PI: se usa su pesómetro. La 140-CV-006 tampoco:
-# se usa la línea 1 que la alimenta. Las 140-CV-007/008 caen a su línea si no hay corriente.
+# Sin corriente reciente, las 130-CV-003/004 usan su pesómetro y las 140-CV-006/007/008 la línea que las alimenta.
 INDICADORES_LINEA = {
     "130CV2": [("S130CV002:II", "corr"), ("C130CV002:WIT076", "wit")],
-    "130CV3": [("S130CV003:WIT026", "wit")],
-    "130CV4": [("S140CV004:WIT126", "wit")],
-    "140CV6": [("S130CV002:II", "corr"), ("C130CV002:WIT076", "wit")],
+    "130CV3": [("S130CV003:CV003_II", "corr"), ("S130CV003:WIT026", "wit")],
+    "130CV4": [("S130:CV004_II", "corr"), ("S140CV004:WIT126", "wit")],
+    "140CV6": [("S140CV006:II", "corr"), ("S130CV002:II", "corr"), ("C130CV002:WIT076", "wit")],
     "140CV7": [("S140CV007:II", "corr"), ("S130CV003:WIT026", "wit")],
     "140CV8": [("S140:CV008_II", "corr"), ("S140CV004:WIT126", "wit")],
     "147CV13": [("S147CV013:II", "corr"), ("C147CV013:WIT217", "wit")],

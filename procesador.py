@@ -420,12 +420,12 @@ def umbral_correa(tag: str):
 
 
 # Correas de chancado: vacío hasta el valor (Gustavo, 03-12-2026). Se buscan por el nombre de la
-# corriente del motor; las 130-CV-003/004 aún no tienen corriente en PI (quedan listas para cuando llegue).
+# corriente del motor (S130CV003:CV003_II, S130:CV004_II y S140CV006:II se suben desde el 18-12-2026).
 UMBRALES_CARGA_CORREAS = [
     (re.compile(r"130:?CV0*2(?!\d)"), (43.0, 43.01)),
     (re.compile(r"130:?CV0*3(?!\d)"), (31.0, 31.01)),
     (re.compile(r"1[34]0:?CV0*4(?!\d)"), (42.0, 42.01)),
-    (re.compile(r"140:?CV0*6(?!\d)"), (43.0, 43.01)),   # sin corriente en PI aún
+    (re.compile(r"140:?CV0*6(?!\d)"), (43.0, 43.01)),
     (re.compile(r"140:?CV0*7(?!\d)"), (41.0, 41.01)),
     (re.compile(r"140:?CV0*8(?!\d)"), (38.0, 38.01)),
     (re.compile(r"147:?CV0*13(?!\d)"), (45.0, 45.01)),
