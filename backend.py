@@ -1490,7 +1490,9 @@ def _calcular_alarmas():
         print(f"WARN alarmas inteligentes: {type(e).__name__}: {e}")
         data["alarmas_inteligentes"] = []
     try:
-        data["alarmas_inteligentes"].extend(reglas_alarma.evaluar_reglas(filas_al, reglas))
+        reemplazos = {}
+        data["alarmas_inteligentes"].extend(reglas_alarma.evaluar_reglas(filas_al, reglas, reemplazos))
+        data["reemplazos"] = reemplazos
     except Exception as e:
         print(f"WARN reglas de alarma: {type(e).__name__}: {e}")
     try:
@@ -2158,7 +2160,8 @@ def api_alarmas_inteligentes():
         data = _alarmas_cache["data"]
     elif time.time() - _alarmas_cache["t"] >= ALARMAS_CADA_SEG and _alarmas_lock.acquire(blocking=False):
         threading.Thread(target=_refrescar_alarmas, daemon=True).start()
-    return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or []})
+    return JSONResponse(content={"generado": data.get("generado"), "alarmas": data.get("alarmas_inteligentes") or [],
+                                 "reemplazos": data.get("reemplazos") or {}})
 
 
 @app.get("/api/primario")

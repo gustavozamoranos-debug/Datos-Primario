@@ -8,6 +8,7 @@ Regla: {nombre, nivel: warn|crit, logica: todas|alguna, segundos, solo_operando,
         condiciones: [{variable, unidad, op: >|<|sube|baja, valor, cuantos, fija}],
         equipos: [{id, nombre, motor, tags: [[tag, ...] por condición]}]}
   op «sube»/«baja»: cambio frente a la mediana de la hora previa de la misma señal.
+  reemplaza: la alarma H (condiciones «>») o L («<») de esas señales deja de avisar; HH y LL siguen.
   fija: señal elegida por su tag (la misma para todos los equipos).
 """
 import math
@@ -57,6 +58,9 @@ def _seg(d, campo, campo_min, nombre, lo, hi) -> int:
     return v
 
 
+NIVEL_DE = {">": "H", "<": "L"}   # límite que reemplaza una condición, si la regla lo pide
+
+
 def validar_regla(d: dict) -> dict:
     """Deja la regla limpia y completa; ValueError con un mensaje para el usuario si algo falta."""
     if not isinstance(d, dict):
@@ -94,6 +98,7 @@ def validar_regla(d: dict) -> dict:
                 segundos=_seg(d, "segundos", "minutos", "Tiempo mínimo", 5, 14400),
                 solo_operando=bool(d.get("solo_operando", True)),
                 partida_seg=_seg(d, "partida_seg", "partida_min", "Tiempo tras la partida", 0, 7200),
+                reemplaza=bool(d.get("reemplaza")) and any(c["op"] in NIVEL_DE for c in out_c),
                 activa=bool(d.get("activa", True)), condiciones=out_c, equipos=out_e)
 
 
@@ -284,7 +289,27 @@ def evaluar_regla(rid, regla: dict, eq: dict, datos: Datos, ep: Optional[dict] =
                 segundos=regla["segundos"], marca="inicio", g_desde=g_a, g_hasta=g_b, series=series)
 
 
-def evaluar_reglas(filas: List[dict], reglas: Dict[str, dict]) -> List[dict]:
+def _reemplazos(regla: dict, eq: dict, datos: Datos, ep: Optional[dict]) -> Dict[str, dict]:
+    """{tag: {H|L: nombre de la regla}} que la regla reemplaza en un equipo. Solo si hoy se puede evaluar: sin
+    datos de alguna condición o del motor, la alarma de límite sigue avisando."""
+    if not ep:
+        return {}
+    vale = lambda t: datos.tramo(t, ep["paso"], ep["fin"], ep["fin"])[0] is not None
+    if ep["motor"] and not vale(ep["motor"]):
+        return {}
+    con_dato = [[t for t in ts if datos.celdas(t, ep["paso"]) and vale(t)] for ts in eq["tags"]]
+    if regla["logica"] == "todas" and any(len(ts) < c["cuantos"] for c, ts in zip(regla["condiciones"], con_dato)):
+        return {}
+    out: Dict[str, dict] = {}
+    for c, ts in zip(regla["condiciones"], con_dato):
+        if c["op"] in NIVEL_DE and len(ts) >= c["cuantos"]:
+            for t in ts:
+                out.setdefault(t, {})[NIVEL_DE[c["op"]]] = regla["nombre"]
+    return out
+
+
+def evaluar_reglas(filas: List[dict], reglas: Dict[str, dict], reemplazos: Optional[dict] = None) -> List[dict]:
+    """Alarmas de las reglas activas. En `reemplazos` deja las alarmas de límite que reemplazan."""
     activas = {k: r for k, r in (reglas or {}).items() if r.get("activa")}
     if not activas:
         return []
@@ -293,9 +318,13 @@ def evaluar_reglas(filas: List[dict], reglas: Dict[str, dict]) -> List[dict]:
         regla = {"segundos": int(r.get("minutos", 5)) * 60, "partida_seg": int(r.get("partida_min", 5)) * 60, **r}
         for eq in r["equipos"]:
             try:
-                x = evaluar_regla(rid, regla, eq, datos)
+                ep = episodios(regla, eq, datos)
+                x = evaluar_regla(rid, regla, eq, datos, ep) if ep else None
                 if x:
                     out.append(x)
+                if reemplazos is not None and regla.get("reemplaza"):
+                    for t, niveles in _reemplazos(regla, eq, datos, ep).items():
+                        reemplazos.setdefault(t, {}).update(niveles)
             except (ValueError, ZeroDivisionError, TypeError, KeyError, StopIteration, IndexError) as e:
                 print(f"WARN regla {rid} {eq.get('id')}: {type(e).__name__}: {e}")
     return out

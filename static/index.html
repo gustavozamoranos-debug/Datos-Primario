@@ -2469,6 +2469,18 @@ function getSensorInfo(tag) {
 // toda la hora, filasCorr = filas de esa corriente): detenido el equipo puede estar intervenido,
 // y las cajas de los harneros se calientan justo después de parar (lubricación por chapoteo).
 // Excepción: las señales digitales de falla (RUN, LAL016) alarman siempre.
+// Alarmas H (o L) que una alarma creada en la página reemplaza: TAG -> { H: nombre }. Las manda el servidor solo si
+// esa alarma se puede evaluar con los datos que llegan; HH y LL nunca se reemplazan.
+let alarmasReemplazadas = {};
+function guardarReemplazos(d) {
+  const nuevo = {};
+  Object.entries((d && d.reemplazos) || {}).forEach(([t, n]) => { const k = canonTag(t).toUpperCase(); nuevo[k] = { ...nuevo[k], ...n }; });
+  const cambio = JSON.stringify(nuevo) !== JSON.stringify(alarmasReemplazadas);
+  alarmasReemplazadas = nuevo;
+  return cambio;
+}
+function estaReemplazada(tag, nivel) { const r = alarmasReemplazadas[(tag || '').toUpperCase()]; return !!(r && r[nivel]); }
+
 function evaluarAlarmaFilas(tag, rows, filasCorr, paradas) {
   let evalRows = rows, parcial = new Set();
   const esDigital = !!(UMBRALES[tag] && UMBRALES[tag].activacion);
@@ -2513,7 +2525,7 @@ function evaluarAlarmaFilas(tag, rows, filasCorr, paradas) {
   const vAvg = completas.map(r => r.promedio).filter(v => v != null);
   const candidatos = [vMax.length ? Math.max(...vMax) : null, vMin.length ? Math.min(...vMin) : null,
                       vAvg.length ? vAvg.reduce((a, b) => a + b, 0) / vAvg.length : null]
-    .filter(v => v != null).map(v => ({ v, ...detalleAlarma(tag, v) }));
+    .filter(v => v != null).map(v => ({ v, ...detalleAlarma(tag, v) })).filter(c => !estaReemplazada(tag, c.nivel));
   // Chancadores: promedio sin carga lejos de su corriente en vacío de referencia
   if (VACIO_REF[(tag || '').toUpperCase()] != null) {
     const vSin = evalRows.map(r => r.promedio_sin_carga).filter(v => v != null && v !== 0);
@@ -4050,6 +4062,10 @@ async function cargarAlarmasGlobal() {
       const v = u ? (u.final != null ? u.final : u.promedio) : null;
       if (v != null) ultimoAlarmas[T] = { v, actualizado: u.fecha_proceso ? fechaUTC(u.fecha_proceso) : null };
     });
+    // Primero las inteligentes: dicen qué alarmas de límite reemplazan. Si fallan, no se reemplaza ninguna
+    let di = { alarmas: [] };
+    try { const ri = await fetch('/api/alarmas_inteligentes'); if (ri.ok) di = await ri.json(); } catch (e) { console.warn('alarmas inteligentes', e); }
+    const cambioReemplazos = guardarReemplazos(di);
     const out = [];
     Object.keys(UMBRALES).forEach(tag => {
       if (VIB_TAMBOR_INTELIGENTE.has(tag.toUpperCase())) return;   // van como alarma inteligente
@@ -4070,8 +4086,6 @@ async function cargarAlarmasGlobal() {
     });
     // Alarmas inteligentes (varios sensores): saturación de filtros de lubricación y anillo de rebote de chancadores
     try {
-      const ri = await fetch('/api/alarmas_inteligentes');
-      const di = ri.ok ? await ri.json() : { alarmas: [] };
       // Eventos (anillo de rebote): solo los ocurridos dentro de la ventana elegida
       const desdeEv = `${fechaLocalStr(desde)}T${String(desde.getHours()).padStart(2, '0')}:00:00`;
       (di.alarmas || []).forEach(x => {
@@ -4116,6 +4130,7 @@ async function cargarAlarmasGlobal() {
     alarmasGlobalEn = new Date();
     alarmasGlobalError = '';
     registrarAlarmasNuevas(alarmasGlobal);
+    if (cambioReemplazos) renderSensorList();
     checkAndNotify(out.filter(a => !a.desdeSenal && !alarmaConAviso(a)));
   } catch (e) {
     alarmasGlobalError = e.message;

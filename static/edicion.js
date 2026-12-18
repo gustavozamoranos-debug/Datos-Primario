@@ -322,7 +322,7 @@ function renderReglas() {
   else h += `<table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Alarma</th><th>Criterio</th><th>Equipos</th><th>Ahora</th>${modoEdicion ? '<th></th>' : ''}</tr></thead><tbody>` + CONFIG.reglas.map(r => {
     const n = alarmasGlobal.filter(a => a.intel && a.intel.regla === r.id).length;
     return `<tr><td><b>${escHtml(r.nombre)}</b><div class="pa-sub" style="text-align:left;">${r.nivel === 'crit' ? 'Crítica' : 'Alerta'}${r.activa ? '' : ' · <b>pausada</b>'} · ${escHtml(r.editado_por)}, ${horaActualizado(new Date(r.editado_en))}</div></td>
-      <td>${r.condiciones.map(rgTextoCond).join(r.logica === 'todas' ? ' <b>y</b> ' : ' <b>o</b> ')}<div class="pa-sub" style="text-align:left;">por ${segTxt(segRegla(r))} (mm:ss)${r.solo_operando ? ', con el equipo operando' : ''}</div></td>
+      <td>${r.condiciones.map(rgTextoCond).join(r.logica === 'todas' ? ' <b>y</b> ' : ' <b>o</b> ')}<div class="pa-sub" style="text-align:left;">por ${segTxt(segRegla(r))} (mm:ss)${r.solo_operando ? ', con el equipo operando' : ''}${r.reemplaza ? '<br>Reemplaza la alarma H (o L) de estas señales' : ''}</div></td>
       <td title="${escHtml(r.equipos.map(e => e.nombre).join(', '))}">${r.equipos.length <= 4 ? escHtml(r.equipos.map(e => e.nombre).join(', ')) : `${r.equipos.length} equipos`}</td>
       <td class="${n ? (r.nivel === 'crit' ? 'cz-crit' : 'cz-warn') : ''}">${!r.activa ? '—' : n ? `${n} en alarma` : 'Sin alarmas'}</td>
       ${modoEdicion ? `<td style="white-space:nowrap;"><button type="button" onclick="rgEditar('${r.id}')">Editar</button> <button type="button" onclick="rgPausar('${r.id}', this)">${r.activa ? 'Pausar' : 'Activar'}</button> <button type="button" style="background:#b91c1c;" onclick="rgBorrar('${r.id}', this)">Eliminar</button></td>` : ''}</tr>`;
@@ -413,9 +413,9 @@ let rg = null;   // borrador en el editor
 function rgEditar(id) {
   if (!modoEdicion) { botonEdicion(); return; }
   const r = CONFIG.reglas.find(x => x.id === id);
-  rg = r ? { id, nombre: r.nombre, nivel: r.nivel, logica: r.logica, tiempo: segTxt(segRegla(r)), solo_operando: r.solo_operando, partida: segTxt(r.partida_seg ?? (r.partida_min ?? 5) * 60), activa: r.activa,
+  rg = r ? { id, nombre: r.nombre, nivel: r.nivel, logica: r.logica, tiempo: segTxt(segRegla(r)), reemplaza: !!r.reemplaza, solo_operando: r.solo_operando, partida: segTxt(r.partida_seg ?? (r.partida_min ?? 5) * 60), activa: r.activa,
     equipos: r.equipos.map(e => e.id), condiciones: r.condiciones.map((c, i) => ({ ...c, clave: rgClaveGuardada(r, i), valor: numTxt(c.valor) })) }
-    : { id: '', nombre: '', nivel: 'warn', logica: 'todas', tiempo: '05:00', solo_operando: true, partida: '05:00', activa: true, equipos: [], condiciones: [{ clave: '', op: '>', valor: '', cuantos: 1 }] };
+    : { id: '', nombre: '', nivel: 'warn', logica: 'todas', tiempo: '05:00', reemplaza: false, solo_operando: true, partida: '05:00', activa: true, equipos: [], condiciones: [{ clave: '', op: '>', valor: '', cuantos: 1 }] };
   const m = document.createElement('div');
   m.className = 'lim-modal rg-modal'; m.id = 'rgModal';
   document.body.appendChild(m);
@@ -441,7 +441,7 @@ function rgLeerForm() {
   const v = id => document.getElementById(id);
   if (!v('rgNombre')) return;
   rg.nombre = v('rgNombre').value; rg.nivel = v('rgNivel').value; rg.logica = v('rgLogica').value;
-  rg.tiempo = v('rgMin').value; rg.solo_operando = v('rgOper').checked; rg.partida = v('rgPart').value;
+  rg.tiempo = v('rgMin').value; rg.solo_operando = v('rgOper').checked; rg.reemplaza = v('rgReem').checked; rg.partida = v('rgPart').value;
   rg.condiciones.forEach((c, i) => {
     c.op = v('rgOp' + i).value; c.valor = v('rgVal' + i).value;
     c.cuantos = v('rgCu' + i) ? v('rgCu' + i).value : 1;
@@ -479,7 +479,9 @@ function rgPintar(resultado = '') {
     <div class="rg-fila" style="margin-top:8px;"><label>Se mantiene por <input type="text" id="rgMin" value="${escHtml(rg.tiempo)}" placeholder="mm:ss" maxlength="6" onchange="segAjustar(this)"> (mm:ss, desde 00:05)</label>
       <label>Nivel <select id="rgNivel"><option value="warn" ${rg.nivel === 'warn' ? 'selected' : ''}>Alerta</option><option value="crit" ${rg.nivel === 'crit' ? 'selected' : ''}>Crítica</option></select></label></div>
     <div class="rg-fila"><label><input type="checkbox" id="rgOper" ${rg.solo_operando ? 'checked' : ''}>Solo con el equipo operando</label>
-      <label>sin contar los primeros <input type="text" id="rgPart" value="${escHtml(rg.partida)}" placeholder="mm:ss" maxlength="6" onchange="segAjustar(this)"> (mm:ss) tras partir</label></div>
+      <label>sin contar los primeros <input type="text" id="rgPart" value="${escHtml(rg.partida)}" placeholder="mm:ss" maxlength="6" onchange="segAjustar(this);if (rg.reemplaza) { rgLeerForm(); rgPintar(); }"> (mm:ss) tras partir</label></div>
+    <div class="rg-fila"><label><input type="checkbox" id="rgReem" ${rg.reemplaza ? 'checked' : ''} onchange="rgLeerForm();rgPintar()">Reemplaza la alarma H de estos sensores (HH sigue avisando)</label></div>
+    ${rg.reemplaza ? rgNotaReemplazo() : ''}
     <div id="rgMsg">${resultado}</div>
     <div class="lim-acc" style="margin-top:12px;"><button type="button" id="rgGuardar" onclick="rgEnviar(false)">${rg.id ? 'Guardar cambios' : 'Crear alarma'}</button>
       <button type="button" class="sec" id="rgProbar" onclick="rgEnviar(true)">Probar con las últimas 12 h</button>
@@ -533,6 +535,31 @@ function rgGrupo(gi, si) {
   rg.equipos = rg.equipos.filter(x => !ids.includes(x)).concat(si ? ids : []);
   rgPintar();
 }
+// Qué deja de avisar al marcar «Reemplaza la alarma H», con los límites vigentes de cada sensor
+function rgNotaReemplazo() {
+  const eqs = rgEquipos().filter(e => rg.equipos.includes(e.id)), con = [], sinFuerte = [], altos = [];
+  let nada = true;
+  rg.condiciones.forEach(c => {
+    if (!c.clave || (c.op !== '>' && c.op !== '<')) return;
+    const sube = c.op === '>', val = numLeer(c.valor);
+    eqs.forEach(e => rgTags(e, c.clave).forEach(t => {
+      const u = UMBRALES[tagReal(t)] || UMBRALES[t] || {}, lim = sube ? u.alarma_alta : u.alarma_baja, fuerte = sube ? u.alarma_alta_alta || u.trip : u.alarma_bajo_bajo;
+      if (lim == null) return;
+      nada = false; con.push(t);
+      const n = `${e.nombre} ${t.split(':').pop()}`;
+      if (!fuerte) sinFuerte.push(n);
+      if (!isNaN(val) && (sube ? val > lim : val < lim)) altos.push(`${n} (${sube ? 'H' : 'L'} ${numTxt(lim)})`);
+    }));
+  });
+  const lista = l => escHtml(l.slice(0, 6).join(', ')) + (l.length > 6 ? ` y ${l.length - 6} más` : '');
+  if (nada) return `<div class="lim-info" style="font-size:0.82rem;">Los sensores elegidos no tienen límite H (o L): no hay nada que reemplazar.</div>`;
+  const notas = [`Deja de avisar el límite H (o L) de ${con.length} sensor${con.length === 1 ? '' : 'es'}. Las tablas siguen marcando el valor en color.`];
+  if (sinFuerte.length) notas.push(`<b>Sin HH (o LL):</b> ${lista(sinFuerte)}. Un golpe más corto que el tiempo mínimo no avisará, por alto que sea.`);
+  if (altos.length) notas.push(`<b>El valor del criterio pasa el límite actual:</b> ${lista(altos)}. Entre ambos valores no habrá aviso.`);
+  if (rg.solo_operando && segLeer(rg.partida) > 60) notas.push(`En los primeros ${escHtml(rg.partida)} (mm:ss) tras partir el equipo solo avisará el HH (o LL).`);
+  if ((rg.logica === 'todas' && rg.condiciones.length > 1) || rg.condiciones.some(c => (numLeer(c.cuantos) || 1) > 1)) notas.push('Un sensor sobre su H no avisará si no se cumple el resto del criterio.');
+  return `<div class="lim-info" style="font-size:0.82rem;">${notas.join('<br>')}</div>`;
+}
 function rgAgregarCond() { rgLeerForm(); rg.condiciones.push({ clave: '', op: '>', valor: '', cuantos: 1 }); rgPintar(); }
 function rgQuitarCond(i) { rgLeerForm(); rg.condiciones.splice(i, 1); rgPintar(); }
 function rgDatos() {
@@ -548,7 +575,7 @@ function rgDatos() {
   const segundos = segLeer(rg.tiempo), partida_seg = segLeer(rg.partida);
   if (isNaN(segundos)) throw new Error('Tiempo mínimo: escríbelo como mm:ss, por ejemplo 00:30.');
   if (rg.solo_operando && isNaN(partida_seg)) throw new Error('Tiempo tras partir: escríbelo como mm:ss, por ejemplo 05:00.');
-  return { nombre: rg.nombre, nivel: rg.nivel, logica: rg.logica, segundos, solo_operando: rg.solo_operando, partida_seg: partida_seg || 0, activa: rg.activa, condiciones,
+  return { nombre: rg.nombre, nivel: rg.nivel, logica: rg.logica, segundos, reemplaza: rg.reemplaza, solo_operando: rg.solo_operando, partida_seg: partida_seg || 0, activa: rg.activa, condiciones,
     equipos: rgEquipos().filter(e => rg.equipos.includes(e.id)).map(e => ({ id: e.id, nombre: e.nombre, motor: e.motor, tags: rg.condiciones.map(c => rgTags(e, c.clave)) })) };
 }
 async function rgEnviar(probar) {
