@@ -1506,6 +1506,11 @@ def _calcular_alarmas():
     except Exception as e:
         print(f"WARN primario: {type(e).__name__}: {e}")
         data["primario"] = dict(disponible=False, motivo=f"Error al evaluar: {type(e).__name__}")
+    try:
+        data["alarmas_inteligentes"] = reglas_alarma.filtrar_incluidas(
+            data["alarmas_inteligentes"], {k: v["datos"] for k, v in _config_pagina()["incluida"].items()})
+    except Exception as e:
+        print(f"WARN alarmas incluidas: {type(e).__name__}: {e}")
     del filas, filas_al
     if usados:
         _alarmas_tags.clear()
@@ -1898,9 +1903,9 @@ def limites_historial(tag: str = ""):
 
 
 # ===== Configuración editada desde la página: reglas de alarma, ajustes y filas de las tablas =====
-# Tabla config_pagina (tipo, clave) -> datos. tipo: regla (reglas_alarma.py), parametro (ajustes de las alarmas
-# inteligentes) y tabla (variables que se ven en la tabla de cada señal). Todo cambio exige la clave de edición.
-CONFIG_TIPOS = ("regla", "parametro", "tabla")
+# Tabla config_pagina (tipo, clave) -> datos. tipo: regla (reglas_alarma.py), incluida (cambios a una alarma inteligente
+# del código: eliminada, nivel, equipos y ajustes) y tabla (variables que se ven en la tabla de cada señal). Todo cambio exige la clave de edición.
+CONFIG_TIPOS = ("regla", "incluida", "tabla")
 _config = {"t": 0.0, "data": None}
 _config_seq = [0]
 _config_lock = threading.Lock()
@@ -1927,7 +1932,7 @@ def _config_pagina(forzar: bool = False) -> dict:
         _config_seq[0] += 1
         _alarmas_nuevo[0] = True
     _config.update(t=time.time(), data=data)
-    reglas_alarma.aplicar_parametros({k: (v["datos"] or {}).get("valor") for k, v in data["parametro"].items()})
+    reglas_alarma.aplicar_parametros({k: v["datos"] for k, v in data["incluida"].items()})
     return data
 
 
@@ -1940,9 +1945,7 @@ def api_config():
     c = _config_pagina()
     return JSONResponse({"v": _config_seq[0], "reglas": [dict(v["datos"], id=k, editado_por=v["editado_por"], editado_en=v["editado_en"])
                                                         for k, v in c["regla"].items()],
-                         "parametros": reglas_alarma.lista_parametros(
-                             {k: dict(valor=(v["datos"] or {}).get("valor"), editado_por=v["editado_por"], editado_en=v["editado_en"])
-                              for k, v in c["parametro"].items()}),
+                         "incluidas": reglas_alarma.lista_incluidas(c["incluida"]),
                          "tablas": {k: v["datos"] for k, v in c["tabla"].items()}}, headers={"Cache-Control": "no-store"})
 
 
@@ -1959,8 +1962,8 @@ def _validar_tabla(d: dict) -> dict:
 
 @app.post("/api/config")
 def config_guardar(request: Request, datos: dict = Body(...)):
-    """{tipo, clave?, datos, nombre, borrar?}. Una regla sin clave es nueva. borrar=true elimina la regla, deja el
-    ajuste en su valor original o la tabla con todas sus variables."""
+    """{tipo, clave?, datos, nombre, borrar?}. Una regla sin clave es nueva. borrar=true elimina la regla, deja la
+    alarma incluida como venía o la tabla con todas sus variables."""
     _exigir_clave_edicion(request)
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
@@ -1991,9 +1994,8 @@ def config_guardar(request: Request, datos: dict = Body(...)):
                         if len(vig) >= reglas_alarma.REGLAS_MAX:
                             raise ValueError(f"Máximo {reglas_alarma.REGLAS_MAX} alarmas: elimina alguna antes")
                         clave = secrets.token_hex(4)
-                elif tipo == "parametro":
-                    otros = {k: v["datos"].get("valor") for k, v in vig.items()}
-                    despues = dict(valor=reglas_alarma.validar_parametro(clave, d.get("valor"), otros))
+                elif tipo == "incluida":
+                    despues = reglas_alarma.validar_incluida(clave, d, {k: v["datos"] for k, v in vig.items()})
                 else:
                     if not clave:
                         raise ValueError("Falta la señal")
@@ -2002,9 +2004,12 @@ def config_guardar(request: Request, datos: dict = Body(...)):
                 raise HTTPException(status_code=400, detail=str(e))
             if despues == antes:
                 return {"ok": True, "sin_cambio": True, "clave": clave}
-            _ejecutar(supabase.table("config_pagina").upsert(
-                dict(tipo=tipo, clave=clave, datos=despues, editado_por=nombre, editado_en=datetime.now(timezone.utc).isoformat()),
-                returning=ReturnMethod.minimal))
+            if despues is None:   # quedó como venía
+                _ejecutar(supabase.table("config_pagina").delete().eq("tipo", tipo).eq("clave", clave))
+            else:
+                _ejecutar(supabase.table("config_pagina").upsert(
+                    dict(tipo=tipo, clave=clave, datos=despues, editado_por=nombre, editado_en=datetime.now(timezone.utc).isoformat()),
+                    returning=ReturnMethod.minimal))
         try:
             _ejecutar(supabase.table("config_pagina_historial").insert(
                 dict(tipo=tipo, clave=clave, antes=antes, despues=despues, editado_por=nombre, ip=_ip(request)[:60]),
