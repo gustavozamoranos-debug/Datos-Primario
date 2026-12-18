@@ -124,6 +124,8 @@ def _hm(seg: float) -> str:
 
 
 def _f(v, d: int = 0) -> str:
+    if v is None:
+        return "s/d"      # un texto sin dato no debe botar la evaluación completa del primario
     return f"{v:.{d}f}".replace(".", ",")
 
 
@@ -266,10 +268,13 @@ def _evaluar_detencion(a: float, b: Optional[float], n_det: int, s: Dict[str, Se
     d.update(pit_min=_r(pit_min), pit_max=_r(pit_max), poste_previo=_r(zit_pre), poste_min=_r(zit_min))
     est = []
     if d["con_carga"] and (fin - a) >= DET_MIN_SEG:
-        if pit_min is not None and pit_min < PIT_COLGADO:
+        if pit_min is None:
+            est.append(dict(std="STD-020 / STD-015", estado="pendiente",
+                            texto="Sin lectura de presión de balance en esta detención: no se puede revisar la bajada de poste."))
+        elif pit_min < PIT_COLGADO:
             est.append(dict(std="Trabamiento del poste", estado="crit",
                             texto=f"Presión de balance {_f(pit_min)} PSI (< 140): poste colgado. Avisar a ingenieros de turno de operaciones y mantenimiento."))
-        elif pit_min is not None and pit_min <= PIT_DESPEJE:
+        elif pit_min <= PIT_DESPEJE:
             est.append(dict(std="STD-020 / STD-015", estado="ok",
                             texto=f"Poste bajado hasta {_f(pit_min)} PSI antes de partir (estándar ~150 PSI)."))
         elif b is not None:
