@@ -1353,6 +1353,9 @@ _M = lambda pref, n: [f"{pref}_M{i}:II" for i in range(1, n + 1)]
 CORREAS_CORRIENTE = {
     "120CV001": dict(motores=["S120CV001:II", "S120CV001002:II", "S120CV001003:II"], pesometro="S120CV001:WIT014", destino=ACOPIO_GRUESO),
     "130CV002": dict(motores=["S130CV002:II"], pesometro="S130CV002:WIT076", origen=["S120:LIT018A", "S120:LIT018F"]),
+    "130CV003": dict(motores=["S130CV003:CV003_II"], pesometro="S130CV003:WIT026"),
+    "130CV004": dict(motores=["S130:CV004_II"], pesometro="S140CV004:WIT126"),
+    "140CV006": dict(motores=["S140CV006:II"], destino=BUZON_BN011),
     "140CV007": dict(motores=["S140CV007:II"], destino=BUZON_BN012),
     "140CV008": dict(motores=["S140:CV008_II"], destino=BUZON_BN013),
     "145CV010": dict(motores=["S145CV010:II"]),
