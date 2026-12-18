@@ -1,7 +1,7 @@
 // Corazas, alarmas para varios equipos (reglas), ajustes de las alarmas inteligentes y filas de las tablas.
 // Se carga antes del script principal de index.html: aquí solo hay funciones y estado propio.
 
-let configVer = null, CONFIG = { reglas: [], parametros: [], tablas: {} }, configError = '';
+let configVer = null, CONFIG = { reglas: [], incluidas: [], tablas: {} }, configError = '';
 let CORAZAS = null, corazasError = '', corazasEn = 0;
 
 async function cargarConfig(redibujar = true) {
@@ -11,7 +11,7 @@ async function cargarConfig(redibujar = true) {
     if (!r.ok) throw new Error(d.detail || 'Error ' + r.status);
     const antes = CONFIG.tablas;
     configVer = d.v; configError = '';
-    CONFIG = { reglas: d.reglas || [], parametros: d.parametros || [], tablas: d.tablas || {} };
+    CONFIG = { reglas: d.reglas || [], incluidas: d.incluidas || [], tablas: d.tablas || {} };
     // Las tablas que cambiaron vuelven a su selección de filas compartida
     Object.keys(visibleVarsByTag).forEach(t => {
       const T = t.toUpperCase();
@@ -267,7 +267,32 @@ function rgVariables(ids) {
   return Object.values(out).sort((a, b) => a.grupo - b.grupo || b.n - a.n || a.nombre.localeCompare(b.nombre));
 }
 function rgTags(eq, clave) {
+  if (clave.startsWith('tag:')) return [clave.slice(4)];
   return clave.startsWith('cat:') ? eq.sensores.filter(s => s.cat === clave.slice(4)).map(s => s.tag) : eq.sensores.filter(s => s.clave === clave).map(s => s.tag);
+}
+
+// Todas las señales de la página, para elegir una por su tag: [{tag, desc, uni, eqId, eqNombre, texto}]
+let _rgIndice = null;
+function rgIndice() {
+  if (_rgIndice) return _rgIndice;
+  const por = {};
+  [...EQUIPOS].sort((a, b) => esGrupoEq(a) - esGrupoEq(b)).forEach(e => Object.values(construirStructure(e)).forEach(c => c.sensors.forEach(s => {
+    const n = normTag(s.tag);
+    if (por[n] || /calculado/i.test(s.desc) || /:DIF_/i.test(s.tag)) return;
+    const m = (s.desc || '').match(/\[([^\]]*)\]\s*$/), propio = rgEquipos().find(x => x.id === e.id);
+    const eqNombre = propio ? propio.nombre : esGrupoEq(e) ? c.label : e.label;
+    por[n] = { tag: s.tag, desc: (s.desc || s.short || '').replace(/\s*\[[^\]]*\]\s*$/, ''), uni: m ? m[1].replace('º', '°') : '', eqId: propio ? e.id : null, eqNombre,
+      texto: normalizar(`${s.tag} ${s.tag.replace(/[^A-Za-z0-9]/g, '')} ${s.desc} ${eqNombre} ${eqNombre.replace(/-/g, '')}`) };
+  })));
+  return _rgIndice = Object.values(por);
+}
+function esGrupoEq(e) { return e.grupo || e.grupoPlanta || e.grupoRipios || e.grupoHumeda ? 1 : 0; }
+function rgSenal(tag) { const n = normTag(tag); return rgIndice().find(x => normTag(x.tag) === n); }
+// La variable de una condición: común a los equipos, o una señal fija («tag:…»)
+function rgVarInfo(clave, vars) {
+  if (!clave.startsWith('tag:')) return vars.find(v => v.clave === clave);
+  const x = rgSenal(clave.slice(4)) || { tag: clave.slice(4), desc: '', uni: '', eqNombre: '' };
+  return { clave, nombre: `${x.eqNombre ? x.eqNombre + ' ' : ''}${x.desc || x.tag}`.slice(0, 100), uni: x.uni, n: rg.equipos.length, tag: x.tag };
 }
 
 // ===== Alarmas inteligentes: lista, editor y ajustes =====
@@ -275,11 +300,20 @@ const RG_OPS = { '>': 'mayor que', '<': 'menor que', sube: 'sube más de (vs. ho
 function rgTextoCond(c) {
   return `${escHtml(c.variable)} ${c.op === '>' ? '>' : c.op === '<' ? '<' : escHtml(RG_OPS[c.op])} ${numTxt(c.valor)}${c.unidad ? ' ' + escHtml(c.unidad) : ''}${c.cuantos > 1 ? ` en ${c.cuantos} sensores a la vez` : ''}`;
 }
+function segTxt(s) { s = Math.round(s); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+function durTxt(s) { return [s >= 60 ? `${Math.floor(s / 60)} min` : '', s % 60 ? `${s % 60} s` : ''].filter(Boolean).join(' '); }
+// «mm:ss» a segundos; un número solo son minutos. NaN si no se entiende
+function segLeer(txt) {
+  const t = String(txt).trim();
+  if (/^\d{1,3}$/.test(t)) return Number(t) * 60;
+  const m = t.match(/^(\d{1,3}):(\d{1,2})$/);
+  return m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+}
+function segAjustar(el) { const s = segLeer(el.value); if (!isNaN(s)) el.value = segTxt(s); }
+function segRegla(r) { return r.segundos ?? (r.minutos ?? 5) * 60; }
 function numTxt(v) { return v == null ? '' : String(v).replace('.', ','); }
 function numLeer(txt) { const t = String(txt).trim().replace(',', '.'); return t === '' ? NaN : Number(t); }
 function renderReglas() {
-  const foco = document.activeElement;
-  if (foco && foco.closest && foco.closest('.rg-param')) return;   // se está escribiendo un ajuste
   let h = `<div class="card"><h2>Alarmas inteligentes</h2><div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
     ${modoEdicion ? `<button type="button" onclick="rgEditar('')">+ Nueva alarma</button>` : edicionDisponible ? `<button type="button" onclick="botonEdicion()">🔒 Entrar a edición para crear o cambiar</button>` : ''}</div>`;
   if (configError) h += `<p style="color:#b91c1c;">No se pudo cargar: ${escHtml(configError)}</p>`;
@@ -288,31 +322,77 @@ function renderReglas() {
   else h += `<table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Alarma</th><th>Criterio</th><th>Equipos</th><th>Ahora</th>${modoEdicion ? '<th></th>' : ''}</tr></thead><tbody>` + CONFIG.reglas.map(r => {
     const n = alarmasGlobal.filter(a => a.intel && a.intel.regla === r.id).length;
     return `<tr><td><b>${escHtml(r.nombre)}</b><div class="pa-sub" style="text-align:left;">${r.nivel === 'crit' ? 'Crítica' : 'Alerta'}${r.activa ? '' : ' · <b>pausada</b>'} · ${escHtml(r.editado_por)}, ${horaActualizado(new Date(r.editado_en))}</div></td>
-      <td>${r.condiciones.map(rgTextoCond).join(r.logica === 'todas' ? ' <b>y</b> ' : ' <b>o</b> ')}<div class="pa-sub" style="text-align:left;">por ${r.minutos} min${r.solo_operando ? ', con el equipo operando' : ''}</div></td>
+      <td>${r.condiciones.map(rgTextoCond).join(r.logica === 'todas' ? ' <b>y</b> ' : ' <b>o</b> ')}<div class="pa-sub" style="text-align:left;">por ${segTxt(segRegla(r))} (mm:ss)${r.solo_operando ? ', con el equipo operando' : ''}</div></td>
       <td title="${escHtml(r.equipos.map(e => e.nombre).join(', '))}">${r.equipos.length <= 4 ? escHtml(r.equipos.map(e => e.nombre).join(', ')) : `${r.equipos.length} equipos`}</td>
       <td class="${n ? (r.nivel === 'crit' ? 'cz-crit' : 'cz-warn') : ''}">${!r.activa ? '—' : n ? `${n} en alarma` : 'Sin alarmas'}</td>
       ${modoEdicion ? `<td style="white-space:nowrap;"><button type="button" onclick="rgEditar('${r.id}')">Editar</button> <button type="button" onclick="rgPausar('${r.id}', this)">${r.activa ? 'Pausar' : 'Activar'}</button> <button type="button" style="background:#b91c1c;" onclick="rgBorrar('${r.id}', this)">Eliminar</button></td>` : ''}</tr>`;
   }).join('') + `</tbody></table>`;
-  h += `<h3 style="margin:20px 0 4px;">Incluidas en la página</h3><p style="color:var(--muted);font-size:0.85rem;margin:0 0 6px;">Valores con que avisan las alarmas inteligentes ya existentes. ${modoEdicion ? 'Escribe el nuevo valor y guarda.' : ''}</p>`;
-  let g = null;
-  h += `<table class="hours-table ed-tabla" style="table-layout:auto;"><tbody>` + CONFIG.parametros.map(p => {
-    const ed = p.editado_por != null, cab = p.grupo !== g ? `<tr><th colspan="3">${escHtml(p.grupo)}</th></tr>` : '';
-    g = p.grupo;
-    return `${cab}<tr class="rg-param"><td>${escHtml(p.nombre)}<div class="pa-sub" style="text-align:left;">${ed ? `Original ${numTxt(p.original)} · cambiado por ${escHtml(p.editado_por)}, ${horaActualizado(new Date(p.editado_en))}` : ''}</div></td>
-      <td style="white-space:nowrap;">${modoEdicion ? `<input type="text" inputmode="decimal" style="width:70px;padding:4px;" value="${numTxt(p.valor)}" id="par-${p.clave}" onkeydown="if(event.key==='Enter')parGuardar('${p.clave}')"> ${escHtml(p.unidad)}` : `<b>${numTxt(p.valor)}</b> ${escHtml(p.unidad)}`}</td>
-      ${modoEdicion ? `<td style="white-space:nowrap;"><button type="button" onclick="parGuardar('${p.clave}')">Guardar</button> ${ed ? `<button type="button" style="background:#64748b;" onclick="parGuardar('${p.clave}', true)">Original</button>` : ''}</td>` : '<td></td>'}</tr>`;
-  }).join('') + `</tbody></table></div>`;
-  setMainHTML(h);
+  const vivas = CONFIG.incluidas.filter(x => x.activa), fuera = CONFIG.incluidas.filter(x => !x.activa);
+  const quien = x => x.editado_por ? `<div class="pa-sub" style="text-align:left;">${x.activa ? 'Editada' : 'Eliminada'} por ${escHtml(x.editado_por)}, ${horaActualizado(new Date(x.editado_en))}</div>` : '';
+  h += `<h3 style="margin:20px 0 4px;">Incluidas en la página</h3>
+    <table class="hours-table ed-tabla" style="table-layout:auto;"><thead><tr><th>Alarma</th><th>Valores</th><th>Equipos</th><th>Ahora</th>${modoEdicion ? '<th></th>' : ''}</tr></thead><tbody>` + vivas.map(x => {
+    const de = alarmasGlobal.filter(a => a.intel && a.intel.tipo === x.tipo), n = de.length;
+    const vals = x.parametros.length > 4 ? `${x.parametros.length} valores${x.parametros.some(p => p.valor !== p.original) ? ' (con cambios)' : ''}`
+      : x.parametros.map(p => `${escHtml(p.nombre)}: <b>${numTxt(p.valor)}</b> ${escHtml(p.unidad)}${p.valor !== p.original ? ` <span style="color:var(--muted);">(original ${numTxt(p.original)})</span>` : ''}`).join('<br>');
+    const nEq = x.equipos.length - x.sin_equipos.length, sin = x.equipos.filter(e => x.sin_equipos.includes(e.id)).map(e => e.nombre).join(', ');
+    return `<tr><td><b>${escHtml(x.titulo)}</b><div class="pa-sub" style="text-align:left;">${escHtml(x.detalle)}</div>${quien(x)}</td>
+      <td>${vals || '<span style="color:var(--muted);">—</span>'}${x.nivel ? `<div>Nivel: <b>${x.nivel === 'crit' ? 'siempre crítica' : 'siempre alerta'}</b></div>` : ''}</td>
+      <td>${x.equipos.length ? `${nEq}${sin ? ` de ${x.equipos.length}<div class="pa-sub" style="text-align:left;">sin ${escHtml(sin)}</div>` : ''}` : 'Primario'}</td>
+      <td class="${n ? (de.some(a => a.st === 'crit') ? 'cz-crit' : 'cz-warn') : ''}">${n ? `${n} en alarma` : 'Sin alarmas'}</td>
+      ${modoEdicion ? `<td style="white-space:nowrap;"><button type="button" onclick="inEditar('${x.tipo}')">Editar</button> <button type="button" style="background:#b91c1c;" onclick="inBorrar('${x.tipo}', this)">Eliminar</button></td>` : ''}</tr>`;
+  }).join('') + `</tbody></table>`;
+  if (fuera.length) h += `<h3 style="margin:20px 0 4px;">Eliminadas (${fuera.length})</h3><p style="color:var(--muted);font-size:0.85rem;margin:0 0 6px;">No avisan en ningún computador ni celular.</p>
+    <table class="hours-table ed-tabla" style="table-layout:auto;"><tbody>` + fuera.map(x => `<tr><td><b>${escHtml(x.titulo)}</b>${quien(x)}</td>${modoEdicion ? `<td style="white-space:nowrap;"><button type="button" onclick="inRestaurar('${x.tipo}', this)">Restaurar</button></td>` : ''}</tr>`).join('') + `</tbody></table>`;
+  setMainHTML(h + '</div>');
 }
-async function parGuardar(clave, original) {
-  const el = document.getElementById('par-' + clave);
+// ----- Alarmas incluidas en la página -----
+function inDatos(x, cambios) {
+  return { activa: x.activa, nivel: x.nivel, sin_equipos: x.sin_equipos, parametros: Object.fromEntries(x.parametros.map(p => [p.clave, p.valor])), ...cambios };
+}
+async function inBorrar(tipo, btn) {
+  const x = CONFIG.incluidas.find(y => y.tipo === tipo);
+  if (!x || !confirm(`¿Eliminar «${x.titulo}»?\n\nDejará de avisar para todos, en todos sus equipos. Se puede restaurar desde esta misma página.`)) return;
+  btn.disabled = true;
+  try { await enviarConfig({ tipo: 'incluida', clave: tipo, datos: inDatos(x, { activa: false }) }); capToast('Alarma eliminada'); } catch (e) { alert(e.message); }
+  await cargarConfig(); cargarAlarmasGlobal();
+}
+async function inRestaurar(tipo, btn) {
+  const x = CONFIG.incluidas.find(y => y.tipo === tipo);
+  btn.disabled = true;
+  try { await enviarConfig({ tipo: 'incluida', clave: tipo, datos: inDatos(x, { activa: true }) }); capToast('Alarma restaurada'); } catch (e) { alert(e.message); }
+  await cargarConfig(); cargarAlarmasGlobal();
+}
+function inEditar(tipo) {
+  if (!modoEdicion) { botonEdicion(); return; }
+  const x = CONFIG.incluidas.find(y => y.tipo === tipo), m = document.createElement('div');
+  m.className = 'lim-modal rg-modal'; m.id = 'inModal';
+  m.innerHTML = `<div><h3>${escHtml(x.titulo)}</h3><p style="margin:0;">${escHtml(x.detalle)}.</p>
+    ${x.parametros.length ? `<h4>Valores</h4>` + x.parametros.map((p, i) => `<div class="rg-fila"><label><input type="text" inputmode="decimal" id="inPar${i}" value="${numTxt(p.valor)}"> ${escHtml(p.unidad)} · ${escHtml(p.nombre)}</label>
+      <span class="pa-sub">original ${numTxt(p.original)}, entre ${numTxt(p.min)} y ${numTxt(p.max)}</span></div>`).join('') : `<h4>Valores</h4><p style="margin:0;">Su criterio es fijo${/límite/.test(x.detalle) ? ': cambia los límites en la lista de sensores' : ''}.</p>`}
+    <h4>Nivel</h4><select id="inNivel"><option value="">Según la gravedad (original)</option><option value="warn" ${x.nivel === 'warn' ? 'selected' : ''}>Siempre alerta</option><option value="crit" ${x.nivel === 'crit' ? 'selected' : ''}>Siempre crítica</option></select>
+    ${x.equipos.length > 1 ? `<h4>Equipos donde avisa</h4><div class="rg-eqs">${x.equipos.map((e, i) => `<label><input type="checkbox" id="inEq${i}" ${x.sin_equipos.includes(e.id) ? '' : 'checked'}>${escHtml(e.nombre)}</label>`).join('')}</div>` : ''}
+    <div id="inMsg"></div>
+    <div class="lim-acc" style="margin-top:12px;"><button type="button" id="inGuardar" onclick="inGuardar('${tipo}')">Guardar cambios</button>
+      ${x.editado_por ? `<button type="button" class="sec" onclick="inGuardar('${tipo}', true)">Volver al original</button>` : ''}
+      <button type="button" class="sec" onclick="document.getElementById('inModal').remove()">Cancelar</button></div></div>`;
+  document.body.appendChild(m);
+}
+async function inGuardar(tipo, original) {
+  const x = CONFIG.incluidas.find(y => y.tipo === tipo), v = id => document.getElementById(id);
+  const msg = t => { if (v('inMsg')) v('inMsg').innerHTML = `<div class="lim-info err" style="font-size:0.85rem;">${escHtml(t)}</div>`; };
   try {
-    if (!original && isNaN(numLeer(el.value))) throw new Error('Escribe un número.');
-    const d = await enviarConfig(original ? { tipo: 'parametro', clave, borrar: true } : { tipo: 'parametro', clave, datos: { valor: numLeer(el.value) } });
-    capToast(d.sin_cambio ? 'Sin cambios' : original ? 'Volvió al valor original' : 'Ajuste guardado');
-  } catch (e) { alert(e.message); return; }
-  if (document.activeElement) document.activeElement.blur();
-  await cargarConfig();
+    let body = { tipo: 'incluida', clave: tipo, borrar: true };
+    if (!original) {
+      const parametros = {};
+      x.parametros.forEach((p, i) => { const n = numLeer(v('inPar' + i).value); if (isNaN(n)) throw new Error(`${p.nombre}: escribe un número.`); parametros[p.clave] = n; });
+      body = { tipo: 'incluida', clave: tipo, datos: inDatos(x, { parametros, nivel: v('inNivel').value, sin_equipos: x.equipos.length > 1 ? x.equipos.filter((e, i) => !v('inEq' + i).checked).map(e => e.id) : [] }) };
+    }
+    v('inGuardar').disabled = true;
+    await enviarConfig(body);
+  } catch (e) { if (!modoEdicion) { v('inModal').remove(); alert(e.message); return; } msg(e.message); v('inGuardar').disabled = false; return; }
+  v('inModal').remove();
+  capToast(original ? 'Volvió al original' : 'Alarma guardada');
+  await cargarConfig(); cargarAlarmasGlobal();
 }
 async function rgPausar(id, btn) {
   const r = CONFIG.reglas.find(x => x.id === id);
@@ -333,9 +413,9 @@ let rg = null;   // borrador en el editor
 function rgEditar(id) {
   if (!modoEdicion) { botonEdicion(); return; }
   const r = CONFIG.reglas.find(x => x.id === id);
-  rg = r ? { id, nombre: r.nombre, nivel: r.nivel, logica: r.logica, minutos: r.minutos, solo_operando: r.solo_operando, partida_min: r.partida_min, activa: r.activa,
+  rg = r ? { id, nombre: r.nombre, nivel: r.nivel, logica: r.logica, tiempo: segTxt(segRegla(r)), solo_operando: r.solo_operando, partida: segTxt(r.partida_seg ?? (r.partida_min ?? 5) * 60), activa: r.activa,
     equipos: r.equipos.map(e => e.id), condiciones: r.condiciones.map((c, i) => ({ ...c, clave: rgClaveGuardada(r, i), valor: numTxt(c.valor) })) }
-    : { id: '', nombre: '', nivel: 'warn', logica: 'todas', minutos: 5, solo_operando: true, partida_min: 5, activa: true, equipos: [], condiciones: [{ clave: '', op: '>', valor: '', cuantos: 1 }] };
+    : { id: '', nombre: '', nivel: 'warn', logica: 'todas', tiempo: '05:00', solo_operando: true, partida: '05:00', activa: true, equipos: [], condiciones: [{ clave: '', op: '>', valor: '', cuantos: 1 }] };
   const m = document.createElement('div');
   m.className = 'lim-modal rg-modal'; m.id = 'rgModal';
   document.body.appendChild(m);
@@ -343,6 +423,7 @@ function rgEditar(id) {
 }
 // Al editar: la variable se reconoce por las señales guardadas
 function rgClaveGuardada(r, i) {
+  if (r.condiciones[i].fija) { const t = (r.equipos.find(e => e.tags[i].length) || { tags: {} }).tags[i]; return t ? 'tag:' + t[0] : ''; }
   for (const e of r.equipos) {
     const eq = rgEquipos().find(x => x.id === e.id), ts = e.tags[i] || [];
     if (!eq || !ts.length) continue;
@@ -360,9 +441,9 @@ function rgLeerForm() {
   const v = id => document.getElementById(id);
   if (!v('rgNombre')) return;
   rg.nombre = v('rgNombre').value; rg.nivel = v('rgNivel').value; rg.logica = v('rgLogica').value;
-  rg.minutos = v('rgMin').value; rg.solo_operando = v('rgOper').checked; rg.partida_min = v('rgPart').value;
+  rg.tiempo = v('rgMin').value; rg.solo_operando = v('rgOper').checked; rg.partida = v('rgPart').value;
   rg.condiciones.forEach((c, i) => {
-    c.clave = v('rgVar' + i).value; c.op = v('rgOp' + i).value; c.valor = v('rgVal' + i).value;
+    c.op = v('rgOp' + i).value; c.valor = v('rgVal' + i).value;
     c.cuantos = v('rgCu' + i) ? v('rgCu' + i).value : 1;
   });
 }
@@ -377,13 +458,14 @@ function rgPintar(resultado = '') {
       ${es.map(e => `<label><input type="checkbox" ${rg.equipos.includes(e.id) ? 'checked' : ''} onchange="rgEquipo('${e.id}', this.checked)">${escHtml(e.nombre)}</label>`).join('')}</div>`;
   }).join('');
   const htmlConds = rg.condiciones.map((c, i) => {
-    const x = vars.find(y => y.clave === c.clave);
-    const faltan = x && x.n < nEq ? rgEquipos().filter(e => rg.equipos.includes(e.id) && !rgTags(e, c.clave).length).map(e => e.nombre) : [];
-    return `<div class="rg-cond"><select id="rgVar${i}" onchange="rgLeerForm();rgPintar()" ${nEq ? '' : 'disabled'}><option value="">${nEq ? 'Elige la variable…' : 'Primero elige los equipos'}</option>
-        ${vars.map(y => `<option value="${escHtml(y.clave)}" ${y.clave === c.clave ? 'selected' : ''}>${escHtml(y.nombre)}${y.uni ? ` [${escHtml(y.uni)}]` : ''}${y.n < nEq ? ` · ${y.n} de ${nEq} equipos` : ''}</option>`).join('')}</select>
+    const x = c.clave ? rgVarInfo(c.clave, vars) : null;
+    const faltan = x && !x.tag && x.n < nEq ? rgEquipos().filter(e => rg.equipos.includes(e.id) && !rgTags(e, c.clave).length).map(e => e.nombre) : [];
+    return `<div class="rg-cond"><div class="rg-bus"><input type="text" id="rgBus${i}" autocomplete="off" value="${escHtml(x ? x.nombre + (x.uni ? ` [${x.uni}]` : '') : '')}" placeholder="🔍 Busca una variable o un tag…"
+        onfocus="this.select();rgBuscar(${i}, '')" oninput="rgBuscar(${i}, this.value)" onkeydown="rgTecla(event, ${i})" onblur="setTimeout(() => rgCerrarBusca(${i}), 150)"><div class="rg-res" id="rgRes${i}" onmousedown="event.preventDefault()"></div></div>
       <select id="rgOp${i}">${Object.entries(RG_OPS).map(([k, t]) => `<option value="${escHtml(k)}" ${k === c.op ? 'selected' : ''}>${escHtml(t)}</option>`).join('')}</select>
       <input type="text" inputmode="decimal" id="rgVal${i}" value="${escHtml(c.valor)}" placeholder="${x && x.uni ? escHtml(x.uni) : 'valor'}">
       ${rg.condiciones.length > 1 ? `<button type="button" class="ed-quitar" title="Quitar condición" style="margin:0;" onclick="rgQuitarCond(${i})">✕</button>` : '<span></span>'}
+      ${x && x.tag ? `<div class="cob">Señal fija: <b>${escHtml(x.tag)}</b>${nEq > 1 ? ', la misma para todos los equipos elegidos' : ''}</div>` : ''}
       ${faltan.length ? `<div class="cob">No la tienen: ${escHtml(faltan.join(', '))}.${rg.logica === 'todas' ? ' En esos equipos la alarma no se evaluará.' : ''}</div>` : ''}
       ${c.clave.startsWith('cat:') ? `<div class="cob rg-fila">Sensores que deben cumplir a la vez: <input type="text" inputmode="numeric" id="rgCu${i}" value="${escHtml(c.cuantos)}"></div>` : ''}</div>`;
   }).join('');
@@ -394,15 +476,54 @@ function rgPintar(resultado = '') {
     <div class="rg-fila"><label>Se cumplen <select id="rgLogica" onchange="rgLeerForm();rgPintar()"><option value="todas" ${rg.logica === 'todas' ? 'selected' : ''}>todas las condiciones a la vez</option><option value="alguna" ${rg.logica === 'alguna' ? 'selected' : ''}>al menos una condición</option></select></label></div>
     ${htmlConds}
     ${rg.condiciones.length < 6 ? `<button type="button" class="link-btn" onclick="rgAgregarCond()">+ Agregar condición</button>` : ''}
-    <div class="rg-fila" style="margin-top:8px;"><label>Durante <input type="text" inputmode="numeric" id="rgMin" value="${escHtml(rg.minutos)}"> minutos seguidos</label>
+    <div class="rg-fila" style="margin-top:8px;"><label>Se mantiene por <input type="text" id="rgMin" value="${escHtml(rg.tiempo)}" placeholder="mm:ss" maxlength="6" onchange="segAjustar(this)"> (mm:ss, desde 00:05)</label>
       <label>Nivel <select id="rgNivel"><option value="warn" ${rg.nivel === 'warn' ? 'selected' : ''}>Alerta</option><option value="crit" ${rg.nivel === 'crit' ? 'selected' : ''}>Crítica</option></select></label></div>
     <div class="rg-fila"><label><input type="checkbox" id="rgOper" ${rg.solo_operando ? 'checked' : ''}>Solo con el equipo operando</label>
-      <label>sin contar los primeros <input type="text" inputmode="numeric" id="rgPart" value="${escHtml(rg.partida_min)}"> min tras partir</label></div>
+      <label>sin contar los primeros <input type="text" id="rgPart" value="${escHtml(rg.partida)}" placeholder="mm:ss" maxlength="6" onchange="segAjustar(this)"> (mm:ss) tras partir</label></div>
     <div id="rgMsg">${resultado}</div>
     <div class="lim-acc" style="margin-top:12px;"><button type="button" id="rgGuardar" onclick="rgEnviar(false)">${rg.id ? 'Guardar cambios' : 'Crear alarma'}</button>
       <button type="button" class="sec" id="rgProbar" onclick="rgEnviar(true)">Probar con las últimas 12 h</button>
       <button type="button" class="sec" onclick="rgCerrar()">Cancelar</button></div></div>`;
   m.querySelector('.rg-eqs').scrollTop = sc; m.firstElementChild.scrollTop = resultado ? m.firstElementChild.scrollHeight : scm;
+}
+// Resultados del buscador: variables comunes a los equipos elegidos y señales por tag o descripción
+function rgBuscar(i, txt) {
+  const caja = document.getElementById('rgRes' + i);
+  if (!caja || !rg) return;
+  const pal = normalizar(txt).split(/\s+/).filter(Boolean), calza = t => pal.every(p => t.includes(p)), nEq = rg.equipos.length;
+  const op = (clave, izq, der) => `<button type="button" class="rg-op" data-clave="${escHtml(clave)}" onclick="rgElegir(${i}, this.dataset.clave)"><span>${izq}</span><small>${der}</small></button>`;
+  const comunes = rgVariables(rg.equipos).filter(v => calza(normalizar(v.nombre + ' ' + v.uni)));
+  let h = '';
+  if (comunes.length) h += `<div class="rg-tit">En los equipos elegidos</div>` + comunes.slice(0, pal.length ? 15 : 60).map(v => op(v.clave, escHtml(v.nombre) + (v.uni ? ` [${escHtml(v.uni)}]` : ''), nEq > 1 ? `${v.n} de ${nEq} equipos` : '')).join('');
+  if (pal.length) {
+    const sen = rgIndice().filter(x => calza(x.texto)).sort((a, b) => rg.equipos.includes(b.eqId) - rg.equipos.includes(a.eqId));
+    if (sen.length) h += `<div class="rg-tit">Señales por tag${sen.length > 40 ? ` (40 de ${sen.length}: escribe más para acotar)` : ''}</div>` + sen.slice(0, 40).map(x => op('tag:' + x.tag, `<b>${escHtml(x.tag)}</b> ${escHtml(x.desc)}${x.uni ? ` [${escHtml(x.uni)}]` : ''}`, escHtml(x.eqNombre))).join('');
+    if (!h) h = `<div class="rg-tit">Ninguna variable ni señal de la página calza con «${escHtml(txt)}».</div>`;
+  } else h += `<div class="rg-tit">Escribe para buscar cualquier señal de la página por tag, nombre o equipo.</div>`;
+  caja.innerHTML = h; caja.style.display = 'block';
+  caja.scrollIntoView({ block: 'nearest' });   // que no quede cortada por el borde de la ventana
+}
+function rgCerrarBusca(i) {
+  const caja = document.getElementById('rgRes' + i), el = document.getElementById('rgBus' + i);
+  if (!caja || !rg || document.activeElement === el) return;
+  caja.style.display = 'none';
+  const c = rg.condiciones[i], x = c && c.clave ? rgVarInfo(c.clave, rgVariables(rg.equipos)) : null;
+  el.value = x ? x.nombre + (x.uni ? ` [${x.uni}]` : '') : '';   // lo escrito sin elegir no cuenta
+}
+function rgTecla(ev, i) {
+  if (ev.key === 'Escape') { ev.target.blur(); return; }
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault();
+  const ops = document.querySelectorAll(`#rgRes${i} .rg-op`);
+  if (ops.length) rgElegir(i, ops[0].dataset.clave);
+}
+function rgElegir(i, clave) {
+  rgLeerForm();
+  rg.condiciones[i].clave = clave;
+  if (clave.startsWith('tag:') && !rg.equipos.length) { const x = rgSenal(clave.slice(4)); if (x && x.eqId) rg.equipos = [x.eqId]; }
+  rgPintar();
+  const v = document.getElementById('rgVal' + i);
+  if (v) v.focus({ preventScroll: true });
 }
 function rgCerrar() { const m = document.getElementById('rgModal'); if (m) m.remove(); rg = null; }
 function rgEquipo(id, si) { rgLeerForm(); rg.equipos = si ? [...rg.equipos, id] : rg.equipos.filter(x => x !== id); rgPintar(); }
@@ -419,12 +540,15 @@ function rgDatos() {
   if (!rg.equipos.length) throw new Error('Elige al menos un equipo.');
   const vars = rgVariables(rg.equipos);
   const condiciones = rg.condiciones.map((c, i) => {
-    const x = vars.find(y => y.clave === c.clave);
-    if (!x) throw new Error(`Condición ${i + 1}: elige una variable.`);
+    const x = c.clave ? rgVarInfo(c.clave, vars) : null;
+    if (!x) throw new Error(`Condición ${i + 1}: elige una variable o señal.`);
     if (isNaN(numLeer(c.valor))) throw new Error(`Condición ${i + 1}: escribe el valor.`);
-    return { variable: x.nombre, unidad: x.uni, op: c.op, valor: numLeer(c.valor), cuantos: numLeer(c.cuantos) || 1 };
+    return { variable: x.nombre, unidad: x.uni, op: c.op, valor: numLeer(c.valor), cuantos: c.clave.startsWith('cat:') ? numLeer(c.cuantos) || 1 : 1, fija: !!x.tag };
   });
-  return { nombre: rg.nombre, nivel: rg.nivel, logica: rg.logica, minutos: rg.minutos, solo_operando: rg.solo_operando, partida_min: rg.partida_min, activa: rg.activa, condiciones,
+  const segundos = segLeer(rg.tiempo), partida_seg = segLeer(rg.partida);
+  if (isNaN(segundos)) throw new Error('Tiempo mínimo: escríbelo como mm:ss, por ejemplo 00:30.');
+  if (rg.solo_operando && isNaN(partida_seg)) throw new Error('Tiempo tras partir: escríbelo como mm:ss, por ejemplo 05:00.');
+  return { nombre: rg.nombre, nivel: rg.nivel, logica: rg.logica, segundos, solo_operando: rg.solo_operando, partida_seg: partida_seg || 0, activa: rg.activa, condiciones,
     equipos: rgEquipos().filter(e => rg.equipos.includes(e.id)).map(e => ({ id: e.id, nombre: e.nombre, motor: e.motor, tags: rg.condiciones.map(c => rgTags(e, c.clave)) })) };
 }
 async function rgEnviar(probar) {
@@ -438,7 +562,7 @@ async function rgEnviar(probar) {
       const d = await enviarConfig({ datos }, '/api/reglas/probar'), es = d.equipos || [];
       const con = es.filter(e => e.veces), sin = es.filter(e => e.sin_datos);
       rgPintar(`<div class="ed-aviso" style="margin:10px 0 0;background:#f1f5f9;color:#1e293b;"><b>${con.length ? `Habría avisado en ${con.length} de ${es.length} equipos` : 'No habría avisado en ningún equipo'}</b> en las últimas 12 h.
-        ${con.map(e => `<div>${escHtml(e.nombre)}: ${e.veces} ${e.veces === 1 ? 'vez' : 'veces'}, ${e.minutos} min${e.activa ? ', activa ahora' : ''}</div>`).join('')}
+        ${con.map(e => `<div>${escHtml(e.nombre)}: ${e.veces} ${e.veces === 1 ? 'vez' : 'veces'}, ${durTxt(e.segundos)}${e.veces > 1 ? ' en total' : ''}${e.activa ? ', activa ahora' : ''}</div>`).join('')}
         ${sin.length ? `<div style="color:#b45309;">Sin datos para evaluar: ${escHtml(sin.map(e => e.nombre).join(', '))}</div>` : ''}</div>`);
       return;
     }
@@ -457,7 +581,7 @@ function filaRegla(a) {
   const clave = a.tag + '@' + x.tipo, abierto = alarmaIntAbierta[clave] !== false ? 'open' : '';
   return `<td style="${color}font-weight:700;text-align:left;white-space:nowrap;" title="Alarma creada en la página">${ICO_INTELIGENTE} Inteligente</td>
     <td style="text-align:left;font-weight:600;">${escHtml(x.nombre)}</td>
-    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo)}</b><div class="pa-sub" style="text-align:left;">${x.duracion_min} min${x.activo ? ', sigue activa' : ''}${x.n_eventos > 1 ? ` · ${x.n_eventos} veces en ~12 h` : ''}</div></td>
+    <td style="text-align:left;white-space:normal;"><b>${escHtml(x.titulo)}</b><div class="pa-sub" style="text-align:left;">${escHtml(x.duracion_txt)}${x.activo ? ', sigue activa' : ''}${x.n_eventos > 1 ? ` · ${x.n_eventos} veces en ~12 h` : ''}</div></td>
     <td style="${color}font-weight:600;">${fmtValor(x.valor)}${u}<div class="pa-sub">desde ${horaCorta(x.inicio)}</div></td>
     <td>${x.activo ? 'Activa' : 'Terminó'}<div class="pa-sub">${horaCorta(x.fin)}</div></td>
     <td title="${escHtml((x.criterios || []).join(x.logica === 'todas' ? ' y ' : ' o '))}">${escHtml(x.limite_nombre || '')}${(x.criterios || []).length > 1 ? `<div class="pa-sub">${x.logica === 'todas' ? 'y' : 'o'} ${x.criterios.length - 1} más</div>` : ''}</td>
