@@ -290,14 +290,23 @@ button.av-ok.confirmar { background: #16a34a; color: #fff; }
 .av-norm { display: inline-block; background: #dcfce7; color: #166534; border: 1px solid #86efac; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 700; white-space: nowrap; margin-top: 3px; }
 button.av-num-add { font-size: 0.75rem; padding: 1px 7px; margin-left: 6px; background: #fff; color: #1e3a8a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; }
 button.av-ok.normalizada { background: #16a34a; color: #fff; border-color: #15803d; }
-#avCerrarModal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: center; justify-content: center; padding: 10px; }
-#avCerrarModal .avc-caja { background: #fff; border-radius: 10px; width: min(460px, 100%); padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.88rem; }
-#avCerrarModal h4 { margin: 0 0 8px; font-size: 1rem; color: #1e3a8a; }
+.sap-est { display: inline-block; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 700; white-space: nowrap; margin: 1px 0; border: 1px solid; }
+.sap-est.sap-abie { background: #eff6ff; color: #1e3a8a; border-color: #93c5fd; }
+.sap-est.sap-cerr { background: #dcfce7; color: #166534; border-color: #86efac; }
+.sap-est.sap-rech { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.sap-est.sap-nada { background: #f8fafc; color: #64748b; border-color: #cbd5e1; font-weight: 600; }
+#sapResumen .avc-caja { width: min(640px, 100%); max-height: 88vh; overflow: auto; }
+#sapResumen .sap-lista { margin: 6px 0 10px; padding: 0; list-style: none; }
+#sapResumen .sap-lista li { padding: 5px 0; border-bottom: 1px solid #e2e8f0; }
+#sapResumen .sap-lista label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+#avCerrarModal, #sapResumen { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: center; justify-content: center; padding: 10px; }
+#avCerrarModal .avc-caja, #sapResumen .avc-caja { background: #fff; border-radius: 10px; width: min(460px, 100%); padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 0.88rem; }
+#avCerrarModal h4, #sapResumen h4 { margin: 0 0 8px; font-size: 1rem; color: #1e3a8a; }
 #avCerrarModal .avc-estado { border-radius: 6px; padding: 7px 9px; margin: 8px 0; font-size: 0.82rem; }
 #avCerrarModal .avc-estado.ok { background: #f0fdf4; border: 1px solid #86efac; color: #166534; }
 #avCerrarModal .avc-estado.mal { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; }
-#avCerrarModal .avc-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-#avCerrarModal .avc-btns button { font-size: 0.85rem; }
+#avCerrarModal .avc-btns, #sapResumen .avc-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#avCerrarModal .avc-btns button, #sapResumen .avc-btns button { font-size: 0.85rem; }
 #avCerrarModal .avc-err { color: #b91c1c; font-size: 0.8rem; margin-top: 4px; }
 button.av-inf { font-size: 0.78rem; padding: 3px 8px; background: #eff6ff; color: #1e3a8a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; white-space: nowrap; margin-bottom: 3px; }
 #flujoModal { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 9998; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 10px; }
@@ -6223,6 +6232,7 @@ function htmlListaNoReales(deAlarmas) {
 // esos paneles y queda en «Avisos abiertos» hasta que se marca como solucionada. Se guarda en Supabase
 // (tabla avisos_sap) y se lee una sola vez al abrir la página y después de cada cambio.
 let avisosAbiertos = [], avisosSolucionados = [], avisosCargados = false, avisosError = '', avSolAbierta = false;
+let avisosSap = {}, avisosSapCarga = null;   // estado en SAP por número de aviso (carga del Excel de SAP)
 function avisoDe(tag) {
   if (!tag || !avisosAbiertos.length) return null;
   const t = canonTag(String(tag)).toUpperCase(), o = String(tag).toUpperCase();
@@ -6271,6 +6281,8 @@ async function cargarAvisos() {
     if (!res.ok) throw new Error(data.detail || 'Error');
     avisosAbiertos = data.abiertos || [];
     avisosSolucionados = data.solucionados || [];
+    avisosSap = data.sap || {};
+    avisosSapCarga = data.sap_carga || null;
     avisosCargados = true; avisosError = '';
   } catch (e) { avisosError = e.message; console.warn('Avisos SAP:', e.message); }
   avisosRefrescar();
@@ -6467,9 +6479,9 @@ function filasAvisos(lista, solucionados) {
   return items;
 }
 function htmlTablaAvisos(items, solucionados) {
-  const cols = solucionados ? 7 : 8;
+  const cols = solucionados ? 8 : 9;
   let html = `<table class="hours-table av-tabla"><thead><tr><th style="text-align:left;">Equipo</th><th style="text-align:left;">Sensor</th><th style="text-align:left;">Descripción</th>
-    <th style="text-align:left;">N° aviso</th><th style="text-align:left;min-width:220px;">Problema al abrir el aviso</th><th>Abierto</th>${solucionados ? '<th>Solucionado</th>' : '<th>Valor actual</th><th></th>'}</tr></thead><tbody>`;
+    <th style="text-align:left;">N° aviso</th><th style="text-align:left;" title="Según la última carga del Excel de SAP">Estado SAP</th><th style="text-align:left;min-width:220px;">Problema al abrir el aviso</th><th>Abierto</th>${solucionados ? '<th>Solucionado</th>' : '<th>Valor actual</th><th></th>'}</tr></thead><tbody>`;
   let zonaPrev = null;
   items.forEach(a => {
     if (a.zona !== zonaPrev) { html += `<tr class="av-zona"><td colspan="${cols}">${escHtml(a.zona)}</td></tr>`; zonaPrev = a.zona; }
@@ -6484,6 +6496,7 @@ function htmlTablaAvisos(items, solucionados) {
       <td style="text-align:left;">${escHtml(desc || a.info.short)}</td>
       <td class="av-num" style="text-align:left;">${a.numero ? escHtml(a.numero) + (solucionados ? '' : `<button type="button" title="Cambiar el número de aviso" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this, '${escHtml(jsStr(a.numero || ''))}')">✎</button>`)
         : solucionados ? '-' : `<span class="av-pend" title="El aviso todavía no se crea en SAP">Pendiente de creación</span><button type="button" class="av-num-add" title="Ingresar el número cuando el aviso se cree en SAP" onclick="event.stopPropagation(); abrirFormAviso('${t}', '', '${escHtml(jsStr(a.nivel || ''))}', this)">+ N°</button>`}</td>
+      <td style="text-align:left;">${htmlEstadoSap(a.numero)}</td>
       <td style="text-align:left;white-space:normal;">${escHtml(a.detalle || '')}</td>
       <td style="white-space:nowrap;">${abierto ? `${String(abierto.getDate()).padStart(2, '0')}-${String(abierto.getMonth() + 1).padStart(2, '0')}-${abierto.getFullYear()}` : '-'}<div class="pa-sub">${diasDesde(a.abierto_en || a.creado_en)}</div></td>
       ${solucionados ? `<td style="white-space:nowrap;">${horaActualizado(fechaUTC(a.solucionado_en))}</td>`
@@ -6495,13 +6508,220 @@ function htmlTablaAvisos(items, solucionados) {
   });
   return html + `</tbody></table>`;
 }
+// ===== Estado SAP de los avisos: carga del Excel exportado de SAP =====
+// El Excel se lee aquí en el navegador (JSZip, ya usado para los informes PPTX) y al servidor solo va el
+// estado de los avisos que la web conoce, así no ocupa memoria en Render. Un aviso que no viene en el
+// archivo conserva su último estado (el archivo puede cubrir solo algunos días). Los que SAP muestra
+// cerrados (MECE) se proponen para cerrar en la web, con casillas: nada se cierra sin confirmar.
+const SAP_COLUMNAS = {
+  numero: ['aviso', 'notification', 'noaviso', 'numerodeaviso'],
+  status_sistema: ['statusdesistema', 'statussistema', 'systemstatus'],
+  status_usuario: ['statusdeusuario', 'statususuario', 'userstatus'],
+  descripcion: ['descripcion', 'description', 'textobreve'],
+  creado_el: ['creadoel', 'fechadeaviso', 'createdon', 'notifdate'],
+  prioridad: ['prioridad', 'priority'],
+  clase: ['clasedeaviso', 'notificationtype', 'clase'],
+  ubicacion: ['ubicaciontecnica', 'ubictecnica', 'functionallocation', 'functionalloc'],
+  denominacion: ['denomubictecnica', 'denominacionubicaciontecnica', 'descriptionoffunctloc'],
+  pto_trabajo: ['ptotbjoresponsable', 'puestodetrabajoresponsable', 'mainworkctr'],
+};
+let sapCargando = false, sapError = '';
+const sapTags = (el, nombre) => [...el.getElementsByTagNameNS('*', nombre)];
+const sapNorm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Números de un campo que puede traer varios («30649606 / 30615843»), sin ceros a la izquierda
+const numerosAviso = n => (String(n || '').match(/\d{6,12}/g) || []).map(x => x.replace(/^0+/, '')).filter(Boolean);
+const fechaDMY = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : '-'; };
+
+// Estado legible de un aviso SAP: abierto, en tratamiento, cerrado (MECE) o rechazado (RECH)
+function sapEstado(r) {
+  if (!r) return null;
+  const ss = String(r.status_sistema || '').toUpperCase().split(/\s+/), su = String(r.status_usuario || '').toUpperCase();
+  const cerrado = ss.includes('MECE'), rechazado = /RECH/.test(su);
+  let label = cerrado ? 'Cerrado' : rechazado ? 'Rechazado' : ss.includes('METR') ? 'En tratamiento' : ss.includes('MEAB') ? 'Abierto'
+    : ss.includes('MEPS') ? 'Pospuesto' : (r.status_sistema || 'Sin estado');
+  if (!cerrado && ss.includes('ORAS')) label += ' · con OT';
+  return { label, cerrado, rechazado, cls: cerrado ? 'sap-cerr' : rechazado ? 'sap-rech' : 'sap-abie' };
+}
+function htmlEstadoSap(numero) {
+  const nums = numerosAviso(numero);
+  if (!nums.length) return '<span style="color:var(--muted);">-</span>';
+  const ultima = avisosSapCarga ? fechaUTC(avisosSapCarga.cargado_en) : null;
+  return nums.map(n => {
+    const r = avisosSap[n], e = sapEstado(r);
+    const pre = nums.length > 1 ? `<span style="color:var(--muted);font-size:0.72rem;">${escHtml(n)}:</span> ` : '';
+    if (!e) return `<div>${pre}<span class="sap-est sap-nada" title="Este aviso no ha venido en ninguna carga del Excel de SAP">Sin dato</span></div>`;
+    const visto = fechaUTC(r.visto_en);
+    const viejo = ultima && visto && ultima - visto > 60e3;   // no venía en la última carga: es su último estado conocido
+    const tit = `SAP ${n}: ${r.status_sistema || '-'} / ${r.status_usuario || '-'}${r.descripcion ? ' · ' + r.descripcion : ''}${r.creado_el ? ' · creado el ' + fechaDMY(r.creado_el) : ''}${r.ubicacion ? ' · ' + r.ubicacion : ''}${visto ? ' · visto en la carga del ' + horaActualizado(visto) : ''}`;
+    return `<div>${pre}<span class="sap-est ${e.cls}" title="${escHtml(tit)}">${escHtml(e.label)}</span>${viejo ? `<div class="pa-sub" title="No venía en la última carga; es el estado de la carga del ${horaActualizado(visto)}">visto ${horaActualizado(visto)}</div>` : ''}</div>`;
+  }).join('');
+}
+function htmlBarraSap() {
+  const c = avisosSapCarga;
+  const txt = c ? `Última carga de SAP: ${horaActualizado(fechaUTC(c.cargado_en))}${c.archivo ? ' · ' + escHtml(c.archivo) : ''}${c.desde ? ` · avisos creados entre el ${fechaDMY(c.desde)} y el ${fechaDMY(c.hasta)}` : ''} · ${c.coincidencias || 0} de la web en el archivo`
+    : 'Todavía no se ha cargado el Excel de SAP.';
+  return `<button type="button" class="pa-informe" id="sapBtn" ${sapCargando ? 'disabled' : ''} onclick="document.getElementById('sapArchivo').click()" title="Excel exportado de SAP con los avisos (columnas Aviso, Status de sistema, Status de usuario…): actualiza el estado SAP de los avisos de esta tabla">${sapCargando ? 'Leyendo el archivo…' : '⬆ Cargar Excel de SAP'}</button>
+    <input type="file" id="sapArchivo" accept=".xlsx,.txt,.tsv,.csv" style="display:none" onchange="cargarExcelSap(this)">
+    <span style="color:var(--muted);">${txt}</span>${sapError ? `<span style="color:#b91c1c;font-weight:600;">${escHtml(sapError)}</span>` : ''}`;
+}
+
+// ----- Lectura del archivo -----
+function sapColIndice(ref) { let n = 0; for (const ch of ref.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; }
+async function sapLeerXlsx(buf) {
+  await iaAsegurarJSZip();
+  const zip = await JSZip.loadAsync(buf);
+  const xml = async ruta => { const f = zip.file(ruta); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
+  const wb = await xml('xl/workbook.xml'), rels = await xml('xl/_rels/workbook.xml.rels');
+  if (!wb) throw new Error('El archivo no parece un Excel (.xlsx)');
+  const hojas = sapTags(wb, 'sheet');
+  const hoja = hojas.find(h => sapNorm(h.getAttribute('name')) === 'data') || hojas[0];
+  const rid = hoja && (hoja.getAttribute('r:id') || hoja.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
+  const rel = rels && sapTags(rels, 'Relationship').find(r => r.getAttribute('Id') === rid);
+  let ruta = rel ? rel.getAttribute('Target') : 'worksheets/sheet1.xml';
+  ruta = ruta.startsWith('/') ? ruta.slice(1) : 'xl/' + ruta.replace(/^\.\//, '');
+  const ss = await xml('xl/sharedStrings.xml');
+  const compartidos = ss ? sapTags(ss, 'si').map(si => sapTags(si, 't').map(t => t.textContent).join('')) : [];
+  const sh = await xml(ruta);
+  if (!sh) throw new Error('No se encontró la hoja de datos en el Excel');
+  return sapTags(sh, 'row').map(row => {
+    const vals = [];
+    for (const c of sapTags(row, 'c')) {
+      const t = c.getAttribute('t'), v = sapTags(c, 'v')[0];
+      const val = t === 's' ? compartidos[+(v ? v.textContent : -1)] : t === 'inlineStr' ? sapTags(c, 't').map(x => x.textContent).join('') : v ? v.textContent : '';
+      vals[c.getAttribute('r') ? sapColIndice(c.getAttribute('r')) : vals.length] = val == null ? '' : val;
+    }
+    return Array.from(vals, x => x == null ? '' : String(x));
+  });
+}
+function sapLeerTexto(buf) {
+  const b = new Uint8Array(buf);
+  let txt;
+  if (b[0] === 0xFF && b[1] === 0xFE) txt = new TextDecoder('utf-16le').decode(buf);
+  else { try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1252').decode(buf); } }
+  const lineas = txt.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const sep = lineas.some(l => l.includes('\t')) ? '\t' : ';';
+  return lineas.map(l => l.split(sep).map(x => x.trim().replace(/^"(.*)"$/, '$1')));
+}
+function sapFechaCelda(v) {
+  const t = String(v || '').trim();
+  if (/^\d+(\.\d+)?$/.test(t) && +t > 20000 && +t < 80000) return new Date(Date.UTC(1899, 11, 30) + Math.round(+t) * 86400e3).toISOString().slice(0, 10);   // fecha de Excel
+  let m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/.exec(t);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  return m ? m[0] : '';
+}
+// Filas del archivo a avisos {numero, status_sistema, …}; ubica la fila de encabezados por sus nombres
+function sapFilasAvisos(filas) {
+  const ih = filas.findIndex(f => { const n = f.map(sapNorm); return SAP_COLUMNAS.numero.some(a => n.includes(a)) && SAP_COLUMNAS.status_sistema.some(a => n.includes(a)); });
+  if (ih < 0) throw new Error('No se encontraron las columnas «Aviso» y «Status de sistema» en el archivo');
+  const enc = filas[ih].map(sapNorm), idx = {};
+  for (const [campo, alias] of Object.entries(SAP_COLUMNAS)) { const i = enc.findIndex(h => alias.includes(h)); if (i >= 0) idx[campo] = i; }
+  const out = [];
+  for (const f of filas.slice(ih + 1)) {
+    const num = numerosAviso(f[idx.numero]);
+    if (num.length !== 1) continue;
+    const r = { numero: num[0] };
+    for (const [campo, i] of Object.entries(idx)) if (campo !== 'numero') r[campo] = String(f[i] == null ? '' : f[i]).trim();
+    r.creado_el = sapFechaCelda(r.creado_el);
+    out.push(r);
+  }
+  return out;
+}
+
+async function cargarExcelSap(inp) {
+  const file = inp.files && inp.files[0];
+  inp.value = '';
+  if (!file || sapCargando) return;
+  sapCargando = true; sapError = '';
+  if (viewMode === 'avisos') renderPanelAvisos();
+  try {
+    if (file.size > 40e6) throw new Error('El archivo pesa más de 40 MB');
+    const buf = await file.arrayBuffer();
+    const b = new Uint8Array(buf, 0, 2);
+    const avisos = sapFilasAvisos(b[0] === 0x50 && b[1] === 0x4B ? await sapLeerXlsx(buf) : sapLeerTexto(buf));
+    if (!avisos.length) throw new Error('El archivo no trae avisos');
+    const fechas = avisos.map(a => a.creado_el).filter(Boolean).sort();
+    const conocidos = new Set([...avisosAbiertos, ...avisosSolucionados].flatMap(a => numerosAviso(a.numero)));
+    const filas = avisos.filter(a => conocidos.has(a.numero));
+    const res = await fetch('/api/avisos/sap', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archivo: file.name, filas_archivo: avisos.length, desde: fechas[0] || '', hasta: fechas[fechas.length - 1] || '', filas }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    await cargarAvisos();
+    mostrarResumenSap(file.name, avisos.length, fechas[0], fechas[fechas.length - 1], new Set(filas.map(f => f.numero)));
+  } catch (e) {
+    sapError = 'No se pudo cargar el archivo de SAP: ' + e.message;
+  } finally {
+    sapCargando = false;
+    if (viewMode === 'avisos') renderPanelAvisos();
+  }
+}
+
+// ----- Resumen después de cargar: avisos cerrados en SAP que siguen abiertos en la web -----
+function mostrarResumenSap(archivo, total, desde, hasta, enArchivo) {
+  cerrarResumenSap();
+  const items = filasAvisos(avisosAbiertos).filter(a => numerosAviso(a.numero).length);
+  // Se propone cerrar solo si todos sus números vinieron en este archivo y están cerrados; las forzadas en
+  // DGM no, porque su estado depende del forzamiento y no del aviso.
+  const cerrados = items.filter(a => !esForzado(a) && numerosAviso(a.numero).every(n => enArchivo.has(n) && (sapEstado(avisosSap[n]) || {}).cerrado));
+  const forzCerr = items.filter(a => esForzado(a) && numerosAviso(a.numero).every(n => enArchivo.has(n) && (sapEstado(avisosSap[n]) || {}).cerrado));
+  const rech = items.filter(a => numerosAviso(a.numero).some(n => enArchivo.has(n) && (sapEstado(avisosSap[n]) || {}).rechazado));
+  const vinieron = items.filter(a => numerosAviso(a.numero).some(n => enArchivo.has(n)));
+  const fuera = items.length - vinieron.length;
+  const linea = a => `<b>${escHtml(a.info.short)}</b> · ${escHtml(a.eqNombre)} · aviso ${escHtml(a.numero)}<br><span style="color:var(--muted);">${numerosAviso(a.numero).map(n => escHtml(`${n}: ${(avisosSap[n] || {}).status_sistema || '-'} · ${(avisosSap[n] || {}).descripcion || ''}`)).join('<br>')}</span>`;
+  let h = `<div class="avc-caja" onclick="event.stopPropagation()"><h4>Excel de SAP cargado</h4>
+    <div>${escHtml(archivo)}: ${total} avisos${desde ? `, creados entre el ${fechaDMY(desde)} y el ${fechaDMY(hasta)}` : ''}. ${vinieron.length} de los ${items.length} avisos abiertos de la web vienen en el archivo y ya muestran su estado SAP.</div>`;
+  if (cerrados.length) {
+    h += `<div class="avc-estado ok" style="margin-top:10px;"><b>${cerrados.length} aviso${cerrados.length === 1 ? '' : 's'} cerrado${cerrados.length === 1 ? '' : 's'} en SAP</b> que sigue${cerrados.length === 1 ? '' : 'n'} abierto${cerrados.length === 1 ? '' : 's'} en la web. Marca los que quieres cerrar: la señal vuelve a evaluarse en los paneles de alarmas y de problemas de señal.</div>
+      <ul class="sap-lista">${cerrados.map((a, i) => `<li><label><input type="checkbox" class="sap-cerrar" data-i="${i}" checked> <span>${linea(a)}</span></label></li>`).join('')}</ul>`;
+  } else h += `<div class="avc-estado ok" style="margin-top:10px;">Ningún aviso abierto en la web aparece cerrado en SAP.</div>`;
+  if (forzCerr.length) h += `<div class="avc-estado mal">Señales forzadas en DGM con su aviso cerrado en SAP (no se cierran aquí; se quitan con el reporte de forzamientos): ${forzCerr.map(a => `${escHtml(a.info.short)} (${escHtml(a.numero)})`).join(', ')}.</div>`;
+  if (rech.length) h += `<div class="avc-estado mal">Con aviso rechazado en SAP: ${rech.map(a => `${escHtml(a.info.short)} (${escHtml(a.numero)})`).join(', ')}. Conviene revisar si hay que crear otro aviso.</div>`;
+  if (fuera) h += `<div style="color:var(--muted);font-size:0.82rem;">${fuera} aviso${fuera === 1 ? '' : 's'} de la web no viene${fuera === 1 ? '' : 'n'} en el archivo${desde ? ` (creados antes del ${fechaDMY(desde)} u otra ubicación)` : ''}: conserva${fuera === 1 ? '' : 'n'} su último estado conocido y no se cierra${fuera === 1 ? '' : 'n'}.</div>`;
+  h += `<div class="avc-err" id="sapErr" style="color:#b91c1c;"></div><div class="avc-btns">
+    <button type="button" style="background:#fff;color:var(--text);border:1px solid var(--border);" onclick="cerrarResumenSap()">${cerrados.length ? 'No cerrar ahora' : 'Listo'}</button>
+    ${cerrados.length ? `<button type="button" id="sapCerrarOk" style="background:#16a34a;color:#fff;">Cerrar en la web los marcados</button>` : ''}</div></div>`;
+  const m = document.createElement('div');
+  m.id = 'sapResumen';
+  m.onclick = cerrarResumenSap;
+  m.innerHTML = h;
+  document.body.appendChild(m);
+  const ok = m.querySelector('#sapCerrarOk');
+  if (ok) ok.onclick = () => cerrarAvisosCerradosSap(cerrados.filter((a, i) => (m.querySelector(`.sap-cerrar[data-i="${i}"]`) || {}).checked), ok);
+}
+function cerrarResumenSap() { const m = document.getElementById('sapResumen'); if (m) m.remove(); }
+async function cerrarAvisosCerradosSap(lista, btn) {
+  if (!lista.length) { cerrarResumenSap(); return; }
+  btn.disabled = true;
+  const hoy = fechaDMY(fechaLocalStr(new Date())), fallos = [], fallidos = [];
+  for (let i = 0; i < lista.length; i++) {
+    const a = lista[i];
+    btn.textContent = `Cerrando ${i + 1} de ${lista.length}…`;
+    const est = numerosAviso(a.numero).map(n => (avisosSap[n] || {}).status_sistema).filter(Boolean).join(' / ');
+    const error = await postAviso({ tag: a.tag, accion: 'solucionar', numero: a.numero || '', detalle: `Cerrado en SAP (${est}) según carga del Excel de SAP del ${hoy}` });
+    if (error) { fallos.push(`${a.info.short}: ${error}`); fallidos.push(a); }
+  }
+  await cargarAvisos();
+  cargarCalidad(); cargarAlarmasGlobal();   // las señales vuelven a evaluarse en los paneles
+  if (fallos.length) {
+    const e = document.getElementById('sapErr');
+    if (e) e.textContent = 'No se pudieron cerrar: ' + fallos.join('; ');
+    btn.textContent = 'Reintentar'; btn.disabled = false;
+    btn.onclick = () => cerrarAvisosCerradosSap(fallidos, btn);
+    return;
+  }
+  cerrarResumenSap();
+}
+
 function renderPanelAvisos() {
   let html = `<div class="card"><h2>Avisos abiertos</h2>
     <div class="pa-bar"><button type="button" class="pa-volver" onclick="setView('tabla')">← Volver al panel principal</button>
       <span style="color:var(--muted);">${avisosAbiertos.length} aviso${avisosAbiertos.length === 1 ? '' : 's'} abierto${avisosAbiertos.length === 1 ? '' : 's'}${(n => n ? ` · <span class="av-pend">${n} pendiente${n === 1 ? '' : 's'} de creación</span>` : '')(avisosAbiertos.filter(a => !a.numero).length)}</span></div>
+    <div class="pa-bar">${htmlBarraSap()}</div>
     <p style="color:var(--muted);margin:0 0 10px;font-size:0.85rem;">Sensores con problema y aviso SAP. Se agregan con el botón ${ICO_AVISO} del panel de problemas de señal o del panel de alarmas, y mientras el aviso esté abierto la señal no aparece en esos paneles.
     Si el aviso aún no existe queda «Pendiente de creación»: con «📄 Crear informe» se genera el PPTX para solicitarlo y con «+ N°» se agrega el número cuando se cree. Con número, «📄 Ver informe» incluye el aviso y su fecha de creación en SAP.
-    Quedan abiertos hasta cerrarlos (siempre con confirmación); «✓ Normalizada» indica que la señal ya no tiene problemas. Ordenados por zona y equipo; haz clic en una fila para ir a la tabla y gráfico del sensor.</p>`;
+    Quedan abiertos hasta cerrarlos (siempre con confirmación); «✓ Normalizada» indica que la señal ya no tiene problemas. Ordenados por zona y equipo; haz clic en una fila para ir a la tabla y gráfico del sensor.
+    Con «⬆ Cargar Excel de SAP» (el reporte de avisos exportado de SAP) se actualiza la columna «Estado SAP»; los avisos que SAP ya muestra cerrados se proponen para cerrar aquí.</p>`;
   if (avisosError) html += `<p style="color:#b91c1c;">No se pudieron cargar los avisos: ${escHtml(avisosError)}</p>`;
   if (!avisosCargados && !avisosError) html += `<p>Cargando…</p>`;
   const items = filasAvisos(avisosAbiertos);

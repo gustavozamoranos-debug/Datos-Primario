@@ -23,7 +23,7 @@ En tu servicio de Render, ve a **Environment** y agrega estas variables:
 
 Con `CLAVE_CARGA` definida, `POST /api/upload` y `POST /api/avisos/forzados` exigen la cabecera
 `X-Clave-Carga` con ese valor (el script de carga PI la lee de `clave_carga.txt`, que debe tener el mismo valor).
-Los envíos de la página (`/api/avisos`, `/api/calidad/feedback`) se aceptan solo desde la propia web.
+Los envíos de la página (`/api/avisos`, `/api/avisos/sap`, `/api/calidad/feedback`) se aceptan solo desde la propia web.
 supabase-py 2.9 acepta solo claves con formato JWT: usar la service_role «legacy», no la `sb_secret_`.
 
 ## 3. Desplegar
@@ -93,6 +93,13 @@ Con ~1.000 señales la base queda cerca de 100 MB, dentro de los 500 MB del plan
 
 **Tablas**: `resumenes` (horario por señal), `crudos_ultimo` (respaldo de los crudos de 12 h), `avisos_sap`,
 `calidad_feedback`, `calidad_limites` y la vista `fechas_disponibles`. Los cambios de índices van en `migraciones/`.
+
+**Estado SAP de los avisos**: en «Avisos abiertos», «⬆ Cargar Excel de SAP» lee en el navegador el reporte de avisos exportado de SAP
+(.xlsx, hoja «Data», o texto con tabuladores; columnas Aviso, Status de sistema, Status de usuario, Creado el…). Al servidor
+(`POST /api/avisos/sap`) solo va el estado de los avisos cuyo número ya está en `avisos_sap`; se guarda en `avisos_sap_estado`
+(último estado por número) y cada carga en `avisos_sap_cargas` (`migraciones/2026-12-19_avisos_sap_estado.sql`). La tabla muestra
+la columna «Estado SAP». Los avisos que SAP muestra cerrados (MECE) se proponen para cerrar en la web con casillas; un aviso que no
+viene en el archivo conserva su último estado y nunca se cierra solo. Las señales forzadas en DGM no se proponen para cerrar.
 
 **Memoria**: `GET /api/memoria` muestra la memoria del proceso y cuánto ocupa cada caché (el límite de Render es 512 MB).
 

@@ -1703,10 +1703,100 @@ def _avisos_estado() -> dict:
 
 @app.get("/api/avisos")
 def avisos_lista():
-    """Avisos SAP abiertos y los solucionados de los últimos 30 días."""
+    """Avisos SAP abiertos y los solucionados de los últimos 30 días, con su estado en SAP según la
+    última carga del Excel de SAP (sap: {numero: {...}}, sap_carga: la última carga)."""
     if not supabase:
         raise HTTPException(status_code=500, detail="Supabase no configurado")
-    return _avisos_estado()
+    estado = _avisos_estado()
+    sap = _sap_estado()
+    usados = {n for f in estado["abiertos"] + estado["solucionados"] for n in _numeros_aviso(f.get("numero"))}
+    return dict(estado, sap={n: v for n, v in sap["avisos"].items() if n in usados}, sap_carga=sap["carga"])
+
+
+# ===== Estado en SAP de los avisos (carga del Excel exportado de SAP) =====
+# La página lee el Excel en el navegador (no pasa por la memoria del servidor) y manda solo los avisos cuyo
+# número ya está en avisos_sap. Se guarda el último estado visto de cada número en avisos_sap_estado y cada
+# carga en avisos_sap_cargas. Un aviso que no viene en el archivo conserva su último estado: el Excel puede
+# cubrir solo algunos días, así que «no aparece» no significa cerrado. Cerrar el aviso en la web lo decide
+# el usuario desde la página (los cerrados en SAP se le proponen con casillas).
+SAP_CAMPOS = ("status_sistema", "status_usuario", "descripcion", "creado_el", "prioridad", "clase",
+              "ubicacion", "denominacion", "pto_trabajo")
+SAP_MAX_FILAS = 2000
+_sap_cache = {"t": 0.0, "data": None}
+
+
+def _numeros_aviso(numero) -> list:
+    """Números de aviso de un campo que puede traer varios («30649606 / 30615843»)."""
+    return [n.lstrip("0") for n in re.findall(r"\d{6,12}", str(numero or "")) if n.lstrip("0")]
+
+
+def _sap_estado() -> dict:
+    """{avisos: {numero: {...}}, carga: última carga o None}. Cache 1 h; se vacía al cargar un Excel."""
+    if _sap_cache["data"] is not None and time.time() - _sap_cache["t"] < 3600:
+        return _sap_cache["data"]
+    vacio = {"avisos": {}, "carga": None}
+    try:
+        filas = _fetch_all(lambda: supabase.table("avisos_sap_estado").select("*").order("numero"))
+        cargas = _ejecutar(supabase.table("avisos_sap_cargas").select("*").order("id", desc=True).limit(1)).data or []
+    except Exception as e:
+        print(f"WARN avisos_sap_estado: {type(e).__name__}: {e}")
+        _sap_cache["t"] = time.time() - 3300   # reintenta en 5 min, no en cada consulta
+        return _sap_cache["data"] or vacio
+    data = {"avisos": {f["numero"]: f for f in filas}, "carga": cargas[0] if cargas else None}
+    _sap_cache.update(t=time.time(), data=data)
+    return data
+
+
+def _fecha_sap(txt) -> Optional[str]:
+    """«2026-12-09» o «09.12.2026» (formato SAP) a AAAA-MM-DD; None si no se entiende."""
+    t = str(txt or "").strip()[:10]
+    m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", t)
+    try:
+        d = date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(t)
+    except ValueError:
+        return None
+    return d.isoformat() if 2000 <= d.year <= 2100 else None
+
+
+@app.post("/api/avisos/sap")
+def avisos_sap_cargar(request: Request, datos: dict = Body(...)):
+    """Guarda el estado SAP de los avisos que vienen en el Excel exportado de SAP.
+    {archivo, filas_archivo, desde?, hasta?, filas: [{numero, status_sistema, status_usuario, descripcion,
+    creado_el, prioridad, clase, ubicacion, denominacion, pto_trabajo}]}
+    Solo se guardan los números que ya están en avisos_sap (la página filtra; aquí se vuelve a revisar)."""
+    _exigir_misma_web(request)
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase no configurado")
+    filas = datos.get("filas")
+    if not isinstance(filas, list) or len(filas) > SAP_MAX_FILAS:
+        raise HTTPException(status_code=400, detail=f"filas debe ser una lista de hasta {SAP_MAX_FILAS} avisos")
+    conocidos = {n for f in _avisos_filas() for n in _numeros_aviso(f.get("numero"))}
+    ahora = datetime.now(timezone.utc).isoformat()
+    limpias = {}
+    for f in filas:
+        if not isinstance(f, dict):
+            continue
+        nums = _numeros_aviso(f.get("numero"))
+        if len(nums) != 1 or nums[0] not in conocidos:
+            continue
+        fila = {c: (str(f.get(c) or "").strip()[:300] or None) for c in SAP_CAMPOS}
+        fila["creado_el"] = _fecha_sap(f.get("creado_el"))
+        fila.update(numero=nums[0], visto_en=ahora)
+        limpias[nums[0]] = fila
+    try:
+        filas_archivo = max(0, min(int(datos.get("filas_archivo") or 0), 10_000_000))
+    except (TypeError, ValueError):
+        filas_archivo = 0
+    carga = dict(archivo=str(datos.get("archivo") or "")[:200] or None, filas_archivo=filas_archivo,
+                 desde=_fecha_sap(datos.get("desde")), hasta=_fecha_sap(datos.get("hasta")),
+                 coincidencias=len(limpias), cargado_en=ahora)
+    res = _ejecutar(supabase.table("avisos_sap_cargas").insert(carga))
+    carga_id = (res.data or [{}])[0].get("id")
+    if limpias:
+        lista = [dict(v, carga_id=carga_id) for v in limpias.values()]
+        _ejecutar(supabase.table("avisos_sap_estado").upsert(lista, on_conflict="numero", returning=ReturnMethod.minimal))
+    _sap_cache.update(t=0.0, data=None)
+    return {"ok": True, "coincidencias": len(limpias), "carga": dict(carga, id=carga_id)}
 
 
 @app.post("/api/avisos")

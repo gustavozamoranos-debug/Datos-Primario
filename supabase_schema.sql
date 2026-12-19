@@ -74,6 +74,19 @@ ALTER TABLE avisos_sap ENABLE ROW LEVEL SECURITY;
 CREATE POLICY avisos_sap_select ON avisos_sap FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY avisos_sap_insert ON avisos_sap FOR INSERT TO anon, authenticated WITH CHECK (true);
 
+-- Estado en SAP de los avisos (carga del Excel de SAP desde «Avisos abiertos»; ver migraciones/2026-12-19_avisos_sap_estado.sql)
+CREATE TABLE IF NOT EXISTS avisos_sap_estado (
+  numero TEXT PRIMARY KEY, status_sistema TEXT, status_usuario TEXT, descripcion TEXT, creado_el DATE,
+  prioridad TEXT, clase TEXT, ubicacion TEXT, denominacion TEXT, pto_trabajo TEXT,
+  visto_en TIMESTAMPTZ NOT NULL DEFAULT NOW(), carga_id BIGINT
+);
+ALTER TABLE avisos_sap_estado ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS avisos_sap_cargas (
+  id BIGSERIAL PRIMARY KEY, archivo TEXT, filas_archivo INTEGER, desde DATE, hasta DATE,
+  coincidencias INTEGER, cargado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE avisos_sap_cargas ENABLE ROW LEVEL SECURITY;
+
 -- Límites de alarma editados desde la página (ver migraciones/2026-12-17_limites_alarma.sql)
 CREATE TABLE IF NOT EXISTS limites_alarma (
   tag TEXT PRIMARY KEY, ll DOUBLE PRECISION, l DOUBLE PRECISION, h DOUBLE PRECISION, hh DOUBLE PRECISION,
